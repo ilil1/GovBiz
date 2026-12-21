@@ -1587,7 +1587,7 @@ def gateway_changed(sha, previous):
 def baseline_identity(latest):
     """Only an automatic first attempt may carry forward a completed release."""
     base = os.environ.get("VERIFIED_SHA", "")
-    verified = os.environ.get("VERIFIED_RUN", "")
+    verified = os.environ.get("BACKEND_VERIFIED_RUN", "")
     if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_run" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
             or not release.gate.valid_sha(base) or not verified.isdecimal()
             or not 0 < int(verified) < int(os.environ["GITHUB_RUN_ID"])
@@ -1647,6 +1647,12 @@ def backend_plan(sha):
 
 def deploy_required(plan):
     return bool(plan["deploy"] or plan["gateway"]["changed"])
+
+
+def backend_action(plan):
+    if deploy_required(plan):
+        return "deploy"
+    return "reuse" if plan.get("verifiedBaseline") else "verify"
 
 
 def check_live_plan(plan, snapshot=None):
@@ -1804,12 +1810,11 @@ def main():
             outputs = {
                 "plan": plan,
                 "gateway_changed": plan["gateway"]["changed"],
-                "reuse_verified": bool(plan.get("verifiedBaseline")) and not deploy_required(plan),
                 "build_required": bool(plan["build"]),
-                "deploy_required": deploy_required(plan),
             }
             print(json.dumps({key: plan[key] for key in ("build", "deploy", "gateway")}))
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                print("backend_action=" + backend_action(plan), file=output)
                 for key, value in outputs.items():
                     print(key + "=" + json.dumps(value), file=output)
         elif args.command == "preflight":

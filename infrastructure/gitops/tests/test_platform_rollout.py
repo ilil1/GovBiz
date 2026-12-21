@@ -169,10 +169,19 @@ class PlatformSelection(unittest.TestCase):
 
     def test_skip_only_for_unchanged_verified_platform_on_first_attempt(self):
         for previous, attempt, required in (("11", 1, "false"), ("10", 1, "true"), ("", 1, "true"), ("11", 2, "true")):
-            with self.subTest(previous=previous, attempt=attempt), patch.dict(os.environ, VERIFIED_RUN=previous), \
+            with self.subTest(previous=previous, attempt=attempt), patch.dict(os.environ, PLATFORM_VERIFIED_RUN=previous), \
                     patch.object(platform, "git_bytes", return_value=self.sha.encode()):
                 self.assertFalse(platform.publish(ROOT, "local", self.sha, "eks", 12, attempt, lambda: None, target="all"))
                 self.assertEqual((self.directory / "output").read_text().splitlines()[-1], "verify_required=" + required)
+
+    def test_service_success_cannot_skip_an_unverified_redis_revision(self):
+        for backend, verified, expected in (("10", "11", "false"), ("11", "10", "true"), ("11", "", "true")):
+            with (self.subTest(backend=backend, platform=verified),
+                  patch.dict(os.environ, PLATFORM_VERIFIED_RUN=verified, BACKEND_VERIFIED_RUN=backend),
+                  patch.object(platform, "git_bytes", return_value=self.sha.encode())):
+                platform.publish(ROOT, "local", self.sha, "eks", 12, 1, lambda: None, target="all")
+                self.assertEqual((self.directory / "output").read_text().splitlines()[-1],
+                                 "verify_required=" + expected)
 
     def test_direct_only_and_mixed_rollouts_check_outstanding_revisions(self):
         with patch.object(rollout.argo, "verify_platform") as verify, patch.object(rollout, "rollout") as guarded:

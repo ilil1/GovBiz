@@ -674,7 +674,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         base = self.sha
         self.sha = commit_tree(self.root, {"docs/intro.md": b"new"}, base=base)
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
-        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11",
+        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", BACKEND_VERIFIED_RUN="11",
                          VERIFIED_SHA=base, EKS_RELEASE_TARGET=""),
               patch.object(gitops, "kube", side_effect=AssertionError("No EKS for docs")),
               patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS for docs"))):
@@ -687,7 +687,7 @@ class IncrementalReleaseTests(unittest.TestCase):
                 self.assertEqual([call.args[1] for call in reads.call_args_list], ["rev-parse", "ls-remote"])
             self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
             latest = gitops.backend_tags()
-            for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"VERIFIED_RUN": "9"},
+            for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"BACKEND_VERIFIED_RUN": "9"},
                            {"VERIFIED_SHA": ""}, {"VERIFIED_SHA": "f" * 40},
                            {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
                 with patch.dict(os.environ, change):
@@ -705,7 +705,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         base = self.sha
         self.sha = commit_tree(self.root, {"infrastructure/gitops/charts/redis/values.yaml": b"change"}, base=base)
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
-        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11", VERIFIED_SHA=base),
+        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", BACKEND_VERIFIED_RUN="11", VERIFIED_SHA=base),
               patch.object(gitops, "kube", side_effect=AssertionError("No EKS when reusing")),
               patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS when reusing"))):
             plan = gitops.backend_plan(self.sha)
@@ -714,7 +714,7 @@ class IncrementalReleaseTests(unittest.TestCase):
             gitops.reuse_backend(self.sha, plan, self.output)
             self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
             for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
-                           {"VERIFIED_RUN": "9"}, {"VERIFIED_RUN": "123"}, {"VERIFIED_SHA": ""}):
+                           {"BACKEND_VERIFIED_RUN": "9"}, {"BACKEND_VERIFIED_RUN": "123"}, {"VERIFIED_SHA": ""}):
                 with patch.dict(os.environ, change), self.assertRaisesRegex(ValueError, "Cannot reuse"):
                     gitops.reuse_backend(self.sha, plan, self.output)
             latest = gitops.backend_tags()
@@ -725,7 +725,7 @@ class IncrementalReleaseTests(unittest.TestCase):
     def test_verified_build_keeps_permission_guard_and_deploy_checks_live_state(self):
         self.configure([CORE])
         base = git_bytes(self.root, "rev-parse", "HEAD^").decode().strip()
-        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11", VERIFIED_SHA=base):
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", BACKEND_VERIFIED_RUN="11", VERIFIED_SHA=base):
             plan = gitops.backend_plan(self.sha)
             path = self.root / "plan.json"
             path.write_text(json.dumps(plan))
@@ -911,6 +911,17 @@ class PlatformPublicationTests(unittest.TestCase):
 
 
 class SchedulingTests(unittest.TestCase):
+    def test_backend_action_requires_a_verified_unchanged_plan_for_reuse(self):
+        plan = {"deploy": [], "gateway": {"changed": False}}
+        self.assertEqual(gitops.backend_action(plan), "verify")
+        plan["verifiedBaseline"] = {"run": 11}
+        self.assertEqual(gitops.backend_action(plan), "reuse")
+        plan["gateway"]["changed"] = True
+        self.assertEqual(gitops.backend_action(plan), "deploy")
+        plan["gateway"]["changed"] = False
+        plan["deploy"] = [CORE]
+        self.assertEqual(gitops.backend_action(plan), "deploy")
+
     def setUp(self):
         self.baseline = ((10, 1), "b" * 40)
         self.enterContext(patch.object(gitops, "backend_baselines", return_value=self.baseline))
@@ -932,7 +943,7 @@ class SchedulingTests(unittest.TestCase):
                 self.assertEqual(json.loads(values["plan"]), plan)
                 self.assertEqual(values["gateway_changed"], json.dumps(gateway))
                 self.assertEqual(values["build_required"], json.dumps(bool(build)))
-                self.assertEqual(values["deploy_required"], json.dumps(bool(deploy or gateway)))
+                self.assertEqual(values["backend_action"], "deploy" if deploy or gateway else "verify")
             select.side_effect = ValueError("Missing record")
             path.write_text("")
             with self.assertRaises(gitops.GitOpsDiagnosticError):

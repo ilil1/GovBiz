@@ -140,50 +140,70 @@ def check(sha, get=gate.api, *, evidence=None):
     )
 
 
-def last_verified_run(get=gate.api):
-    """Ignore gate-only runs. Only the latest real automatic release can prove success."""
+def release_history(get, prefix):
+    """Bound the gate's API work even when many CI completions only ran gate."""
+    for page in range(1, 4):
+        runs = get(f"{prefix}/workflows/eks-release.yml/runs?branch=main&per_page=15&page={page}")["workflow_runs"]
+        yield from runs
+        if len(runs) < 15:
+            break
+
+
+def verified_runs(sha, get=gate.api):
+    """Find the most recent real checks independently, never crossing a failed release."""
+    empty = (None, None, False)
     if os.environ["GITHUB_EVENT_NAME"] != "workflow_run" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
-        return None
+        return empty
     current = int(os.environ["GITHUB_RUN_ID"])
     prefix = f"repos/{SOURCE}/actions"
+    backend = platform = None
+    seen_release = False
     try:
-        runs = get(prefix + "/workflows/eks-release.yml/runs?branch=main&per_page=15")["workflow_runs"]
-        for run in runs:
+        for run in release_history(get, prefix):
             if run["id"] == current or run["status"] != "completed":
                 continue
             if (run["event"] != "workflow_run" or run["conclusion"] != "success"
                     or run["head_repository"]["full_name"] != SOURCE or run["head_branch"] != "main"
-                    or not gate.valid_sha(run["head_sha"]) or run["id"] > current):
-                return None
+                    or not gate.valid_sha(run["head_sha"]) or not 0 < run["id"] < current):
+                break
             result = get(f"{prefix}/runs/{run['id']}/jobs?filter=latest&per_page=100")
             jobs = {j["name"]: j for j in result["jobs"]}
             if len(jobs) != result["total_count"]:
-                return None
+                break
             if jobs["platform-publish"]["conclusion"] == "skipped":
                 continue
             if any(jobs[name]["conclusion"] != "success"
                    for name in ("gate", "platform-publish", "backend-plan", "web-plan")):
-                return None
+                break
+            rollout = jobs["platform-rollout"]["conclusion"]
+            if rollout not in ("success", "skipped"):
+                break
             unchanged = any(step["name"] == "Web inputs unchanged" and step["conclusion"] == "success"
                             for step in jobs["web-plan"]["steps"])
-            if not unchanged and jobs["web-promote"]["conclusion"] != "success":
-                return None
             if unchanged:
-                # The web gate is intentionally skipped for a non-web release.
-                if (jobs.get("platform-rollout", {}).get("conclusion") in ("success", "skipped")
-                        and any(jobs.get(name, {}).get("conclusion") == "success"
-                                for name in ("backend-deploy", "backend-verify"))):
-                    return run
-            elif jobs["pre-build-check"]["conclusion"] == "success":
-                return run
-            if jobs.get("backend-reuse", {}).get("conclusion") != "success":
-                return None
-            # A reused receipt is evidence for deduplication, not a fresh cluster check.
-            if run["head_sha"] == os.environ["GITHUB_SHA"]:
-                return run
+                checked = any(jobs.get(name, {}).get("conclusion") == "success"
+                              for name in ("backend-deploy", "backend-verify"))
+                if not checked and jobs.get("backend-reuse", {}).get("conclusion") != "success":
+                    break
+            else:
+                if (jobs["web-promote"]["conclusion"] != "success"
+                        or jobs["pre-build-check"]["conclusion"] != "success"):
+                    break
+                checked = True
+            # Reused evidence can deduplicate this SHA, but cannot advance the backend baseline.
+            if not seen_release and run["head_sha"] == sha:
+                return None, None, True
+            seen_release = True
+            if checked and backend is None:
+                backend = run
+            if rollout == "success" and platform is None:
+                platform = run["id"]
+            if backend and platform:
+                break
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         print("Prior deployment could not be confirmed. Keep full verification.")
-    return None
+        return empty
+    return backend, platform, False
 
 
 def select():
@@ -203,13 +223,15 @@ def select():
             ready, reason = True, "eligible"
         except ValueError as error:
             reason = str(error)
-    previous = last_verified_run() if ready else None
-    if previous and previous["head_sha"] == sha:
+    previous, platform, duplicate = verified_runs(sha) if ready else (None, None, False)
+    if duplicate:
         ready, reason = False, "already_released"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         if previous and ready:
             print("verified_sha=" + previous["head_sha"], file=out)
-            print("verified_run=" + str(previous["id"]), file=out)
+            print("backend_verified_run=" + str(previous["id"]), file=out)
+        if platform and ready:
+            print("platform_verified_run=" + str(platform), file=out)
         out.write(f"ready={str(ready).lower()}\nsha={sha if ready else ''}\n")
     print(reason)
 

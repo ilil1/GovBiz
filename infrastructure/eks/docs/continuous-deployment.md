@@ -133,7 +133,7 @@ flowchart LR
 | EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
 | --- | --- | --- |
 | 자동 배포 · `all` · `eks` | `backend-plan`이 직전 태그와 이번 소스의 Base·Overlay를 비교 | `backend-deploy`가 플랫폼 발행 성공과 Core·Ops 의존성 확인 후 발행 |
-| `platform` | `platform-publish`가 변경 여부를 출력 | 변경 시 `gateway`가 설치된 Core·Ops와 라우팅을 검증한 뒤 발행 |
+| `platform` | `platform-publish`가 변경 여부를 출력 | 변경 시 `backend-deploy`가 설치된 Core·Ops와 라우팅을 검증한 뒤 발행 |
 | `bootstrap` | `platform-publish`가 Gateway까지 포함해 비교 | `platform-publish`가 최초 태그를 발행하고 설치 도구가 등록 |
 
 Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
@@ -141,11 +141,14 @@ Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platfor
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 `platform-publish` 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 
-자동 배포 첫 시도에서 `gate`는 최근 main 배포 실행 15건 안에서 직전 배포의 성공 여부를 확인한다. CI 완료 이벤트가 여러 번 도착해도 같은 SHA의 배포 검증과 웹 전환 또는 웹 미변경 확인이 끝났으면 종료한다. 수동 실행, 재시도, 이전 실패 또는 기록 조회 실패 시에는 일반 검증을 진행한다.
+자동 배포 첫 시도에서 `gate`는 main의 실행 이력을 최신순으로 15건씩 최대 3페이지까지 조회한다. 배포를 시작하지 않은 실행은 건너뛴다. 업무 서비스와 플랫폼의 검증 기록을 모두 찾으면 조회를 마치고, 실패했거나 신뢰할 수 없는 배포 이전으로 거슬러 올라가지 않는다. 확인하지 못한 영역은 다시 검증한다. CI 완료 이벤트가 여러 번 도착해도 같은 SHA의 배포 검증과 웹 전환 또는 웹 미변경 확인이 끝났으면 종료한다. 수동 실행, 재시도, 이전 실패 또는 기록 조회 실패 시에는 일반 검증을 진행한다.
+
+- `backend_verified_run`과 `verified_sha`는 업무 배포, 기존 설치 실측 또는 웹 빌드 전 검증이 성공한 실행에서 가져온다. `backend-reuse`는 동일 SHA의 중복 실행을 막지만 실측 기준을 갱신하지 않는다.
+- `platform_verified_run`은 실제로 `platform-rollout`이 성공한 실행에서 가져온다. 예를 들어 100회차에 전체를 검증하고 101회차에 Redis만 배포하면서 백엔드 기록을 재사용하면 다음 회차의 기준은 업무 100, 플랫폼 101이다. 문서만 변경했다면 Redis를 다시 검증할 필요가 없다.
 
 일반 배포는 `gate` 통과 후 GitHub-hosted Runner에서 `platform-publish`, `backend-plan`, `web-plan`을 병렬로 시작한다. `web-plan`은 Vercel 운영 배포의 SHA와 이번 SHA를 웹 소스 묶음에 포함되는 경로(`WEB_PATHS`)로 비교한다. 웹·공유 패키지·빌드 입력이 같으면 `pre-build-check`, `web-build`, `final-health-check`, `web-promote`를 생략한다. 운영 SHA를 확인할 수 없으면 빌드하고, Vercel 조회 오류나 프로젝트 불일치 시에는 전환을 차단한다. 환경변수만 바꾼 경우 수동 `target=all`과 `force_web=true`로 다시 빌드할 수 있다.
 
-`backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `deploy_required`, `gateway_changed`, `reuse_verified`를 전달한다. 문서 변경도 같은 기준을 적용하므로 문서 전용 경로를 따로 비교하지 않는다.
+`backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `gateway_changed`, `backend_action`을 전달한다. `backend_action`은 배포가 필요하면 `deploy`, 기존 검증 기록을 재사용할 수 있으면 `reuse`, 실측이 필요하면 `verify`다. 재시도에서는 기존 계획이 `reuse`여도 실측한다. 문서 변경도 같은 기준을 적용하므로 문서 전용 경로를 따로 비교하지 않는다.
 
 | 변경 범위 | backend-build | backend-deploy | 기존 설치와 배포 기록 확인 |
 | --- | --- | --- | --- |
@@ -156,6 +159,8 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 `backend-build`는 `plan.build`에 대상이 있을 때만 CodeBuild에서 실행한다. 재시도 시 동일 SHA의 이미지가 이미 ECR에 있으면 digest를 재사용한다. 이 조회는 CodeBuild에서 수행한다. 이미지 준비가 끝나면 `receipt`를 전달한다.
 
 `backend-deploy`는 `platform-publish`가 성공하고 배포 대상이 있을 때만 실행한다. 빌드가 필요하면 성공한 빌드의 기록과 원래 계획이 일치해야 한다. 빌드가 필요 없으면 계획의 기존 이미지를 EKS와 대조하고 `release.json`을 만든다. `platform-rollout`은 별도로 플랫폼 발행과 Gateway 변경 여부 확인 후 이미지 빌드·업무 배포와 병렬로 실행할 수 있다.
+
+`platform-publish`는 검증 필요 여부와 복구 계획을 합쳐 `rollout_required`를 출력한다. `platform-rollout`이 성공하거나 명시적으로 불필요해 생략된 경우에만 기록 재사용, 기존 설치 실측 또는 웹 빌드 전 검사를 진행한다. 플랫폼 배포가 실패하면 `backend-verify`를 추가로 실행하지 않는다. 이미 진행 중인 배포의 복구와 실패 기록 저장은 유지한다.
 
 웹과 업무·평가 5개, Gateway에 변경이 없으면 다음 순서로 처리한다.
 
@@ -187,7 +192,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 **플랫폼 배포 리비전 검증**은 웹 변경 여부와 관계없이 `platform-rollout`이 담당한다. 직접 발행한 변경, 조건부 롤백 계획, 이전 검증 이후 새 태그가 있거나 검증 이력이 불확실하면 실행한다. 재시도와 수동 배포에서도 확인한다. 직전 자동 배포 성공 기록이 최신 플랫폼 태그를 모두 포함하고 변경도 없으면 첫 시도에서 생략한다.
 
-`platform-rollout`은 조건부 롤백 대상의 원격 태그와 실제 동기화를 확인한 뒤 나머지 Application을 병렬로 조회한다. 이미 확인한 대상은 발행 전 체크아웃의 태그로 다시 검사하지 않는다. Gateway가 변경되면 `backend-deploy` 또는 플랫폼 단독 배포의 `gateway`가 검증한다. 일반 배포에서는 동시에 배포 중일 수 있는 업무·평가 5개를 제외한다. 플랫폼 동기화 대기 상한은 기본 30분이며, 이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최대 50분이다.
+`platform-rollout`은 조건부 롤백 대상의 원격 태그와 실제 동기화를 확인한 뒤 나머지 Application을 병렬로 조회한다. 이미 확인한 대상은 발행 전 체크아웃의 태그로 다시 검사하지 않는다. Gateway가 변경되면 일반 배포와 플랫폼 단독 배포 모두 `backend-deploy`가 검증한다. 일반 배포에서는 동시에 배포 중일 수 있는 업무·평가 5개를 제외한다. 플랫폼 동기화 대기 상한은 기본 30분이며, 이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최대 50분이다.
 
 - 최초 설치(`bootstrap`)에서는 플랫폼 10개 모두를 검증한다.
 - 일반 배포에서는 현재 GitHub Actions 실행에서 발행한 대상(재시도 포함), 이전 동기화 실패·진행 중·결과 누락 대상, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 대상을 검증한다. 이때 기존 동기화 완료 대기와 실패 판정 기준을 유지한다.
@@ -320,7 +325,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 | Cluster Autoscaler | CPU·메모리와 노드 선택만 허용. 미설치 시 설정만 발행하고 설치된 경우에만 복구를 시도한다. 상태 이상은 기존처럼 경고로 처리한다. |
 | 이미지, 차트 버전·템플릿, Secret 참조, PVC, 환경변수, 데이터 옵션, 복제본, PDB, RBAC, 네트워크 정책, 검사 명령 등 | 하나라도 함께 바뀌면 그 Application은 기존 발행 절차를 따르고 자동으로 되돌리지 않는다. |
 
-`platform-publish`가 작성하는 `rollout_plan`은 한 줄짜리 JSON이다. `sourceSha`는 이번 소스 커밋, `runId`와 `attempt`는 계획을 만든 실행과 시도 번호다. `baselines`에는 대상별 직전 태그의 버전 번호와 커밋 SHA를 기록한다. 예를 들어 Redis의 직전 태그가 `govbiz-data-eks/redis/v1.11.1`이면 `baselines.redis.version`은 `[11,1]`이다. 대상이 없으면 `{}`를 전달하고 해당 Job을 생략한다. 최초 설치는 이 절차를 건너뛴다.
+`platform-publish`가 작성하는 `rollout_plan`은 한 줄짜리 JSON이다. `sourceSha`는 이번 소스 커밋, `runId`와 `attempt`는 계획을 만든 실행과 시도 번호다. `baselines`에는 대상별 직전 태그의 버전 번호와 커밋 SHA를 기록한다. 예를 들어 Redis의 직전 태그가 `govbiz-data-eks/redis/v1.11.1`이면 `baselines.redis.version`은 `[11,1]`이다. 대상이 없으면 `{}`를 전달한다. 직접 발행한 변경이나 미확인 리비전이 있으면 빈 계획이어도 검증한다. 최초 설치는 이 절차를 건너뛴다.
 
 1. CodeBuild는 `PLATFORM_ROLLOUT_PLAN`을 읽고 실행 ID와 소스 SHA, 대상별 기준 태그와 커밋을 확인한다. 계획이 누락되거나 다른 실행의 태그로 바뀌면 배포를 차단한다. Helm 변경 범위와 복구 가능 여부는 다시 계산하지 않는다. 발행 직전 공식 차트의 values 브랜치, Application의 소스와 동기화 정책, `Synced`·`Healthy`·`Succeeded` 상태와 성공 리비전을 확인한다.
 2. 대상별로 병렬 실행한다. 발행 직전 최신 main과 필수 CI 근거를 다시 확인한다. 배포 태그는 `v1.<실행 ID>.<시도 번호 × 2 − 1>`이며 다음 짝수 번호를 복구용으로 예약한다.
@@ -346,7 +351,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 선행 작업이 실패하면 복구에 성공해도 Gateway 태그를 발행하지 않는다. 배포 계획에서 확인한 기존 리비전과 성공한 작업의 새 리비전을 실제 Core·Ops 상태와 대조한다. 독립적인 작업의 실패는 해당 작업에서 처리하고 웹 전환을 차단한다.
 
-`target=platform`에서는 업무 배포를 생략하고 필요한 `gateway`와 `platform-rollout`을 병렬로 실행한다. `gateway`는 현재 설치된 Core·Ops를 기준으로 검사한다. 최초 설치는 `platform-publish`와 `bootstrap-backend`가 병렬 발행하고 `bootstrap.py`가 등록과 동기화를 확인한다.
+`target=platform`에서는 업무 배포를 생략하고 필요한 `backend-deploy`와 `platform-rollout`을 병렬로 실행한다. Gateway가 바뀌면 `backend-deploy`에서 업무 배포 계획이나 이미지 빌드 없이 현재 설치된 Core·Ops를 기준으로 라우팅을 검사하고 Gateway만 배포한다. 변경이 없으면 이 Job도 생략한다. 최초 설치는 `platform-publish`와 `bootstrap-backend`가 병렬 발행하고 `bootstrap.py`가 등록과 동기화를 확인한다.
 
 1. Gateway의 최신 배포 태그가 Argo CD에서 `Synced`, `Healthy`, `Succeeded`인 직전 정상 커밋인지 확인한다. Core·Ops도 각각 성공한 동기화 리비전을 사용한다.
 2. 직전 및 신규 Gateway와 현재 Core·Ops의 Kustomize 결과를 검사한다. Ingress의 `/api` 경로가 Gateway로 연결되고 NGINX가 `/api/v1/ops`와 하위 경로를 Ops로, 그 외 API를 Core로 전달해야 한다. Service DNS와 포트, Pod 선택자와 대상 포트, NetworkPolicy의 송신 규칙, NGINX 이미지 digest를 확인한다. 호환되지 않으면 새 태그를 발행하지 않는다. 이 검사는 실제 HTTP 응답이나 API 본문의 호환성까지 보장하지 않는다.
