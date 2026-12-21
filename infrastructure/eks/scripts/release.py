@@ -162,7 +162,13 @@ def last_verified_run(get=gate.api):
                             for step in jobs["web-plan"]["steps"])
             if not unchanged and jobs["web-promote"]["conclusion"] != "success":
                 return None
-            if jobs["pre-build-check"]["conclusion"] == "success":
+            if unchanged:
+                # The web gate is intentionally skipped for a non-web release.
+                if (jobs.get("platform-rollout", {}).get("conclusion") in ("success", "skipped")
+                        and any(jobs.get(name, {}).get("conclusion") == "success"
+                                for name in ("backend-deploy", "backend-verify"))):
+                    return run
+            elif jobs["pre-build-check"]["conclusion"] == "success":
                 return run
             if jobs.get("docs-only", {}).get("conclusion") != "success":
                 return None

@@ -767,9 +767,12 @@ def warn_if_autoscaler_unhealthy():
     print(f"::warning title=Cluster Autoscaler::{name}: {reason}", flush=True)
 
 
-def required_applications(stage, *, check_autoscaler=True):
+def required_applications(stage, *, check_autoscaler=True, excluded=()):
     names = ["govbiz-api-gateway", *("govbiz-data-" + p for p in platform_release.DATA_CHARTS),
              *platform_release.OFFICIAL_APPS.values(), *APPS.values()]
+    names = [name for name in names if name not in excluded]
+    if not names:
+        return {}
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
         reads = {name: pool.submit(read_application, name, stage) for name in names}
         if check_autoscaler:
@@ -803,6 +806,8 @@ def platform_targets(snapshots, latest):
     selected = set()
     syncing = set()
     for profile, path in paths.items():
+        if path.stem not in snapshots:
+            continue
         app = snapshots[path.stem]
         (published_run, _), commit = latest[profile]
         expected = yaml.safe_load(path.read_text())
@@ -848,7 +853,7 @@ def check_platform_application(name, expected, app):
 
 
 def platform_synced(name, expected, revision, app):
-    with diagnostic_stage("pre-build-check", name):
+    with diagnostic_stage("platform-rollout", name):
         check_platform_application(name, expected, app)
         return revision_synced(app, revision)
 
@@ -1009,15 +1014,30 @@ def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, basel
     raise ValueError("Gateway restored; web promotion blocked")
 
 
+def verify_platform(sha, timeout=None, *, connected=False, excluded=()):
+    # During an incremental rollout the service Applications may still be deploying.
+    if bootstrap_release():
+        release.require(not excluded, "Initial rollout must verify every Application")
+    else:
+        excluded = {*excluded, *APPS.values()}
+    verify_applications(sha, "platform-rollout", timeout, connected, excluded)
+
+
 def pre_build_check(sha, timeout=None, *, connected=False):
+    verify_applications(sha, "pre-build-check", timeout, connected, ())
+
+
+def verify_applications(sha, stage, timeout, connected, excluded):
     if not connected:
         check_checkout(sha)
         release.check(sha)
         connect()
     started = time.monotonic()
-    snapshots = required_applications("pre-build-check")
-    latest = platform_release.latest_tags(ROOT, "eks")
-    targets, syncing, selected, branches = platform_targets(snapshots, latest)
+    snapshots = required_applications(stage, excluded=excluded)
+    targets, syncing, selected = {}, set(), None
+    if stage == "platform-rollout":
+        latest = platform_release.latest_tags(ROOT, "eks")
+        targets, syncing, selected, branches = platform_targets(snapshots, latest)
     while True:
         # A previously healthy app may fail while another release is syncing.
         health = {name: application_health(app) for name, app in snapshots.items()}
@@ -1026,7 +1046,7 @@ def pre_build_check(sha, timeout=None, *, connected=False):
         if blocked:
             print(json.dumps({"event": "platform_blocked", "health": blocked}), flush=True)
             name, state = next(iter(blocked.items()))
-            raise GitOpsDiagnosticError("pre-build-check", ValueError("Required platform is " + state), name)
+            raise GitOpsDiagnosticError(stage, ValueError("Required platform is " + state), name)
         if selected:
             platform_release.verify_profiles(ROOT, sha, "eks", selected, branches, latest=latest)
             selected = None
@@ -1047,11 +1067,12 @@ def pre_build_check(sha, timeout=None, *, connected=False):
             time.sleep(min(15, remaining))
         if remaining <= 0 or time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
-        snapshots = required_applications("pre-build-check", check_autoscaler=False)
+        snapshots = required_applications(stage, check_autoscaler=False, excluded=excluded)
         if time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
     release.check(sha)
-    print(json.dumps({"event": "platform_verified", "sourceSha": sha, "health": health,
+    event = "platform_verified" if stage == "platform-rollout" else "web_build_ready"
+    print(json.dumps({"event": event, "sourceSha": sha, "health": health,
                       "revisions": {name: target[1] for name, target in targets.items()}}))
 
 
@@ -1729,7 +1750,7 @@ def main():
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
-    parser.add_argument("--check-platform", action="store_true")
+    parser.add_argument("--check-web", action="store_true")
     args = parser.parse_args()
     if args.command in ("preflight", "build", "deploy", "docs-only", "verify-unchanged") and not args.plan:
         parser.error(args.command + " requires --plan")
@@ -1746,7 +1767,7 @@ def main():
             verify_documentation(args.sha, json.loads(args.plan.read_text()), args.receipt)
         elif args.command == "plan":
             plan = backend_plan(args.sha)
-            outputs = {"plan": plan, "docs_only": plan.get("docsOnly", False), "build_required": bool(plan["build"]),
+            outputs = {"plan": plan, "gateway_changed": plan["gateway"]["changed"], "docs_only": plan.get("docsOnly", False), "build_required": bool(plan["build"]),
                        "deploy_required": deploy_required(plan)}
             print(json.dumps({key: plan[key] for key in ("build", "deploy", "gateway")}))
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -1773,7 +1794,7 @@ def main():
                 deploy(args.sha, args.receipt, plan, snapshot=snapshot, target=target)
             elif args.command == "verify-unchanged":
                 verify_unchanged(args.sha, args.receipt, plan, snapshot=snapshot, target=target)
-                if args.check_platform:
+                if args.check_web:
                     pre_build_check(args.sha, connected=True)
             else:
                 build_images(args.sha, args.receipt, plan, snapshot=snapshot, target=target)

@@ -103,7 +103,7 @@ class PlatformReleaseTests(unittest.TestCase):
                   patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend-plan"))):
                 tags = release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck, target=target)
                 self.assertCountEqual(tags, [f"govbiz-data-eks/redis/v1.{run}.1", f"govbiz-values-eks/qdrant/v1.{run}.1"])
-                self.assertEqual(output.read_text().splitlines(), ["rollout_plan={}"])
+                self.assertEqual(output.read_text().splitlines(), ["rollout_plan={}", "verify_required=true"])
                 tags_read.assert_called_once_with(self.root, "eks")
                 self.assertEqual(sum(call.args[1] == self.sha for call in reads.call_args_list), 1)
                 for call in reads.call_args_list:
@@ -121,7 +121,8 @@ class PlatformReleaseTests(unittest.TestCase):
             self.set_image("redis", "eks", digest="sha256:" + "b" * 64)
             self.commit()
             self.assertEqual(defer(11), ["govbiz-data-eks/redis/v1.11.1"])
-            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "rollout_plan={}", "gateway=true", "rollout_plan={}"])
+            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "rollout_plan={}", "verify_required=true",
+                                                                  "gateway=true", "rollout_plan={}", "verify_required=true"])
             self.assertEqual(git_bytes(self.root, "ls-remote", self.origin,
                                        "refs/tags/govbiz-platform-eks/api-gateway/v1.11.*"), b"")
 

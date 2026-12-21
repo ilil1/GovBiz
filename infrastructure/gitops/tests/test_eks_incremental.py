@@ -700,7 +700,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         path.write_text(json.dumps(plan))
         target = (ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"])
         argv = ["gitops.py", "verify-unchanged", "--sha", self.sha, "--plan", str(path),
-                "--receipt", str(self.output), "--check-platform"]
+                "--receipt", str(self.output), "--check-web"]
         with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "connect", return_value=target) as connect,
               patch.object(gitops, "kube", side_effect=self.kube) as kube,
               patch.object(gitops.release, "settings", side_effect=AssertionError("Duplicate STS")),
@@ -859,6 +859,7 @@ class SchedulingTests(unittest.TestCase):
                 gitops.main()
                 values = dict(line.split("=", 1) for line in path.read_text().splitlines())
                 self.assertEqual(json.loads(values["plan"]), plan)
+                self.assertEqual(values["gateway_changed"], json.dumps(gateway))
                 self.assertEqual(values["build_required"], json.dumps(bool(build)))
                 self.assertEqual(values["deploy_required"], json.dumps(bool(deploy or gateway)))
             select.side_effect = ValueError("Missing record")

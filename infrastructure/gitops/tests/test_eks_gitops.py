@@ -249,6 +249,14 @@ class PlatformPromotionTests(unittest.TestCase):
             gitops.final_health_check(self.sha)
         self.sleep.assert_not_called()
 
+    def test_web_health_reads_no_git_tags_and_rollout_avoids_concurrent_applications(self):
+        with patch.object(gitops.platform_release, "latest_tags", side_effect=AssertionError("duplicate revision read")):
+            gitops.pre_build_check(self.sha)
+        self.get.reset_mock()
+        gitops.verify_platform(self.sha, excluded={"govbiz-api-gateway", "govbiz-data-redis"})
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list],
+                              self.platform_names - {"govbiz-api-gateway", "govbiz-data-redis"})
+
     def test_successful_unchanged_apps_are_read_once_without_waiting_or_writing(self):
         gitops.pre_build_check(self.sha)
         self.connect.assert_called_once()
@@ -300,8 +308,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sleep.side_effect = recover
         gitops.pre_build_check(self.sha)
         self.autoscaler.assert_called_once()
-        self.assertIs(self.verify.call_args.kwargs["latest"], self.tags)
-        self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant", "prefect", "langfuse"})
+        self.verify.assert_not_called()
         self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], list(self.apps) * len(names))
         self.assertEqual(self.check.call_count, 2)
 
@@ -380,7 +387,7 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.sleep.side_effect = finish
         with patch.object(gitops.time, "monotonic", side_effect=[0, 2550, 2565, 2566]):
-            gitops.pre_build_check(self.sha)
+            gitops.verify_platform(self.sha)
         self.sleep.assert_called_once_with(15)
         self.assertIn("platform_verified", self.log.getvalue())
 
@@ -406,36 +413,36 @@ class PlatformPromotionTests(unittest.TestCase):
             with self.subTest(profile=profile), patch.dict(status["health"], status="Degraded"):
                 with patch.dict(self.tags, {profile: ((42, 1), self.revisions[profile])}):
                     with self.assertRaisesRegex(ValueError, "timed out"):
-                        gitops.pre_build_check(self.sha, timeout=0)
+                        gitops.verify_platform(self.sha, timeout=0)
                 with patch.dict(status["operationState"], phase="Failed"):
                     with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
-                        gitops.pre_build_check(self.sha)
+                        gitops.verify_platform(self.sha)
         self.assertNotIn("::warning ", self.log.getvalue())
 
     @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
     def test_bootstrap_requires_healthy_langfuse(self):
         self.apps["govbiz-observability"]["status"]["health"]["status"] = "Degraded"
         with self.assertRaisesRegex(ValueError, "timed out"):
-            gitops.pre_build_check(self.sha, timeout=0)
+            gitops.verify_platform(self.sha, timeout=0)
         self.assertNotIn("::warning ", self.log.getvalue())
 
     def test_failed_release_blocks_web_until_argo_reports_recovery(self):
         redis = self.apps["govbiz-data-redis"]["status"]["operationState"]
         redis["phase"] = "Failed"
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
-            gitops.pre_build_check(self.sha)
+            gitops.verify_platform(self.sha)
         self.assertEqual(self.verify.call_args.args[3], {"redis"})
         redis["phase"] = "Succeeded"
         self.verify.reset_mock()
-        gitops.pre_build_check(self.sha)
+        gitops.verify_platform(self.sha)
         self.verify.assert_not_called()
         self.sleep.assert_not_called()
         self.push.assert_not_called()
 
     def test_new_release_already_synced_is_verified_from_first_snapshot(self):
         self.tags["prefect"] = ((42, 1), self.revisions["prefect"])
-        gitops.pre_build_check(self.sha)
-        self.assertEqual(self.get.call_count, 15)
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.get.call_count, 10)
         self.assertEqual(self.verify.call_args.args[3], {"prefect"})
         self.assertEqual(set(self.verify.call_args.args[4]), {"prefect"})
         self.push.assert_not_called()
@@ -449,9 +456,9 @@ class PlatformPromotionTests(unittest.TestCase):
             redis["sync"]["revision"] = self.revisions["redis"]
             qdrant["operationState"] = previous
         self.sleep.side_effect = finish
-        gitops.pre_build_check(self.sha)
+        gitops.verify_platform(self.sha)
         self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant"})
-        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], self.apps)
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]], self.platform_names)
 
     @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
     def test_initial_parallel_check_excludes_autoscaler_from_required_revisions(self):
@@ -464,7 +471,7 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.get.side_effect = read
         self.apps["govbiz-api-gateway"]["spec"]["source"].pop("kustomize", None)
-        gitops.pre_build_check(self.sha)
+        gitops.verify_platform(self.sha)
         self.push.assert_not_called()
         self.assertEqual(self.get.call_count, 15)
         self.assertEqual(set(json.loads(self.log.getvalue())["revisions"]), self.platform_names)
@@ -485,10 +492,10 @@ class PlatformPromotionTests(unittest.TestCase):
             redis["status"] = "Degraded" if self.sleep.call_count == 1 else "Healthy"
 
         self.sleep.side_effect = advance
-        gitops.pre_build_check(self.sha)
+        gitops.verify_platform(self.sha)
         self.assertEqual(self.verify.call_args.args[3], {"redis", "api-gateway"})
-        self.assertEqual(self.get.call_count, 45)
-        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], list(self.apps) * 2)
+        self.assertEqual(self.get.call_count, 30)
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]], list(self.platform_names) * 2)
 
     @patch.dict(os.environ, GITHUB_RUN_ID="41")
     def test_stale_incomplete_or_unhealthy_results_block_web(self):
@@ -508,7 +515,7 @@ class PlatformPromotionTests(unittest.TestCase):
                 deadline = 3000 if name == "govbiz-observability" else 1800
                 with patch.object(gitops.time, "monotonic", side_effect=[0, 1, deadline]):
                     with self.assertRaisesRegex(ValueError, "timed out"):
-                        gitops.pre_build_check(self.sha)
+                        gitops.verify_platform(self.sha)
 
     @patch.dict(os.environ, GITHUB_RUN_ID="41")
     def test_terminal_failure_wrong_source_or_denied_access_blocks_web(self):
@@ -517,7 +524,7 @@ class PlatformPromotionTests(unittest.TestCase):
             for phase in ("Failed", "Error"):
                 with patch.dict(app["status"]["operationState"], phase=phase):
                     with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
-                        gitops.pre_build_check(self.sha)
+                        gitops.verify_platform(self.sha)
             with patch.dict(app, operation={"sync": {}}):
                 status = app["status"]["sync"]
                 revision = status.get("revisions", status.get("revision"))
@@ -526,10 +533,10 @@ class PlatformPromotionTests(unittest.TestCase):
             source = spec["sources"][1] if "sources" in spec else spec["source"]
             with patch.dict(source, path="other"):
                 with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
-                    gitops.pre_build_check(self.sha)
+                    gitops.verify_platform(self.sha)
         self.get.side_effect = PermissionError()
         with self.assertRaises(gitops.GitOpsDiagnosticError):
-            gitops.pre_build_check(self.sha)
+            gitops.verify_platform(self.sha)
         self.sleep.assert_not_called()
 
 

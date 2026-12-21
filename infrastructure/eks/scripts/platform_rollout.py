@@ -1,4 +1,4 @@
-"""EKS-only bounded rollback for allowlisted Helm values changes."""
+"""Verify EKS platform releases and roll back allowlisted Helm changes."""
 
 import argparse
 import json
@@ -226,9 +226,21 @@ def rollout(sha, plan, directory):
         release.require(not failed, "Platform release blocked: " + ", ".join(failed))
 
 
+def publish_and_verify(sha, plan, directory):
+    # The checkout already contains direct publications. Guarded pushes are verified
+    # against remote refs by rollout(), never against the older local checkout.
+    excluded = set()
+    if os.environ.get("GATEWAY_CHANGED") == "true" and not argo.bootstrap_release():
+        excluded.add(argo.GATEWAY_APP)
+    if plan != {}:
+        rollout(sha, plan, directory)
+        excluded.update(APPS[p] for p in plan["baselines"])
+    argo.verify_platform(sha, connected=plan != {}, excluded=excluded)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipts", type=Path, required=True)
     args = parser.parse_args()
-    rollout(args.sha, json.loads(os.environ["PLATFORM_ROLLOUT_PLAN"]), args.receipts)
+    publish_and_verify(args.sha, json.loads(os.environ["PLATFORM_ROLLOUT_PLAN"]), args.receipts)

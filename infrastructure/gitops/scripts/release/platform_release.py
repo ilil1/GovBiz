@@ -367,6 +367,12 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
                 print("gateway=" + str(changed).lower(), file=output)
             plan = {"sourceSha": sha, "runId": run_id, "attempt": attempt, "baselines": guarded} if guarded else {}
             print("rollout_plan=" + json.dumps(plan, separators=(",", ":"), sort_keys=True), file=output)
+            # A failed or interrupted run can already have pushed tags even if the
+            # next diff is empty. Skip only with a verified baseline covering them.
+            verified = os.environ.get("VERIFIED_RUN", "")
+            verify = (bool(plan or changes) or attempt != 1 or not verified.isdecimal()
+                      or any(version[0] > int(verified) for version, _ in latest.values()))
+            print("verify_required=" + json.dumps(verify), file=output)
         for profile in guarded:
             del changes[profile]
         attempt = 2 * attempt - 1

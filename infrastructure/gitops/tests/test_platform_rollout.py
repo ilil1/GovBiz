@@ -162,9 +162,31 @@ class PlatformSelection(unittest.TestCase):
     def publish(self):
         with patch.object(platform, "git_bytes", return_value=self.sha.encode()):
             tags = platform.publish(ROOT, "local", self.sha, "eks", 12, 2, lambda: None, target="all")
-        line, = (self.directory / "output").read_text().splitlines()
+        line, verify = (self.directory / "output").read_text().splitlines()
+        self.assertEqual(verify, "verify_required=true")
         self.assertTrue(line.startswith("rollout_plan="))
         return tags, json.loads(line.split("=", 1)[1])
+
+    def test_skip_only_for_unchanged_verified_platform_on_first_attempt(self):
+        for previous, attempt, required in (("11", 1, "false"), ("10", 1, "true"), ("", 1, "true"), ("11", 2, "true")):
+            with self.subTest(previous=previous, attempt=attempt), patch.dict(os.environ, VERIFIED_RUN=previous), \
+                    patch.object(platform, "git_bytes", return_value=self.sha.encode()):
+                self.assertFalse(platform.publish(ROOT, "local", self.sha, "eks", 12, attempt, lambda: None, target="all"))
+                self.assertEqual((self.directory / "output").read_text().splitlines()[-1], "verify_required=" + required)
+
+    def test_direct_only_and_mixed_rollouts_check_outstanding_revisions(self):
+        with patch.object(rollout.argo, "verify_platform") as verify, patch.object(rollout, "rollout") as guarded:
+            rollout.publish_and_verify(self.sha, {}, self.directory)
+            guarded.assert_not_called()
+            verify.assert_called_once_with(self.sha, connected=False, excluded=set())
+            plan = self.plan("redis")
+            with patch.dict(os.environ, GATEWAY_CHANGED="true"):
+                rollout.publish_and_verify(self.sha, plan, self.directory)
+            guarded.assert_called_once_with(self.sha, plan, self.directory)
+            verify.assert_called_with(self.sha, connected=True, excluded={"govbiz-data-redis", "govbiz-api-gateway"})
+            verify.side_effect = ValueError("failed sync")
+            with self.assertRaisesRegex(ValueError, "failed sync"):
+                rollout.publish_and_verify(self.sha, {}, self.directory)
 
     def test_only_publisher_selects_and_classifies_changes(self):
         self.change("redis")

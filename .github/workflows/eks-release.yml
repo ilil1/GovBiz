@@ -55,6 +55,7 @@ jobs:
       # Only target=platform hands off Gateway selection to a separate job.
       gateway: ${{ steps.publish.outputs.gateway }}
       published: ${{ steps.publish.outputs.published }}
+      verify_required: ${{ steps.publish.outputs.verify_required }}
       rollout_plan: ${{ steps.publish.outputs.rollout_plan }}
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
@@ -80,6 +81,7 @@ jobs:
       - id: publish
         env:
           EKS_RELEASE_TARGET: ${{ inputs.target }}
+          VERIFIED_RUN: ${{ needs.gate.outputs.verified_run }}
         name: Recheck CI and publish changed foundation, release RBAC and platform inputs
         run: |
           set -euo pipefail
@@ -97,6 +99,7 @@ jobs:
       actions: read
     outputs:
       docs_only: ${{ steps.plan.outputs.docs_only }}
+      gateway_changed: ${{ steps.plan.outputs.gateway_changed }}
       plan: ${{ steps.plan.outputs.plan }}
       build_required: ${{ steps.plan.outputs.build_required }}
       deploy_required: ${{ steps.plan.outputs.deploy_required }}
@@ -299,18 +302,22 @@ jobs:
       - *release-evidence
 
   platform-rollout:
-    needs: [gate, platform-publish]
+    needs: [gate, platform-publish, backend-plan, bootstrap-backend]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
-      needs.platform-publish.outputs.rollout_plan != '{}' && inputs.target != 'bootstrap'
+      ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
+       (inputs.target != 'bootstrap' && (needs.platform-publish.outputs.verify_required != 'false' ||
+        needs.platform-publish.outputs.rollout_plan != '{}' || github.run_attempt != '1')))
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 115
+    timeout-minutes: 170
     environment: eks-production
     permissions:
       contents: write
       actions: read
     env:
-      PLATFORM_ROLLOUT_PLAN: ${{ needs.platform-publish.outputs.rollout_plan }}
+      EKS_RELEASE_TARGET: ${{ inputs.target }}
+      GATEWAY_CHANGED: ${{ needs.backend-plan.outputs.gateway_changed == 'true' || needs.platform-publish.outputs.gateway == 'true' }}
+      PLATFORM_ROLLOUT_PLAN: ${{ inputs.target == 'bootstrap' && '{}' || needs.platform-publish.outputs.rollout_plan }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -322,13 +329,13 @@ jobs:
       - *eks-python
       - *eks-kubectl
       - *eks-parser
-      - name: Publish eligible Helm settings and recover failed Applications independently
+      - name: Roll out guarded Helm changes and verify directly published and pending revisions
         run: |
           set -euo pipefail
           gh auth setup-git
           python3 -B infrastructure/eks/scripts/platform_rollout.py --sha "$SOURCE_SHA" --receipts "$RUNNER_TEMP/platform-rollout"
       - name: Save platform deployment and recovery revisions
-        if: ${{ always() }}
+        if: always() && env.PLATFORM_ROLLOUT_PLAN != '{}'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: platform-rollout-${{ github.run_attempt }}
@@ -376,7 +383,8 @@ jobs:
       needs.backend-plan.outputs.docs_only == 'true' && needs.backend-plan.outputs.deploy_required == 'false' &&
       needs.backend-plan.outputs.build_required == 'false' && needs.backend-build.result == 'skipped' &&
       needs.backend-deploy.result == 'skipped' && needs.platform-publish.result == 'success' &&
-      needs.platform-publish.outputs.published == 'false' && needs.platform-publish.outputs.rollout_plan == '{}' &&
+      needs.platform-publish.outputs.published == 'false' && needs.platform-publish.outputs.verify_required == 'false' &&
+      needs.platform-publish.outputs.rollout_plan == '{}' &&
       needs.platform-rollout.result == 'skipped'
     runs-on: ubuntu-24.04
     environment: eks-production
@@ -410,28 +418,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  pre-build-check:
-    # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform-publish, backend-plan, backend-build, backend-deploy, bootstrap-backend, platform-rollout, docs-only]
+  backend-verify:
+    # No web job will save the unchanged release evidence on this path.
+    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, docs-only]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
-      needs.docs-only.result == 'skipped' &&
-      (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
-      (inputs.target == 'bootstrap' || needs.platform-publish.outputs.rollout_plan == '{}'))) &&
-      ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
-       (inputs.target != 'bootstrap' && needs.backend-plan.result == 'success' &&
-        needs.backend-plan.outputs.plan != '' &&
-        ((needs.backend-plan.outputs.deploy_required == 'true' && needs.backend-deploy.result == 'success' && inputs.target != 'eks') ||
-         (needs.backend-plan.outputs.deploy_required == 'false' && needs.backend-plan.outputs.build_required == 'false' &&
-          needs.backend-build.result == 'skipped' && needs.backend-deploy.result == 'skipped')))) &&
-      inputs.target != 'platform'
+      needs.backend-plan.result == 'success' && needs.backend-plan.outputs.plan != '' &&
+      needs.backend-plan.outputs.deploy_required == 'false' && needs.backend-plan.outputs.build_required == 'false' &&
+      needs.backend-build.result == 'skipped' && needs.backend-deploy.result == 'skipped' &&
+      needs.docs-only.result == 'skipped' && (inputs.target == 'eks' ||
+      (needs.web-plan.result == 'success' && needs.web-plan.outputs.web_required == 'false'))
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 65
+    timeout-minutes: 35
     environment: eks-production
     permissions:
       contents: read
       actions: read
-    env:
+    env: &verify-env
       EKS_RELEASE_TARGET: ${{ inputs.target }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
@@ -444,18 +447,21 @@ jobs:
       - *eks-python
       - *eks-kubectl
       - *eks-parser
-      - name: Verify unchanged release, including previous attempts
+      - &verify-unchanged
+        name: Verify unchanged release, including previous attempts
         if: needs.backend-plan.outputs.deploy_required == 'false'
         env:
           BACKEND_PLAN: ${{ needs.backend-plan.outputs.plan }}
+          WEB_REQUIRED: ${{ needs.web-plan.outputs.web_required }}
         run: |
           set -euo pipefail
           gh auth setup-git
           printf '%s\n' "${BACKEND_PLAN:?Missing backend plan}" > "$RUNNER_TEMP/plan.json"
-          args=()
-          if [[ "$EKS_RELEASE_TARGET" != eks ]]; then args+=(--check-platform); fi
-          python3 -B infrastructure/eks/scripts/gitops.py verify-unchanged --plan "$RUNNER_TEMP/plan.json" --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json" "${args[@]}"
-      - name: Save verified release evidence when no deployment is required
+          set --
+          if [[ "$WEB_REQUIRED" == true ]]; then set -- --check-web; fi
+          python3 -B infrastructure/eks/scripts/gitops.py verify-unchanged --plan "$RUNNER_TEMP/plan.json" --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json" "$@"
+      - &save-unchanged
+        name: Save verified release evidence when no deployment is required
         if: needs.backend-plan.outputs.deploy_required == 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -464,8 +470,35 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  pre-build-check:
+    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, docs-only]
+    if: >-
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
+      needs.web-plan.result == 'success' && needs.web-plan.outputs.web_required == 'true' &&
+      needs.docs-only.result == 'skipped' &&
+      (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
+       needs.platform-publish.outputs.verify_required == 'false' && needs.platform-publish.outputs.rollout_plan == '{}')) &&
+      inputs.target != 'bootstrap' && inputs.target != 'eks' && inputs.target != 'platform' &&
+      needs.backend-plan.result == 'success' && needs.backend-plan.outputs.plan != '' &&
+      ((needs.backend-plan.outputs.deploy_required == 'true' && needs.backend-deploy.result == 'success') ||
+       (needs.backend-plan.outputs.deploy_required == 'false' && needs.backend-plan.outputs.build_required == 'false' &&
+        needs.backend-build.result == 'skipped' && needs.backend-deploy.result == 'skipped'))
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 65
+    environment: eks-production
+    permissions:
+      contents: read
+      actions: read
+    env: *verify-env
+    steps:
+      - *eks-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-parser
+      - *verify-unchanged
+      - *save-unchanged
       - name: Check 15 required Applications before build (30 minute limit) and warn on Autoscaler issues
-        if: inputs.target != 'eks' && needs.backend-plan.outputs.deploy_required != 'false'
+        if: needs.backend-plan.outputs.deploy_required == 'true'
         run: python3 -B infrastructure/eks/scripts/gitops.py pre-build-check --sha "$SOURCE_SHA"
 
   web-build:
