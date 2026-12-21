@@ -174,6 +174,8 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### 실행 환경 준비와 Git 이력
 
+같은 명령에서 같은 저장소와 전체 커밋 SHA의 `release-record.json`을 여러 번 읽으면 Git에서 가져온 원본을 메모리에서 재사용한다. 최대 32개까지 보관하며 다음 명령을 시작할 때 비운다. 각 호출은 원본을 개별적으로 파싱하고 필요한 검증을 수행한다. 원격 태그, EKS 상태, CI 결과와 롤백 대상 ECR 이미지의 존재 여부는 이 캐시에 포함되지 않는다.
+
 - `backend-reuse`는 현재 커밋만 내려받는다. 검증된 기준이 있는 자동 첫 빌드와 업무 서비스나 Gateway를 배포한 뒤의 `pre-build-check`도 현재 커밋만 사용한다.
 - 이전 배포의 파일을 읽거나 변경을 비교해야 하는 작업은 전체 이력을 받는다. 재시도 빌드, 기준이 없는 빌드, 미배포 서비스 기록을 확인하는 웹 빌드 전 검사도 여기에 포함된다.
 - 이미지 준비 단계에서 체크아웃 SHA와 계획 형식은 한 번씩 검증한다. 배포 단계는 별도 실행 환경이므로 전달받은 기록과 설치 상태를 다시 대조한다.
@@ -222,7 +224,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
-1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
+1. 웹 변경 여부와 배포 대상은 `pre-build-check`의 실행 조건에서 확인한다. 이 작업이 성공하고 워크플로가 취소되지 않은 경우에만 `web-build`가 시작된다. `web-build`는 `gate`가 전달한 SHA의 최신 CI를 다시 확인하고 GitHub 실행기에서 해당 소스를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
 2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
 3. `web-promote`는 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태를 먼저 확인한다. 최신 main과 필수 CI는 전환 직전과 운영 배포 ID 일치 확인 후에 각각 검증한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
 
@@ -338,6 +340,8 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 설정 복구가 실제 Pod 복구를 보장하지는 않는다. 복구가 중단되면 Argo CD에서 실패 리비전, StatefulSet과 Pod 이벤트, 볼륨 연결 및 이미지 상태를 확인한다. PVC와 Secret을 삭제하거나 DB를 자동 복원하지 않는다.
 
 #### API Gateway 자동 롤백
+
+일반 배포에서는 `backend-deploy`가 배포 기록을 대조할 때 체크아웃한 SHA를 확인한다. 같은 작업에서 Gateway를 처리할 때는 이 검사를 반복하지 않는다. `target=platform`에서는 Gateway 단계가 직접 체크아웃 SHA를 확인한다. 두 경로 모두 최신 CI와 원격 태그, Core·Ops의 실제 리비전과 라우팅을 확인한다.
 
 일반 배포와 `target=eks`에서 `backend-plan`은 업무·평가 5개와 Gateway의 원격 태그를 한 번에 조회한다. Gateway의 Base·Overlay를 직전 배포와 비교하고 Markdown은 제외한다. 결과는 `plan.gateway`와 배포 기록의 `selection.gateway`에 변경 여부(`changed`), 기준 태그 버전(`version`), 커밋(`sha`)으로 기록한다. Gateway만 변경되면 업무 이미지 빌드는 생략한다.
 

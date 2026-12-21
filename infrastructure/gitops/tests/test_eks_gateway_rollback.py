@@ -89,8 +89,11 @@ class GatewayRelease(unittest.TestCase):
                 (line.split() for line in git_bytes(self.root, "ls-remote", "--tags", self.remote).decode().splitlines())}
 
     def test_upstream_drift_after_group_success_blocks_gateway_before_publication(self):
-        with patch.object(g, "connect") as connect, self.assertRaisesRegex(ValueError, "upstream changed"):
+        with (patch.object(g, "connect") as connect, patch.object(g, "check_checkout") as checkout,
+              self.assertRaisesRegex(ValueError, "upstream changed")):
             g.deploy_gateway(self.sha, self.receipt, expected_upstreams={"core-service": self.sha, g.OPS: self.old})
+        checkout.assert_not_called()
+        self.ci.assert_called_once_with(self.sha)
         connect.assert_not_called()
         self.assertEqual(len(self.tags()), 1)
 
@@ -115,6 +118,22 @@ class GatewayRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer confirmed"):
             self.deploy(self.app(self.old), self.app(self.sha, "Error"), self.app(self.sha))
         self.assertEqual(len(self.tags()), 2)
+
+    def test_combined_gateway_rejects_wrong_checkout_before_scheduling(self):
+        git_bytes(self.root, "update-ref", "HEAD", self.old)
+        plan = {"deploy": [], "gateway": {"changed": True}}
+        with (patch.object(g, "deploy_services") as schedule,
+              self.assertRaisesRegex(ValueError, "tested Actions checkout")):
+            g.deploy(self.sha, self.receipt, plan)
+        schedule.assert_not_called()
+        self.assertEqual(len(self.tags()), 1)
+
+    def test_standalone_gateway_rejects_wrong_checkout_before_publication(self):
+        git_bytes(self.root, "update-ref", "HEAD", self.old)
+        with self.assertRaisesRegex(ValueError, "tested Actions checkout"):
+            self.deploy()
+        self.ci.assert_not_called()
+        self.assertEqual(len(self.tags()), 1)
 
     def test_success_only_publishes_odd_tag(self):
         self.deploy(self.app(self.old), self.app(self.sha))

@@ -16,7 +16,7 @@ from copy import deepcopy
 from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 import yaml
 
@@ -554,8 +554,25 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER, *, pa
     release.require(not expected, "Missing workload or hook in the rendered release")
 
 
+_record_lock = Lock()
+
+
+@lru_cache(maxsize=32)
+def _release_record_bytes(root, revision):
+    return git_bytes(root, "show", revision + ":release-record.json")
+
+
+def read_release_record(revision):
+    """Share immutable Git bytes, never a mutable record or a validation result."""
+    release.require(release.gate.valid_sha(revision), "Expected an immutable release commit")
+    # Parallel service checks can share the same initial or paired release.
+    with _record_lock:
+        data = _release_record_bytes(ROOT, revision)
+    return json.loads(data)
+
+
 def service_record(name, revision):
-    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    previous = read_release_record(revision)
     release.validate_receipt(previous)
     release.require(name in previous["selection"]["deploy"], "Unexpected service release")
     return previous
@@ -631,7 +648,7 @@ def point_services(record, services, *, before_push=None):
                     and re.fullmatch("[0-9a-f]{40}", revision), "Invalid service release")
     url = Fork(release.SOURCE).url
     release.require(set(services) <= set(record["selection"]["deploy"]), "Unselected service tag")
-    stored = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    stored = read_release_record(revision)
     release.require(stored == {key: value for key, value in record.items() if key != "gitopsRevision"},
                     "Release receipt differs from the published commit")
     refs = [f"{revision}:refs/tags/{APPS[n]}/{version}" for n in services]
@@ -930,9 +947,10 @@ def gateway_upstreams():
 
 def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, baseline=None):
     """Publish only from a known good Gateway. Recovery retags that exact Git tree."""
-    check_checkout(sha)
+    # The combined path already checked HEAD in checked_receipt() and connected in preflight.
+    if expected_upstreams is None:
+        check_checkout(sha)
     release.check(sha)
-    # The combined service job already created its kubeconfig in preflight.
     if expected_upstreams is None:
         connect()
     elif gateway_upstreams() != expected_upstreams:
@@ -1246,7 +1264,7 @@ def check_baselines(plan, names, version=None, *, latest=None):
 def pending_runner(sha, plan):
     """Recover the exact Ops release if its matching Runner tag was never published."""
     revision = plan["baselines"][OPS]
-    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    previous = read_release_record(revision)
     selected = previous["selection"]
     if (selected["deploy"] != [OPS, RUNNER]
             or selected["baselines"][RUNNER] != plan["baselines"][RUNNER]):
@@ -1274,7 +1292,7 @@ def verify_deployed(sha, plan, records, settings, *, just_verified=None):
                 continue
         else:
             release.require(revision == plan["baselines"][name], "Previous service tag changed")
-            record = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+            record = read_release_record(revision)
             if record["sourceSha"] != sha:
                 continue
             record["gitopsRevision"] = revision
@@ -1347,7 +1365,7 @@ def evaluation_workload(name, files, record):
 
 
 def recovery_baseline(name, baseline):
-    previous = json.loads(git_bytes(ROOT, "show", baseline + ":release-record.json"))
+    previous = read_release_record(baseline)
     release.validate_receipt(previous)
     release.require(name in previous["selection"]["deploy"], "Unexpected rollback baseline")
     digest = previous["images"][name].split("@")[1]
@@ -1784,6 +1802,7 @@ def deploy_services(sha, plan, images, receipt):
 
 
 def main():
+    _release_record_bytes.cache_clear()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("plan", "backend-reuse", "verify-unchanged", "preflight", "build", "bootstrap",
                                             "deploy", "gateway", "pre-build-check", "final-health-check"))

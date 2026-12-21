@@ -552,8 +552,9 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("gh auth setup-git", run["run"])
         self.assertIn('--receipt "$RUNNER_TEMP/gateway.json"', run["run"])
         self.assertEqual(run["if"], "inputs.target == 'platform'")
-        self.assertEqual(web["needs"], ["gate", "web-plan", "pre-build-check"])
-        self.assertIn("needs.web-plan.outputs.web_required == 'true'", web["if"])
+        self.assertEqual(web["needs"], ["gate", "pre-build-check"])
+        self.assertEqual(web["if"], "${{ !cancelled() && needs.pre-build-check.result == 'success' }}")
+        self.assertEqual(web["env"]["SOURCE_SHA"], "${{ needs.gate.outputs.sha }}")
         reuse = w["jobs"]["backend-reuse"]
         self.assertEqual(reuse["runs-on"], "ubuntu-24.04")
         self.assertIn("needs.web-plan.outputs.web_required == 'false'", reuse["if"])
@@ -588,16 +589,12 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(record["permissions"]["contents"], "read")
         for job in (pre_build_check, web):
             self.assertIn("!cancelled()", job["if"])
-            for target in ("eks", "platform"):
-                self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
+        for target in ("eks", "platform", "bootstrap"):
+            self.assertIn(f"inputs.target != '{target}'", pre_build_check["if"])
         self.assertEqual(w["jobs"]["platform-publish"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
                                                            "rollout_required": "${{ steps.publish.outputs.verify_required != 'false' || steps.publish.outputs.rollout_plan != '{}' }}",
                                                            "rollout_plan": "${{ steps.publish.outputs.rollout_plan }}"})
-        self.assertIn("inputs.target != 'bootstrap'", pre_build_check["if"])
-        self.assertIn("inputs.target != 'bootstrap'", web["if"])
-        self.assertIn("needs.pre-build-check.result == 'success'", web["if"])
-        self.assertNotIn("skipped", web["if"])
         self.assertEqual(pre_build_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         # Leave time for runner setup and CI checks outside the shared 30-minute wait.
         self.assertGreater(int(pre_build_check["timeout-minutes"]), 50)

@@ -1,4 +1,5 @@
 """Offline EKS selection, service rendering, hook ownership and immutable tag tests."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,45 @@ class ServiceReleases(unittest.TestCase):
         self.addCleanup(gitops.source_files.cache_clear)
         gitops.render_source.cache_clear()
         self.addCleanup(gitops.render_source.cache_clear)
+
+    def test_same_commit_shares_only_git_bytes_across_services_and_recovery(self):
+        revision = "c" * 40
+        record = receipt("a" * 40)
+        self.addCleanup(gitops._release_record_bytes.cache_clear)
+        gitops._release_record_bytes.cache_clear()
+        with (patch.dict(os.environ, ENV),
+              patch.object(gitops, "git_bytes", return_value=json.dumps(record).encode()) as read,
+              patch.object(gitops.release, "aws") as ecr):
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                copies = list(pool.map(lambda name: gitops.service_record(name, revision), gitops.ORDER))
+            copies[0]["images"].clear()
+            self.assertEqual(copies[1], record)
+            self.assertIsNone(gitops.pending_runner("a" * 40, {"baselines": {gitops.OPS: revision}}))
+            with patch.dict(os.environ, AWS_ACCOUNT_ID="999999999999"), self.assertRaisesRegex(ValueError, "target mismatch"):
+                gitops.service_record(gitops.OPS, revision)
+            ecr.return_value = {"images": [{"imageId": {"imageDigest": "sha256:" + "a" * 64}}]}
+            self.assertEqual(gitops.recovery_baseline(gitops.OPS, revision), record)
+            ecr.return_value = {"images": []}
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                gitops.recovery_baseline(gitops.OPS, revision)
+            read.assert_called_once_with(ROOT, "show", revision + ":release-record.json")
+            gitops.read_release_record("d" * 40)
+            self.assertEqual(read.call_count, 2)
+            with self.assertRaisesRegex(ValueError, "immutable"):
+                gitops.read_release_record("HEAD")
+
+    def test_failed_record_read_is_not_cached_and_cli_starts_fresh(self):
+        revision = "e" * 40
+        self.addCleanup(gitops._release_record_bytes.cache_clear)
+        gitops._release_record_bytes.cache_clear()
+        with (patch.object(gitops, "git_bytes", side_effect=[OSError(), b"{}", b"{}"]) as read,
+              patch.object(gitops.sys, "argv", ["gitops.py", "final-health-check", "--sha", revision]),
+              patch.object(gitops, "final_health_check", side_effect=gitops.read_release_record)):
+            with self.assertRaises(OSError):
+                gitops.read_release_record(revision)
+            self.assertEqual(gitops.read_release_record(revision), {})
+            gitops.main()
+            self.assertEqual(read.call_count, 3)
 
     def test_only_selected_sources_and_hook_dependencies_are_rendered(self):
         sha = "a" * 40

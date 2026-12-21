@@ -512,11 +512,8 @@ jobs:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
     # pre-build-check enforces publication, deployment or a verified skip, and cluster health.
-    needs: [gate, web-plan, pre-build-check]
-    if: >-
-      !cancelled() && needs.gate.outputs.ready == 'true' && needs.pre-build-check.result == 'success' &&
-      needs.web-plan.result == 'success' && needs.web-plan.outputs.web_required == 'true' &&
-      inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
+    needs: [gate, pre-build-check]
+    if: ${{ !cancelled() && needs.pre-build-check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: eks-production
