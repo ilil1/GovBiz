@@ -13,6 +13,7 @@ echo "Test evidence: $LAB_ROOT"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "results=$LAB_ROOT" >> "$GITHUB_OUTPUT"; fi
 kind version | grep -F v0.33.0
 python3 -c 'import yaml'
+if [[ "$mode" == ai-canary ]]; then helm version --short; fi
 docker info >/dev/null
 fetch() {
   curl -fsSL --retry 3 "$1" -o "$LAB_ROOT/$2"

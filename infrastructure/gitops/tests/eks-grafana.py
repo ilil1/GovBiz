@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import quote
@@ -13,6 +14,9 @@ from urllib.parse import quote
 import yaml
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root.parents[1]))
+from infrastructure.gitops.scripts.helm import prometheus_chart
+
 chart = root / "official-charts/grafana"
 values = chart / "eks"
 lock = yaml.safe_load((chart / "chart.lock.yaml").read_text())
@@ -30,7 +34,7 @@ config, service, deployment = yaml.safe_load_all(run(
 dashboard = next(row for row in yaml.safe_load_all(run("kubectl", "kustomize", values)) if row["kind"] == "ConfigMap")
 grafana = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
 prometheus = next(row["spec"]["template"]["spec"]["containers"][0]["image"]
-                  for row in yaml.safe_load_all((root / "reliability/eks/prometheus.yaml").read_text())
+                  for row in prometheus_chart.render()
                   if row["kind"] == "Deployment")
 name = "grafana-check-" + secrets.token_hex(6)
 password = secrets.token_urlsafe(24)

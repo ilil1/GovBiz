@@ -19,7 +19,7 @@ from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
-    GRAFANA_BRANCH, GRAFANA_PATH, publish_eks_source, verify_profiles,
+    GRAFANA_BRANCH, GRAFANA_PATH, PROMETHEUS_BRANCH, PROMETHEUS_PATH, publish_eks_source, verify_profiles,
 )
 
 ROOT = gitops.ROOT
@@ -172,7 +172,8 @@ def create_once(row, installation):
 
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
 REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", **{n: "services/" + n for n in gitops.ORDER},
-                      "autoscaler": "platform/cluster-autoscaler", "grafana": "platform/grafana"}
+                      "autoscaler": "platform/cluster-autoscaler", "grafana": "platform/grafana",
+                      "prometheus": "platform/prometheus"}
 
 
 def registration_state(row, installation):
@@ -243,7 +244,8 @@ def ready(rows, revision=None, *, pending_claims=False):
         if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
         if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
-                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler", "govbiz-grafana")) and phase != "Succeeded":
+                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler",
+                                                            "govbiz-grafana", "govbiz-prometheus")) and phase != "Succeeded":
             return False
         if isinstance(revision, list):
             if status.get("sync", {}).get("revisions") != revision:
@@ -583,32 +585,31 @@ def install_rollouts(installation, account):
     kube("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts", "--timeout=300s", timeout=320)
 
 
-def install_quality(installation):
-    rows = list(yaml.safe_load_all((RELIABILITY / "prometheus.yaml").read_text()))
-    config, = [row for row in rows if row["kind"] == "ConfigMap"]
-    digest = hashlib.sha256(config["data"]["prometheus.yml"].encode()).hexdigest()[:12]
-    config["metadata"]["name"] = "core-prometheus-" + digest
-    config["immutable"] = True
-    for row in rows:
-        if row["kind"] == "Deployment":
-            volumes = row["spec"]["template"]["spec"]["volumes"]
-            volume, = [v for v in volumes if v["name"] == "config"]
-            volume["configMap"]["name"] = config["metadata"]["name"]
-            if not needs_creation(row, installation):
-                # Only replace the owned config reference. A new Pod loads both scrape jobs.
-                target = "deployment/core-prometheus"
-                live = json.loads(kube("-n", MSA, "get", target, "-o", "json"))
-                meta = live["metadata"]
-                if meta["labels"].get("govbiz.io/bootstrap") != installation:
-                    raise ValueError("Prometheus ownership changed")
-                current, = [v for v in live["spec"]["template"]["spec"]["volumes"] if v["name"] == "config"]
-                if current["configMap"]["name"] != config["metadata"]["name"]:
-                    update = {"metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"]},
-                              "spec": {"template": {"spec": {"volumes": [volume]}}}}
-                    kube("-n", MSA, "patch", target, "--type=strategic", "-p", json.dumps(update))
+def install_prometheus(installation, sha):
+    rows = registration_names(["govbiz-prometheus"])
+    states = [registration_state(row, installation) for row in rows]
+    if states[1] is None:
+        # Only the existing Service and discovery permissions have names in common.
+        for kind in ("service", "serviceaccount", "role", "rolebinding"):
+            resource = kind + "/core-prometheus"
+            raw = kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "json")
+            if not raw:
                 continue
-        create_once(row, installation)
-    kube("-n", MSA, "rollout", "status", "deployment/core-prometheus", "--timeout=300s", timeout=320)
+            meta = json.loads(raw)["metadata"]
+            if (meta.get("labels", {}).get("govbiz.io/bootstrap") != installation
+                    or meta.get("deletionTimestamp")
+                    or meta.get("annotations", {}).get("argocd.argoproj.io/tracking-id")):
+                raise ValueError("Unmanaged Prometheus resource: " + resource)
+        for resource in ("deployment/govbiz-prometheus", "configmap/govbiz-prometheus"):
+            if kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "name"):
+                raise ValueError("Unmanaged Prometheus resource: " + resource)
+    check_source(sha)
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
+                                  PROMETHEUS_BRANCH, PROMETHEUS_PATH)
+    if states != ["registered", "registered"]:
+        create_registrations("prometheus", rows, installation)
+    version = yaml.safe_load((ROOT / PROMETHEUS_PATH / "chart.lock.yaml").read_text())["version"]
+    wait_for(lambda: ready(rows, [version, revision]), "Check Prometheus chart and discovery sync")
 
 
 def install_archive(installation, account):
@@ -652,7 +653,7 @@ def install(stages, installation, argo, sha, account):
         run_id = start_bootstrap()
     wait_for_initial_publication(sha, run_id)
     revision = register_platform(stages, installation, sha, account, run_id)
-    install_quality(installation)
+    install_prometheus(installation, sha)
     register_services(installation, revision)
 
 
@@ -700,15 +701,19 @@ def provision(config, account):
         stages = plan(config)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
         install_rollouts(installation, account)
-        if not core_installed(stages, installation):
+        installed = core_installed(stages, installation)
+        if not installed:
             install(stages, installation, argo.decode(), sha, account)
         else:
             sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)
-            install_quality(installation)
+            # Allow the new Pod label in Grafana before switching a running Service.
+            install_grafana(installation, sha)
+            install_prometheus(installation, sha)
         install_archive(installation, account)
         install_autoscaler(installation, sha, account)
-        install_grafana(installation, sha)
+        if not installed:
+            install_grafana(installation, sha)
 
 
 def install_grafana(installation, sha):

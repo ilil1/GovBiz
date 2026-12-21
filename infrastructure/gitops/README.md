@@ -1,6 +1,6 @@
 # GovBiz Kubernetes · GitOps
 
-[Grafana 배포 품질 대시보드](docs/grafana.md) · [Argo CD 설정](argocd/README.md) · [EKS Application](argocd/applications/eks/) · [로컬 Application](argocd/applications/local/) · [AppProject](argocd/projects/)
+[Prometheus 지표 수집](docs/prometheus.md) · [Grafana 배포 품질 대시보드](docs/grafana.md) · [Argo CD 설정](argocd/README.md) · [EKS Application](argocd/applications/eks/) · [로컬 Application](argocd/applications/local/) · [AppProject](argocd/projects/)
 
 애플리케이션과 배포 설정은 통합 저장소의 `infrastructure/gitops/`에서 함께 관리합니다.
 EKS의 [기반 리소스](cluster/eks/)와 [검증 권한](argocd/release-rbac/)은 각각 전용 브랜치에서 동기화합니다. 개발은 `skn-* → main` PR 흐름을 사용하며,

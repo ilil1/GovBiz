@@ -23,7 +23,7 @@
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Grafana에는 별도 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Prometheus에는 `deploy/eks/prometheus/31.3.1`, Grafana에는 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
 - 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
@@ -79,6 +79,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    10개 Application을 매 회차 병렬 조회합니다. 먼저 정상화된 대상도 다시 확인하며 같은 회차에 10개 모두 동기화 작업이 성공하고 Synced·Healthy여야 다음 단계로 넘어갑니다.
 6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
+   이후 [Prometheus](../../gitops/docs/prometheus.md)를 별도 등록합니다. 공식 차트 버전과 Git 리비전이 모두 일치하고 동기화가 성공한 뒤 Synced·Healthy가 확인돼야 업무 서비스를 등록합니다. 기존 설치의 재실행에서는 Grafana가 새 Pod에도 연결되도록 먼저 Grafana NetworkPolicy를 동기화합니다.
 7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인한 뒤 10개 Application의 상태를 다시 확인합니다. 재확인 중 이상이 생기면 남은 대기 시간 안에 복구를 기다리고 태그도 다시 검증합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)에서 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 Application이 같은 조회 회차에 모두 최초 배포 커밋으로 동기화되고 정상 상태가 되면 평가 실행기를 등록합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 100분(기존 공통 상한 유지), 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 `bootstrap-backend` 작업에서 확인합니다.

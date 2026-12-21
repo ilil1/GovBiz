@@ -1,6 +1,6 @@
 # Grafana로 Core·AI Canary 품질 비교하기
 
-EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 기존 Prometheus가 10초마다 수집한다. Grafana는 같은 Prometheus를 조회한다. Grafana가 중지돼도 Argo Rollouts의 PromQL 판정과 Git 복구 태그 발행에는 영향을 주지 않는다.
+EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [Prometheus](prometheus.md)가 10초마다 수집한다. Grafana는 같은 Prometheus를 조회한다. Grafana가 중지돼도 Argo Rollouts의 PromQL 판정과 Git 복구 태그 발행에는 영향을 주지 않는다.
 
 ## 설치와 동기화
 

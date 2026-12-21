@@ -88,6 +88,22 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(publish(), self.sha)
         self.assertEqual(self.recheck.call_count, 2)
 
+    def test_prometheus_publication_only_tracks_server_and_discovery_inputs(self):
+        def publish():
+            return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,
+                                              release.PROMETHEUS_BRANCH, release.PROMETHEUS_PATH)
+
+        initial = self.sha
+        self.assertEqual(publish(), initial)
+        self.files[release.GRAFANA_PATH + "/eks/canary.json"] += b"\n"
+        self.commit()
+        self.assertEqual(publish(), initial)
+        for filename in ("values.yaml", "rbac.yaml", "service.yaml"):
+            self.files[release.PROMETHEUS_PATH + "/eks/" + filename] += b"\n"
+            self.commit()
+            self.assertEqual(publish(), self.sha)
+        self.assertEqual(self.recheck.call_count, 4)
+
     def set_image(self, name, environment, **changes):
         path = release.DATA_CHARTS[name] + "/" + release.data_values_file(name, environment)
         values = yaml.safe_load(self.files[path])

@@ -12,7 +12,8 @@ spec:
   egress:
     - to:
         - podSelector:
-            matchLabels: {app: core-prometheus}
+            matchExpressions:
+              - {key: app, operator: In, values: [core-prometheus, govbiz-prometheus]}
       ports: [{protocol: TCP, port: 9090}]
     - to:
         - namespaceSelector:

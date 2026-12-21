@@ -1,0 +1,86 @@
+# Only the server. Discovery uses the namespace Role in rbac.yaml.
+rbac:
+  create: false
+serviceAccounts:
+  server:
+    create: false
+    name: core-prometheus
+alertmanager: {enabled: false}
+kube-state-metrics: {enabled: false}
+prometheus-node-exporter: {enabled: false}
+prometheus-pushgateway: {enabled: false}
+configmapReload:
+  prometheus:
+    enabled: false
+server:
+  fullnameOverride: govbiz-prometheus
+  image:
+    repository: prom/prometheus
+    tag: v3.5.0
+    distroless: false
+  # Keep the lifecycle HTTP endpoint disabled. Reload the mounted file in-process.
+  extraFlags: [enable-feature=auto-reload-config]
+  service:
+    enabled: false
+  podLabels:
+    app: govbiz-prometheus
+  strategy:
+    type: RollingUpdate
+  persistentVolume:
+    enabled: false
+    mountPath: /data
+  emptyDir:
+    sizeLimit: 1Gi
+  retention: 6h
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  global:
+    scrape_interval: 10s
+    scrape_timeout: 5s
+    evaluation_interval: null
+scrapeConfigs: null
+serverFiles:
+  prometheus.yml:
+    rule_files: []
+    scrape_configs:
+    - job_name: core
+      metrics_path: /internal/core-metrics
+      kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [govbiz-msa]
+        selectors:
+        - role: pod
+          label: app.kubernetes.io/name=core-service
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_name, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_ready]
+        regex: core-service;http;true
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: govbiz_core_(errors|slow)_total
+        target_label: signal
+        replacement: '$1'
+    - job_name: ai
+      metrics_path: /internal/ai-metrics
+      kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [govbiz-msa]
+        selectors:
+        - role: pod
+          label: app.kubernetes.io/name=ai-service
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_container_name, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_ready]
+        regex: ai-service;http;true
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
+      metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: govbiz_ai_(errors|slow)_total
+        target_label: signal
+        replacement: '$1'

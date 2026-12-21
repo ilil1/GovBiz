@@ -297,6 +297,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
                 patch.object(fresh, "wait_for_initial_publication", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
+                patch.object(fresh, "install_prometheus") as prometheus,
                 patch.object(fresh, "kube", return_value=""),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
@@ -306,10 +307,12 @@ class BootstrapTests(unittest.TestCase):
                 if fail:
                     with patch.object(fresh, "wait_for", side_effect=TimeoutError), self.assertRaises(TimeoutError):
                         fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    prometheus.assert_not_called()
                     dispatch.assert_not_called()
                 else:
                     with patch.object(fresh, "wait_for", wraps=fresh.wait_for) as wait:
                         fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    prometheus.assert_called_once_with("id", "sha")
                     self.assertGreater(wait.call_args_list[0].kwargs["timeout"], 6 * 300 + 750)
                     sleep.assert_not_called()
                     first.assert_called_once_with("sha", "account", 123)
@@ -486,6 +489,7 @@ class BootstrapTests(unittest.TestCase):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations"),
+            patch.object(fresh, "install_prometheus") as prometheus,
             # Catalog can be the only application created before interruption.
             patch.object(fresh, "registration_state", side_effect=lambda row, _: (
                 "registered" if row["metadata"]["name"] == "govbiz-catalog" else None)),
@@ -498,6 +502,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "ready", return_value=True),
         ):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
+            prometheus.assert_called_once_with("id", "sha")
             platform.assert_called_once_with("sha", None)
             self.assertEqual(dispatch.call_args_list, [call("platform")])
 
@@ -542,15 +547,18 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "install_rollouts") as rollouts,
-            patch.object(fresh, "install_quality"), patch.object(fresh, "install_archive") as backup,
+            patch.object(fresh, "install_prometheus") as prometheus, patch.object(fresh, "install_archive") as backup,
             patch.object(fresh, "install_autoscaler") as autoscaler, patch.object(fresh, "install_grafana") as grafana,
             patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
+            grafana.assert_called_once()
+            prometheus.side_effect = lambda *_: self.assertEqual(grafana.call_count, 2)
             fresh.provision(self.inputs, account)
         self.assertEqual(rollouts.call_count, 2)
         self.assertEqual(backup.call_count, 2)
+        prometheus.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(grafana.call_args_list, [call(install.call_args.args[1], sha)] * 2)
         self.assertEqual(plan.call_args_list, [call(self.inputs), call(self.inputs)])
         self.assertEqual(autoscaler.call_args_list, [call(install.call_args.args[1], sha, account)] * 2)

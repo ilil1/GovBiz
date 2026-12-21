@@ -1,0 +1,6 @@
+repository: https://prometheus-community.github.io/helm-charts
+name: prometheus
+version: 31.3.1
+appVersion: v3.17.0
+url: https://github.com/prometheus-community/helm-charts/releases/download/prometheus-31.3.1/prometheus-31.3.1.tgz
+sha256: 4de944ff7a9db1590fbc7558e0fd453d479b660e3f7a2ce7badff63aea19d8ec

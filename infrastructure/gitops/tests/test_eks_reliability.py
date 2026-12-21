@@ -74,33 +74,37 @@ class EksReliability(unittest.TestCase):
         ):
             bootstrap.install_rollouts("test", ACCOUNT)
 
-    def test_prometheus_update_is_owned_and_idempotent(self):
-        old = {"name": "config", "configMap": {"name": "core-prometheus"}}
-        live = {"metadata": {"uid": "uid", "resourceVersion": "7", "labels": {"govbiz.io/bootstrap": "ours"}},
-                "spec": {"template": {"spec": {"volumes": [old]}}}}
-        with (patch.object(bootstrap, "create_once") as create,
-              patch.object(bootstrap, "needs_creation", return_value=False),
-              patch.object(bootstrap, "kube", return_value=json.dumps(live)) as kube):
-            bootstrap.install_quality("ours")
-            config, = [c.args[0] for c in create.call_args_list if c.args[0]["kind"] == "ConfigMap"]
-            jobs = yaml.safe_load(config["data"]["prometheus.yml"])["scrape_configs"]
-            self.assertEqual({j["job_name"] for j in jobs}, {"core", "ai"})
-            for job in jobs:
-                name = job["job_name"]
-                self.assertEqual(job["metrics_path"], f"/internal/{name}-metrics")
-                self.assertEqual(job["relabel_configs"][0]["regex"], f"{name}-service;http;true")
-                self.assertEqual(job["metric_relabel_configs"][0]["regex"], f"govbiz_{name}_(errors|slow)_total")
-            update, = [json.loads(c.args[-1]) for c in kube.call_args_list if "patch" in c.args]
-            self.assertEqual(update["metadata"], {"uid": "uid", "resourceVersion": "7"})
-            live["spec"] = update["spec"]
-            self.assertEqual(live["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"],
-                             config["metadata"]["name"])
-            kube.reset_mock()
-            kube.return_value = json.dumps(live)
-            bootstrap.install_quality("ours")
-            self.assertFalse(any("patch" in c.args for c in kube.call_args_list))
-            with self.assertRaisesRegex(ValueError, "ownership"):
-                bootstrap.install_quality("other")
+    def test_prometheus_registration_waits_for_both_sources_and_resumes(self):
+        rows = bootstrap.registration_names(["govbiz-prometheus"])
+        for state in (None, "registered"):
+            with (patch.object(bootstrap, "registration_state", return_value=state),
+                  patch.object(bootstrap, "kube", side_effect=lambda *args: json.dumps({
+                      "metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}
+                  }) if args[-1] == "json" else "") as kube,
+                  patch.object(bootstrap, "check_source"),
+                  patch.object(bootstrap, "publish_eks_source", return_value="approved") as publish,
+                  patch.object(bootstrap, "create_registrations") as register,
+                  patch.object(bootstrap, "wait_for", side_effect=lambda check, _: self.assertTrue(check())),
+                  patch.object(bootstrap, "ready", return_value=True) as ready):
+                bootstrap.install_prometheus("ours", "sha")
+                self.assertEqual(publish.call_args.args[-2:], (bootstrap.PROMETHEUS_BRANCH, bootstrap.PROMETHEUS_PATH))
+                ready.assert_called_once_with(rows, [bootstrap.PROMETHEUS_BRANCH.rsplit("/", 1)[1], "approved"])
+                if state:
+                    register.assert_not_called()
+                    kube.assert_not_called()
+                else:
+                    register.assert_called_once_with("prometheus", rows, "ours")
+                    self.assertTrue(all(c.args[2] == "get" for c in kube.call_args_list))
+
+    def test_prometheus_registration_rejects_conflicts_before_publication(self):
+        for resource in ("service", "serviceaccount", "role", "rolebinding", "deployment", "configmap"):
+            with (patch.object(bootstrap, "registration_state", return_value=None),
+                  patch.object(bootstrap, "kube", side_effect=lambda *args: json.dumps({"metadata": {}})
+                               if args[3].startswith(resource + "/") else ""),
+                  patch.object(bootstrap, "publish_eks_source") as publish,
+                  self.assertRaisesRegex(ValueError, "Unmanaged Prometheus")):
+                bootstrap.install_prometheus("ours", "sha")
+            publish.assert_not_called()
 
     def test_analysis_uses_only_candidate_and_fails_closed(self):
         for service in ("core-service", "ai-service"):

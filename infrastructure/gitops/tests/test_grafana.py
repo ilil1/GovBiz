@@ -7,6 +7,7 @@ import unittest
 
 import yaml
 
+from infrastructure.gitops.scripts.helm import prometheus_chart
 from infrastructure.gitops.scripts.release.platform_release import GRAFANA_BRANCH, GRAFANA_PATH
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,10 +63,13 @@ class GrafanaTests(unittest.TestCase):
                          {("govbiz-grafana-admin", "admin-user"), ("govbiz-grafana-admin", "admin-password")})
         self.assertIn(self.dashboard["metadata"]["name"], [v.get("configMap", {}).get("name")
                                                            for v in pod["spec"]["volumes"]])
-        prom = next(o for o in yaml.safe_load_all((ROOT / "reliability/eks/prometheus.yaml").read_text())
+        prom = next(o for o in prometheus_chart.render()
                     if o["kind"] == "Service")
         dest, = self.policy["spec"]["egress"][0]["to"]
-        self.assertEqual(dest["podSelector"]["matchLabels"], prom["spec"]["selector"])
+        selector, = dest["podSelector"]["matchExpressions"]
+        self.assertEqual(selector["operator"], "In")
+        self.assertIn(prom["spec"]["selector"][selector["key"]], selector["values"])
+        self.assertIn("core-prometheus", selector["values"])
         source, = yaml.safe_load(self.config["data"]["datasources.yaml"])["datasources"]
         self.assertEqual(source["url"], "http://%s.%s.svc:%s" % (
             prom["metadata"]["name"], prom["metadata"]["namespace"], prom["spec"]["ports"][0]["port"]))

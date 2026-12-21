@@ -18,7 +18,8 @@ on:
       - infrastructure/gitops/scripts/smoke/core_canary/run.sh
       - infrastructure/gitops/applications/base/ai-service/**
       - infrastructure/gitops/applications/overlays/eks/ai-service/**
-      - infrastructure/gitops/reliability/eks/prometheus.yaml
+      - infrastructure/gitops/official-charts/prometheus/**
+      - infrastructure/gitops/scripts/helm/prometheus_chart.py
       - infrastructure/gitops/kind/local.yaml
       - infrastructure/eks/scripts/gitops.py
       - infrastructure/gitops/tests/test_ai_canary.py

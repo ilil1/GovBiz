@@ -6,6 +6,8 @@ from urllib.parse import quote
 
 import yaml
 
+from infrastructure.gitops.scripts.helm import prometheus_chart
+
 HERE = Path(__file__).resolve().parent
 GITOPS = HERE.parents[2]
 
@@ -13,13 +15,13 @@ GITOPS = HERE.parents[2]
 def setup(apply, kube):
     apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "ai-proof"},
                "data": {"ai_server.py": (HERE / "ai_server.py").read_text()}})
-    for obj in yaml.safe_load_all((GITOPS / "reliability/eks/prometheus.yaml").read_text()):
+    for obj in prometheus_chart.render():
         if obj["kind"] == "ConfigMap":
             config = yaml.safe_load(obj["data"]["prometheus.yml"])
             config["global"] = {"scrape_interval": "2s", "scrape_timeout": "1s"}
             obj["data"]["prometheus.yml"] = yaml.safe_dump(config)
         apply(obj)
-    kube("rollout", "status", "deployment/core-prometheus", "--timeout=300s")
+    kube("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s")
 
 
 def manifests(case, image):

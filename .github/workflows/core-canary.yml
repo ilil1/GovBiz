@@ -59,6 +59,16 @@ jobs:
           sha256sum --check kind-linux-amd64.sha256sum
           install -m 755 kind-linux-amd64 kind
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install verified Helm for the AI Prometheus chart
+        if: matrix.mode == 'ai-canary'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz
+          curl -fsSLO https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz.sha256sum
+          sha256sum --check helm-v4.3.0-linux-amd64.tar.gz.sha256sum
+          tar -xzf helm-v4.3.0-linux-amd64.tar.gz
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
       - id: lab
         name: Run isolated ${{ matrix.mode }} checks
         run: bash infrastructure/gitops/scripts/smoke/core_canary/run.sh "${{ matrix.mode }}"

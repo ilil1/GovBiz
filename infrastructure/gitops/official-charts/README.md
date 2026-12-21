@@ -1,5 +1,9 @@
 # 공식 Helm 차트
 
+## Prometheus
+
+EKS용 [공식 차트](prometheus/chart.lock.yaml)와 [수집 설정](prometheus/eks/values.yaml)을 사용합니다. [네임스페이스 권한](prometheus/eks/rbac.yaml)과 [기존 서비스 주소](prometheus/eks/service.yaml)는 같은 Application의 Kustomize에서 관리합니다. [배포 및 검증 절차](../docs/prometheus.md)와 [차트 라이선스](LICENSE-Apache-2.0)를 참고하세요.
+
 ## Grafana
 
 EKS용 [Grafana 차트](grafana/chart.lock.yaml)는 [공식 저장소](https://grafana-community.github.io/helm-charts/)의 원본과 [환경 설정](grafana/eks/values.yaml)을 사용합니다. 차트 라이선스는 [Apache 2.0](LICENSE-Apache-2.0)입니다. [대시보드 구성과 접속 절차](../docs/grafana.md)를 참고하세요.

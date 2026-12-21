@@ -15,6 +15,16 @@ with patch.object(sys, "path", [str(ROOT), *sys.path]):
 
 
 class AiCanaryTests(unittest.TestCase):
+    def test_ai_drill_uses_the_eks_prometheus_chart_with_a_short_scrape_interval(self):
+        resources = []
+        kube = Mock()
+        ai_lab.setup(resources.append, kube)
+        config, = [r for r in resources if r["kind"] == "ConfigMap" and "prometheus.yml" in r["data"]]
+        metrics = yaml.safe_load(config["data"]["prometheus.yml"])
+        self.assertEqual(metrics["global"], {"scrape_interval": "2s", "scrape_timeout": "1s"})
+        self.assertCountEqual([j["job_name"] for j in metrics["scrape_configs"]], ["ai", "core"])
+        kube.assert_called_once_with("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s")
+
     def test_candidate_runs_service_and_production_analysis(self):
         eks = ROOT / "infrastructure/gitops/applications/overlays/eks/ai-service"
         for case in ("baseline", "error", "slow", "good"):
@@ -80,5 +90,5 @@ class AiCanaryTests(unittest.TestCase):
         self.assertIn('["ai-canary"]', shared["jobs"]["kind-canary"]["strategy"]["matrix"]["mode"])
         for path in ("backend/ai-service/app/**", "packages/govbiz-ai-runtime/**",
                      "infrastructure/gitops/applications/overlays/eks/ai-service/**",
-                     "infrastructure/gitops/reliability/eks/prometheus.yaml"):
+                     "infrastructure/gitops/official-charts/prometheus/**"):
             self.assertIn(path, workflow["on"]["pull_request"]["paths"])

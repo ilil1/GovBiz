@@ -1,12 +1,16 @@
 """Use the production PromQL and Prometheus version with deterministic time series."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 import yaml
 
 root = Path(__file__).resolve().parents[1]
-objects = list(yaml.safe_load_all((root / "reliability/eks/prometheus.yaml").read_text()))
+sys.path.insert(0, str(root.parents[1]))
+from infrastructure.gitops.scripts.helm import prometheus_chart
+
+objects = prometheus_chart.render()
 metrics = next(row["data"]["prometheus.yml"] for row in objects if row["kind"] == "ConfigMap")
 image = next(row["spec"]["template"]["spec"]["containers"][0]["image"]
              for row in objects if row["kind"] == "Deployment")

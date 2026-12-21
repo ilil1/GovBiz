@@ -22,7 +22,7 @@ aws cloudformation deploy --stack-name govbiz-mysql-archive \
 [Core](../../gitops/applications/overlays/eks/core-service/)와 [AI](../../gitops/applications/overlays/eks/ai-service/)의 EKS Overlay에서만 Deployment를 Rollout으로 변환한다. HPA는 CPU 60% 목표와 2~3개 범위를 유지한다. 최초 설치는 비교할 이전 버전이 없어 바로 안정 버전이 된다. 이후 Pod 템플릿 변경 시 다음 순서로 진행한다.
 
 1. 새 버전의 목표 Pod 비중을 33%로 설정한다. 두세 개 중 한 개가 후보가 된다. 별도 트래픽 라우터가 없어 실제 요청 비율은 달라질 수 있다.
-2. 공용 [Prometheus](../../gitops/reliability/eks/prometheus.yaml)가 준비된 Pod에서 10초마다 누적 건수를 수집한다. 기존 서비스 이름 `core-prometheus`를 유지하고 수집 작업을 `core`와 `ai`로 구분한다. 요청 본문과 사용자 식별 정보는 포함하지 않는다. 임시 저장소에 최대 6시간 보관한다.
+2. 공용 [Prometheus](../../gitops/official-charts/prometheus/eks/values.yaml)가 준비된 Pod에서 10초마다 누적 건수를 수집한다. 기존 서비스 이름 `core-prometheus`를 유지하고 수집 작업을 `core`와 `ai`로 구분한다. 요청 본문과 사용자 식별 정보는 포함하지 않는다. 임시 저장소에 최대 6시간 보관한다.
 3. 180초 대기 후 [Core 분석](../../gitops/applications/overlays/eks/core-service/analysis.yaml)과 [AI 분석](../../gitops/applications/overlays/eks/ai-service/analysis.yaml)은 각 서비스의 후보 해시만 골라 최근 150초를 한 번 평가한다. 요청 증가량 추정치가 20건 이상이고 5xx·응답 완료 전 예외 비율과 지연 비율이 각각 5% 이하여야 승격한다. 수집 실패나 표본 부족도 승격을 막는다. 트래픽이 적으면 정상 버전도 중단될 수 있다.
 4. 실패하면 Rollouts가 후보 배포를 중지하고 안정 버전으로 복귀한다. [배포 스크립트](../scripts/gitops.py)가 실패 리비전 및 직전 정상 기록을 확인하고 기존 Git 복구 태그 절차로 이미지와 설정을 되돌린다. 복구 성공 후에도 원래 배포는 실패로 남고 웹 전환을 막는다. 승격 후 장기 감시나 DB 변경 취소는 포함하지 않는다.
 
@@ -41,7 +41,7 @@ aws cloudformation deploy --stack-name govbiz-mysql-archive \
 
 [AI 집계 코드](../../../backend/ai-service/app/canary_metrics.py)는 지정된 POST 요청만 집계한다. 상태 확인, 색인 유지보수, 문서 생성은 제외한다. AI 지연 기준은 Core의 기본 읽기 제한(검색 30초, 일반 35초, 추천 55초, 조합 검토 75초)을 고려한 초기값이다. 운영 분포를 측정해 조정한다. HTTP 200으로 반환된 답변의 사실성이나 모델 사용 비용은 이 판정에 포함하지 않는다.
 
-설치 도구를 다시 실행하면 설정 내용이 바뀐 경우에만 소유권을 확인한 Prometheus Deployment에 새 설정을 연결한다. 기존 AI Deployment를 운영 중이면 일괄 배포를 중단하고 전환 일정을 잡는다. 기존 AI AppProject의 Rollout·AnalysisTemplate 허용, 배포 역할의 Rollout 조회 권한, Prometheus의 AI 수집 설정을 먼저 확인한다. 기존 Deployment를 자동 삭제하지 않는다. 이전 정상 Rollout이 없는 최초 전환은 Git 자동 복구의 기준이 없으므로 별도 점검이 필요하다.
+Prometheus는 [전용 Application](../../gitops/argocd/applications/eks/platform/prometheus/)이 공식 차트와 Git의 수집 설정을 동기화한다. 수집 설정을 바꾸면 ConfigMap이 Pod에 반영된 뒤 Prometheus가 파일을 다시 읽는다. [설치 순서와 기존 환경 전환](../../gitops/docs/prometheus.md)을 참고한다. 기존 AI Deployment를 운영 중이면 일괄 배포를 중단하고 전환 일정을 잡는다. 기존 AI AppProject의 Rollout·AnalysisTemplate 허용, 배포 역할의 Rollout 조회 권한, Prometheus의 AI 수집 설정을 먼저 확인한다. 기존 Deployment를 자동 삭제하지 않는다. 이전 정상 Rollout이 없는 최초 전환은 Git 자동 복구의 기준이 없으므로 별도 점검이 필요하다.
 
 ```sh
 kubectl -n govbiz-msa get rollouts,analysistemplates,analysisruns

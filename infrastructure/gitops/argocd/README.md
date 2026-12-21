@@ -11,6 +11,7 @@
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무 4개·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무 4개·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
+| [Prometheus Application](applications/eks/platform/prometheus/) · [AppProject](projects/eks/prometheus/) | [Core·AI 지표 수집](../docs/prometheus.md) | 공식 Helm 차트와 네임스페이스 RBAC·Service 자동 동기화 |
 | [Grafana Application](applications/eks/platform/grafana/) · [AppProject](projects/eks/grafana/) | [Core·AI 품질 대시보드](../docs/grafana.md) | EKS 전용 브랜치와 공식 Helm 차트 자동 동기화 |
 | [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 시 초기 설치 도구가 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
@@ -27,7 +28,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 [EKS](projects/eks/)와 [로컬](projects/local/)에서 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 AppProject를 분리합니다. EKS에만 각 서비스의 PodDisruptionBudget을 관리할 권한을 부여합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
 
-- EKS 전용 프로젝트는 업무 서비스·평가 실행기, Gateway, Langfuse입니다.
+- EKS 전용 프로젝트는 업무 서비스·평가 실행기, Gateway, Langfuse, Prometheus, Grafana, Cluster Autoscaler입니다.
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 

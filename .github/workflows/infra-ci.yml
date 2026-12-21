@@ -225,6 +225,10 @@ jobs:
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
+      - name: Validate pinned Prometheus chart, discovery and Argo CD registration
+        run: |
+          helm lint official-charts/prometheus/*.tgz --strict -n govbiz-msa -f official-charts/prometheus/eks/values.yaml
+          kubectl kustomize argocd/applications/eks/platform/prometheus >/dev/null
       - name: Validate Core and AI Prometheus configuration and Canary metrics
         run: python -B tests/eks-quality.py
       - name: Verify Grafana Helm provisioning and Core and AI dashboard queries against Prometheus
