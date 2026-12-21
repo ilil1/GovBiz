@@ -354,7 +354,7 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
     guarded = {} if environment == "eks" and target != "bootstrap" else None
     selected = None
     if guarded is not None and target != "platform":
-        # backend-build selects Gateway and backend-deploy orders its upstreams.
+        # backend-plan selects Gateway and backend-deploy orders its upstreams.
         selected = DATA_CHARTS.keys() | official.EKS_CHARTS.keys()
     latest = latest_tags(root, environment)
     current = release_inputs(root, sha, environment, include_gateway=selected is None)

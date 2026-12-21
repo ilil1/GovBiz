@@ -541,6 +541,13 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER, *, pa
     release.require(not expected, "Missing workload or hook in the rendered release")
 
 
+def service_record(name, revision):
+    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    release.validate_receipt(previous)
+    release.require(name in previous["selection"]["deploy"], "Unexpected service release")
+    return previous
+
+
 def live_baseline(ns, name, mapping, *, for_rollback=False):
     app = kube("argocd", "application", APPS[name])
     status = app["status"]
@@ -552,9 +559,7 @@ def live_baseline(ns, name, mapping, *, for_rollback=False):
                     "Recover the previous release before deploying " + name)
     if for_rollback:
         release.require(revision_synced(app, revision), "Previous release has no matching successful sync")
-    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
-    release.validate_receipt(previous)
-    release.require(name in previous["selection"]["deploy"], "Unexpected service release")
+    previous = service_record(name, revision)
     template = kube(ns, "deployment", name)["spec"]["template"]
     live = {c["name"]: c["image"] for c in template["spec"]["containers"]}
     release.require(template["metadata"]["annotations"]["govbiz.io/source-sha"] == previous["sourceSha"]
@@ -563,14 +568,18 @@ def live_baseline(ns, name, mapping, *, for_rollback=False):
     return revision, previous
 
 
-def selection(sha):
+def selection(sha, latest=None):
     if bootstrap_release():
         return dict(sourceSha=sha, build=list(ORDER), deploy=list(ORDER), reuse={})
     builds, deploy, reuse, baselines, installed = [], [], {}, {}, {}
     # Services can be at different source commits after independent releases or a retry.
     changes = {sha: ()}
     for ns, name, mapping in release.TARGETS:
-        revision, previous = live_baseline(ns, name, mapping)
+        if latest is None:
+            revision, previous = live_baseline(ns, name, mapping)
+        else:
+            revision = latest[name][1]
+            previous = service_record(name, revision)
         base = previous["sourceSha"]
         baselines[name] = revision
         installed[name] = previous["images"][name]
@@ -1530,52 +1539,73 @@ def gateway_changed(sha, previous):
     )
 
 
-def build_images(sha, receipt, plan=None):
+def backend_plan(sha):
+    """Plan from immutable Git records without AWS credentials or cluster access."""
     check_checkout(sha)
-    current = selection(sha)
-    if plan is not None:
-        release.require(plan == current, "Service selection changed after preflight")
-    print(json.dumps({key: current[key] for key in ("build", "deploy")}), flush=True)
-    if not bootstrap_release():
-        version, previous = backend_baselines(current)
-        current["gateway"] = {"changed": gateway_changed(sha, previous),
-                              "version": list(version), "sha": previous}
-    release.publish(sha, receipt, current)
-    if bootstrap_release() or current["deploy"] or current["gateway"]["changed"]:
-        return True
-
-    # A retry can have no work left but still lack a verified Argo operation.
-    checks = []
-    release.check(sha, evidence=checks)
-    record = json.loads(receipt.read_text())
-    validate_record(record, sha)
-    release.require(record["selection"] == current and record["images"] == current["installed"],
-                    "Unexpected unchanged release receipt")
-    pending_runner(sha, current)
-    verify_deployed(sha, current, {}, release_settings(ROOT, sha))
-    confirm_ci(sha, checks)
-    return False
+    release.check(sha)
+    release.require(not bootstrap_release(), "Unexpected release target")
+    latest = backend_tags()
+    plan = selection(sha, latest)
+    version, previous = latest["api-gateway"]
+    plan["gateway"] = {"changed": gateway_changed(sha, previous),
+                       "version": list(version), "sha": previous}
+    return plan
 
 
-def deploy(sha, receipt):
-    check_checkout(sha)
-    record = json.loads(receipt.read_text())
-    validate_record(record, sha)
-    # The build job owns change detection and schema compatibility for this source and baseline.
-    plan = record.get("selection")
-    images = record["images"]
+def deploy_required(plan):
+    return bool(plan["deploy"] or plan["gateway"]["changed"])
+
+
+def check_live_plan(sha, plan):
     release.validate_selection(plan, sha)
     release.require(plan["deploy"] == [name for name in ORDER if name in plan["deploy"]]
                     and all(isinstance(plan.get(key), dict) and set(plan[key]) == set(ORDER)
                             for key in ("baselines", "installed")), "Invalid deployment baselines")
     for ns, name, mapping in release.TARGETS:
         revision, previous = live_baseline(ns, name, mapping)
-        release.require(revision == plan["baselines"][name]
-                        and previous["images"][name] == plan["installed"][name],
-                        "Installation changed since build. Rerun the workflow")
+        if revision != plan["baselines"][name]:
+            raise GitOpsDiagnosticError("deploy.baseline", ValueError("Unobserved service tag"), APPS[name])
+        release.require(previous["images"][name] == plan["installed"][name],
+                        "Installation changed since planning. Rerun the workflow")
         if name in plan["reuse"]:
-            release.require(images[name] == plan["reuse"][name] == previous["images"][name],
-                            "Reused image changed since build")
+            release.require(plan["reuse"][name] == previous["images"][name],
+                            "Reused image changed since planning")
+
+
+def build_images(sha, receipt, plan):
+    check_checkout(sha)
+    release.require(plan["build"], "No images selected for build")
+    check_live_plan(sha, plan)
+    check_gateway_tag(plan["gateway"], backend_baselines(plan))
+    release.publish(sha, receipt, plan)
+
+
+def checked_receipt(sha, receipt, plan):
+    check_checkout(sha)
+    check_live_plan(sha, plan)
+    if not plan["build"]:
+        release.write_receipt(receipt, sha, plan, plan["reuse"], *release.settings())
+    record = json.loads(receipt.read_text())
+    validate_record(record, sha)
+    release.require(record["selection"] == plan, "Build receipt differs from deployment plan")
+    release.require(all(record["images"][name] == image for name, image in plan["reuse"].items()),
+                    "Reused image changed since planning")
+    return record["images"]
+
+
+def verify_unchanged(sha, receipt, plan):
+    release.require(not plan["build"] and not deploy_required(plan), "Unexpected deployment skip")
+    checks = []
+    release.check(sha, evidence=checks)
+    checked_receipt(sha, receipt, plan)
+    pending_runner(sha, plan)
+    verify_deployed(sha, plan, {}, release_settings(ROOT, sha))
+    confirm_ci(sha, checks)
+
+
+def deploy(sha, receipt, plan):
+    release.require(deploy_required(plan), "No deployment selected")
+    images = checked_receipt(sha, receipt, plan)
     deploy_services(sha, plan, images, receipt)
 
 
@@ -1642,14 +1672,15 @@ def deploy_services(sha, plan, images, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "build", "bootstrap", "deploy", "gateway", "pre-build-check", "final-health-check"))
+    parser.add_argument("command", choices=("plan", "verify-unchanged", "preflight", "build", "bootstrap",
+                                            "deploy", "gateway", "pre-build-check", "final-health-check"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
     args = parser.parse_args()
-    if args.command == "preflight" and not args.plan:
-        parser.error("preflight requires --plan")
-    if args.command in ("build", "bootstrap", "deploy", "gateway") and not args.receipt:
+    if args.command in ("preflight", "build", "deploy", "verify-unchanged") and not args.plan:
+        parser.error(args.command + " requires --plan")
+    if args.command in ("build", "bootstrap", "deploy", "gateway", "verify-unchanged") and not args.receipt:
         parser.error(args.command + " requires --receipt")
     with diagnostic_stage(args.command):
         if args.command == "final-health-check":
@@ -1658,27 +1689,37 @@ def main():
             deploy_gateway(args.sha, args.receipt)
         elif args.command == "pre-build-check":
             pre_build_check(args.sha)
+        elif args.command == "plan":
+            plan = backend_plan(args.sha)
+            outputs = {"plan": plan, "build_required": bool(plan["build"]),
+                       "deploy_required": deploy_required(plan)}
+            print(json.dumps({key: plan[key] for key in ("build", "deploy", "gateway")}))
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                for key, value in outputs.items():
+                    print(key + "=" + json.dumps(value), file=output)
         elif args.command == "preflight":
             preflight()
             plan = selection(args.sha)
             args.plan.write_bytes(encoded(plan))
             print(json.dumps({key: plan[key] for key in ("build", "deploy")}))
         else:
-            plan = json.loads(args.plan.read_text()) if args.plan else None
             with diagnostic_stage("preflight"):
                 preflight()
             release.require(bootstrap_release() == (args.command == "bootstrap"), "Unexpected release target")
+            if args.command == "bootstrap":
+                check_checkout(args.sha)
+                release.publish(args.sha, args.receipt, selection(args.sha))
+                publish(args.sha, args.receipt)
+                wait(args.sha, args.receipt)
+                return
+            plan = json.loads(args.plan.read_text())
+            release.require(type(plan["gateway"]["changed"]) is bool, "Invalid Gateway plan")
             if args.command == "deploy":
-                release.require(plan is None, "Deploy requires the build receipt only")
-                deploy(args.sha, args.receipt)
+                deploy(args.sha, args.receipt, plan)
+            elif args.command == "verify-unchanged":
+                verify_unchanged(args.sha, args.receipt, plan)
             else:
-                required = build_images(args.sha, args.receipt, plan)
-                if args.command == "bootstrap":
-                    publish(args.sha, args.receipt)
-                    wait(args.sha, args.receipt)
-                elif os.environ.get("GITHUB_OUTPUT"):
-                    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-                        print("deploy_required=" + json.dumps(required), file=output)
+                build_images(args.sha, args.receipt, plan)
 
 
 def cli():

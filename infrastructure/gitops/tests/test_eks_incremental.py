@@ -145,11 +145,19 @@ class IncrementalReleaseTests(unittest.TestCase):
     def deploy(self):
         with patch.object(gitops, "selection", wraps=gitops.selection) as select:
             self.gateway.reset_mock()
-            required = gitops.build_images(self.sha, self.output)
-            select.assert_called_once_with(self.sha)
-            select.side_effect = AssertionError("Deployment must reuse the build plan")
-            if required:
-                gitops.deploy(self.sha, self.output)
+            with (patch.object(gitops, "kube", side_effect=AssertionError("No EKS in plan")),
+                  patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS in plan"))):
+                plan = gitops.backend_plan(self.sha)
+            select.assert_called_once()
+            select.side_effect = AssertionError("Reuse the Git plan")
+            required = gitops.deploy_required(plan)
+            if plan["build"]:
+                gitops.build_images(self.sha, self.output, plan)
+            with patch.object(gitops.release, "publish", side_effect=AssertionError("Image publishing belongs to build")):
+                if required:
+                    gitops.deploy(self.sha, self.output, plan)
+                else:
+                    gitops.verify_unchanged(self.sha, self.output, plan)
             self.gateway.assert_called_once()
             return required
 
@@ -579,13 +587,14 @@ class IncrementalReleaseTests(unittest.TestCase):
 
     def test_gateway_retag_after_build_blocks_all_publication_even_for_same_commit(self):
         self.configure([CORE])
-        gitops.build_images(self.sha, self.output)
+        plan = gitops.backend_plan(self.sha)
+        gitops.build_images(self.sha, self.output, plan)
         gateway = json.loads(self.output.read_text())["selection"]["gateway"]
         self.assertIs(gateway["changed"], False)
         git_bytes(self.root, "push", "-q", self.remote,
                   gateway["sha"] + ":refs/tags/" + gitops.GATEWAY_PREFIX + "v1.11.1")
         with self.assertRaisesRegex(ValueError, "Gateway tag changed"):
-            gitops.deploy(self.sha, self.output)
+            gitops.deploy(self.sha, self.output, plan)
         self.assertEqual(self.tags, [])
         self.gateway.assert_called_once()
 
@@ -657,9 +666,26 @@ class IncrementalReleaseTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.tags, [CATALOG])
 
+    def test_web_only_plan_requires_valid_records_and_matching_live_images(self):
+        self.configure([])
+        self.sha = commit_tree(self.root, {"frontend/web/src/page.tsx": b"web"}, base=self.sha)
+        git_bytes(self.root, "update-ref", "HEAD", self.sha)
+        plan = gitops.backend_plan(self.sha)
+        self.assertEqual(plan["build"], [])
+        self.assertFalse(gitops.deploy_required(plan))
+        self.live[OPS]["spec"]["template"]["spec"]["containers"][0]["image"] = "changed"
+        with self.assertRaisesRegex(ValueError, "Live Deployment differs"):
+            gitops.verify_unchanged(self.sha, self.output, plan)
+        self.assertFalse(self.output.exists())
+        git_bytes(self.root, "push", "-q", self.remote, f"{self.sha}:refs/tags/govbiz-core/v1.77.1")
+        with self.assertRaises(subprocess.CalledProcessError):
+            gitops.backend_plan(self.sha)
+
     def test_tag_not_yet_seen_by_argo_blocks_republication(self):
         self.configure([CORE])
-        git_bytes(self.root, "push", "-q", self.remote, f"{self.sha}:refs/tags/govbiz-core/v1.77.1")
+        old = gitops.latest_services([CORE])[CORE][1]
+        pending = commit_tree(self.root, {"release-record.json": git_bytes(self.root, "show", old + ":release-record.json")}, base=old)
+        git_bytes(self.root, "push", "-q", self.remote, f"{pending}:refs/tags/govbiz-core/v1.77.1")
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "SERVICE_TAG_PENDING"):
             self.deploy()
         self.assertEqual(self.tags, [])
@@ -733,6 +759,7 @@ class PlatformPublicationTests(unittest.TestCase):
         installed = record["images"].copy()
         plan = dict(sourceSha=sha, build=[CORE], deploy=[CORE, RUNNER],
                     installed=installed, baselines=dict.fromkeys(gitops.ORDER, "b" * 40),
+                    gateway={"changed": False},
                     reuse={n: image for n, image in installed.items() if n != CORE})
         record["selection"] = plan
         record["images"][CORE] = installed[CORE].replace("a" * 64, "c" * 64)
@@ -742,7 +769,7 @@ class PlatformPublicationTests(unittest.TestCase):
               patch.object(gitops, "deploy_services") as start):
             path = Path(tmp) / "release.json"
             path.write_text(json.dumps(record))
-            gitops.deploy(sha, path)
+            gitops.deploy(sha, path, plan)
             start.assert_called_once_with(sha, plan, record["images"], path)
             start.reset_mock()
             for change in (
@@ -752,9 +779,12 @@ class PlatformPublicationTests(unittest.TestCase):
                 {"installed": {**installed, CORE: record["images"][CORE]}},
                 {"reuse": {**plan["reuse"], RUNNER: "changed"}},
             ):
-                with self.subTest(change=list(change)), self.assertRaises(ValueError):
-                    path.write_text(json.dumps({**record, "selection": {**plan, **change}}))
-                    gitops.deploy(sha, path)
+                altered = {**plan, **change}
+                with self.subTest(change=list(change)), self.assertRaises((ValueError, gitops.GitOpsDiagnosticError)):
+                    path.write_text(json.dumps({**record, "selection": altered}))
+                    gitops.deploy(sha, path, altered)
+            with self.assertRaisesRegex(ValueError, "differs from deployment plan"):
+                gitops.deploy(sha, path, plan)
             start.assert_not_called()
             select.assert_not_called()
 
@@ -765,37 +795,48 @@ class SchedulingTests(unittest.TestCase):
         self.enterContext(patch.object(gitops, "backend_baselines", return_value=self.baseline))
         self.enterContext(patch.object(gitops, "gateway_changed", side_effect=AssertionError("already planned")))
 
-    def test_build_command_cannot_publish_service_tags(self):
+    def test_plan_cli_outputs_only_after_success_without_cluster_credentials(self):
         sha = "a" * 40
-        argv = ["gitops.py", "build", "--sha", sha, "--receipt", "release.json"]
-        with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight"),
-              patch.object(gitops, "build_images") as build, patch.object(gitops, "deploy") as deploy,
-              patch.object(gitops, "publish") as publish, tempfile.TemporaryDirectory() as tmp,
-              patch.dict(os.environ, GITHUB_OUTPUT=str(Path(tmp) / "output"))):
-            build.side_effect = [True, False, ValueError("Unverified release")]
-            gitops.main()
-            build.assert_called_once_with(sha, Path("release.json"), None)
-            gitops.main()
-            with self.assertRaises((ValueError, gitops.GitOpsDiagnosticError)):
-                gitops.main()
-            self.assertEqual((Path(tmp) / "output").read_text().splitlines(),
-                             ["deploy_required=true", "deploy_required=false"])
-            deploy.assert_not_called()
-            publish.assert_not_called()
-
-    def test_deploy_cli_requires_preflight_before_consuming_receipt(self):
-        sha = "a" * 40
-        argv = ["gitops.py", "deploy", "--sha", sha, "--receipt", "release.json"]
+        argv = ["gitops.py", "plan", "--sha", sha]
         with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight") as preflight,
-              patch.object(gitops, "deploy") as deploy):
-            preflight.side_effect = ValueError("Unexpected Argo sync policy")
-            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "preflight"):
+              patch.object(gitops, "backend_plan") as select, tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, GITHUB_OUTPUT=str(Path(tmp) / "output"))):
+            path = Path(tmp) / "output"
+            for build, deploy, gateway in (([], [], False), ([], [], True), ([], [CORE], False), ([AI], [AI], False)):
+                plan = {"build": build, "deploy": deploy, "gateway": {"changed": gateway}}
+                select.return_value = plan
+                path.write_text("")
                 gitops.main()
-            deploy.assert_not_called()
-            preflight.assert_called_once_with()
-            preflight.side_effect = None
-            gitops.main()
-            deploy.assert_called_once_with(sha, Path("release.json"))
+                values = dict(line.split("=", 1) for line in path.read_text().splitlines())
+                self.assertEqual(json.loads(values["plan"]), plan)
+                self.assertEqual(values["build_required"], json.dumps(bool(build)))
+                self.assertEqual(values["deploy_required"], json.dumps(bool(deploy or gateway)))
+            select.side_effect = ValueError("Missing record")
+            path.write_text("")
+            with self.assertRaises(gitops.GitOpsDiagnosticError):
+                gitops.main()
+            self.assertFalse(path.read_text())
+            preflight.assert_not_called()
+
+    def test_build_deploy_and_skip_require_preflight_and_use_plan(self):
+        sha = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            plan = dict(sourceSha=sha, build=[CORE], deploy=[CORE], gateway={"changed": False},
+                        reuse={n: "digest" for n in gitops.ORDER if n != CORE})
+            path.write_text(json.dumps(plan))
+            for command, fn in (("build", "build_images"), ("deploy", "deploy"), ("verify-unchanged", "verify_unchanged")):
+                argv = ["gitops.py", command, "--sha", sha, "--receipt", "release.json", "--plan", str(path)]
+                with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight") as preflight,
+                      patch.object(gitops, fn) as run, patch.object(gitops, "publish") as publish):
+                    preflight.side_effect = ValueError("Unexpected Argo sync policy")
+                    with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "preflight"):
+                        gitops.main()
+                    run.assert_not_called()
+                    preflight.side_effect = None
+                    gitops.main()
+                    run.assert_called_once_with(sha, Path("release.json"), plan)
+                    publish.assert_not_called()
 
     def test_bad_gateway_plan_blocks_service_and_gateway_before_any_tags(self):
         valid = {"changed": True, "version": [10, 1], "sha": self.baseline[1]}

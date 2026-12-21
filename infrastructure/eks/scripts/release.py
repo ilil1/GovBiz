@@ -327,6 +327,10 @@ def publish(sha, output, plan=None):
             images.update(build_and_push_images(
                 sha, refs, Path(temp), registry, docker_env,
             ))
+    write_receipt(output, sha, plan, images, account, region, cluster)
+
+
+def write_receipt(output, sha, plan, images, account, region, cluster):
     record = {
         "schema": 1,
         "repository": SOURCE,

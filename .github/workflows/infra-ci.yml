@@ -213,13 +213,14 @@ jobs:
         run: |
           python -B ../eks/scripts/bootstrap.py --help | grep -F -- --install
           git ls-files --error-unmatch ../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml >/dev/null
+          git ls-files --error-unmatch ../eks/scripts/{gitops,release}.py tests/test_eks_{release,incremental,service_releases}.py >/dev/null
           git ls-files --error-unmatch tests/test_argocd_manifests.py tests/test_langfuse_storage_chart.py tests/test_platform_rollout.py tests/test_eks_bootstrap.py >/dev/null
           git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py scripts/release/platform_release.py >/dev/null
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, service, Gateway and platform plan handoff, verified backend skips, tag drift, parallel rollout, rollback and web gates
+      - name: Test EKS registration, service, Gateway and platform plan handoff, Git-only planning, verified build and deploy skips, tag drift, parallel rollout, rollback and web gates
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |
