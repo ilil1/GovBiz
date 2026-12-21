@@ -1,4 +1,4 @@
-name: Core canary on disposable kind
+name: Core canary and disaster recovery on disposable kind
 
 on:
   workflow_dispatch:
@@ -15,6 +15,7 @@ on:
       - infrastructure/gitops/kind/local.yaml
       - infrastructure/eks/scripts/gitops.py
       - infrastructure/gitops/tests/test_core_canary.py
+      - infrastructure/gitops/tests/test_core_recovery.py
   pull_request:
     paths: *canary-paths
 
@@ -23,6 +24,10 @@ permissions:
 
 jobs:
   kind-canary:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [canary, recovery]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -48,16 +53,19 @@ jobs:
           install -m 755 kind-linux-amd64 kind
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - id: lab
-        name: Verify 503, slow 200, rollback tags and successful promotion
-        run: bash infrastructure/gitops/scripts/smoke/core_canary/run.sh
+        name: Run isolated ${{ matrix.mode }} checks
+        run: bash infrastructure/gitops/scripts/smoke/core_canary/run.sh "${{ matrix.mode }}"
       - name: Save only non-secret test evidence
         if: always() && steps.lab.outputs.results != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: core-canary
+          name: core-${{ matrix.mode }}
           path: |
             ${{ steps.lab.outputs.results }}/error.json
             ${{ steps.lab.outputs.results }}/slow.json
             ${{ steps.lab.outputs.results }}/good.json
-          if-no-files-found: warn
+            ${{ steps.lab.outputs.results }}/pitr.json
+            ${{ steps.lab.outputs.results }}/pod-recovery.json
+            ${{ steps.lab.outputs.results }}/route-recovery.json
+          if-no-files-found: error
           retention-days: 14

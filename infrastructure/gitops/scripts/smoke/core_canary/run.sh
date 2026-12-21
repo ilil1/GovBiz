@@ -2,6 +2,8 @@
 # Never use the developer's kubeconfig or Git remote.
 set -euo pipefail
 cd "$(dirname "$0")"
+mode=${1:-canary}
+case "$mode" in canary|recovery) ;; *) echo "Expected canary or recovery" >&2; exit 2 ;; esac
 root=$(git rev-parse --show-toplevel)
 export LAB_ROOT="$(mktemp -d)"
 export LAB_NAME="govbiz-proof-$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
@@ -20,8 +22,10 @@ if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
     sys.exit("Controller manifest checksum mismatch")
 PY
 }
-fetch https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml argo.yaml 1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448
-fetch https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml rollout.yaml 6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145
+if [[ "$mode" == canary ]]; then
+  fetch https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml argo.yaml 1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448
+  fetch https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml rollout.yaml 6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145
+fi
 if [[ -n "${JAVA_HOME:-}" ]]; then
   # The local JDK can reuse the developer's Gradle cache.
   (cd "$root/backend/core-service" && ./gradlew bootJar --no-daemon)
@@ -33,20 +37,29 @@ if [[ -n "${JAVA_HOME:-}" ]]; then
 else
   docker build -t "$LAB_IMAGE" "$root/backend/core-service"
 fi
+images=("$LAB_IMAGE")
 cleanup() {
   kind delete cluster --name "$LAB_NAME" --kubeconfig "$KUBECONFIG"
-  docker image rm "$LAB_IMAGE" "$LAB_NAME:candidate"
+  docker image rm "${images[@]}"
 }
 kind create cluster --name "$LAB_NAME" --config ../../../kind/local.yaml --kubeconfig "$KUBECONFIG" --wait 180s
 trap cleanup EXIT
 test "$(kubectl config current-context)" = "kind-$LAB_NAME"
-for ns in argocd argo-rollouts govbiz-msa; do kubectl create namespace "$ns"; done
-kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"
-kubectl apply -n argo-rollouts --server-side -f "$LAB_ROOT/rollout.yaml"
-printf 'FROM %s\nLABEL govbiz.kind.scenario="candidate"\n' "$LAB_IMAGE" | docker build -t "$LAB_NAME:candidate" -
+kubectl create namespace govbiz-msa
+if [[ "$mode" == canary ]]; then
+  for ns in argocd argo-rollouts; do kubectl create namespace "$ns"; done
+  kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"
+  kubectl apply -n argo-rollouts --server-side -f "$LAB_ROOT/rollout.yaml"
+  printf 'FROM %s\nLABEL govbiz.kind.scenario="candidate"\n' "$LAB_IMAGE" | docker build -t "$LAB_NAME:candidate" -
+  images+=("$LAB_NAME:candidate")
+fi
 platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
-docker image save --platform "$platform" "$LAB_IMAGE" "$LAB_NAME:candidate" |
+docker image save --platform "$platform" "${images[@]}" |
   docker exec -i "$LAB_NAME-control-plane" ctr -n k8s.io images import --platform "$platform" -
+if [[ "$mode" == recovery ]]; then
+  python3 -Bu recovery.py
+  exit 0
+fi
 kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
 kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=300s
 python3 -Bu lab.py

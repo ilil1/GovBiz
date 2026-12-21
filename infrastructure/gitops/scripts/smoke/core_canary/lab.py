@@ -66,13 +66,17 @@ def source():
         "exec git daemon --verbose --export-all --base-path=/tmp /tmp/core.git"])
 
 
-def setup():
+def runtime_secret():
     password = secrets.token_hex(20)
     data = {key: secrets.token_hex(32) for key in
             ("ACCOUNT_JWT_SECRET", "CATALOG_INTERNAL_TOKEN", "DOCUMENT_INTERNAL_TOKEN", "ASSISTANT_TOOLS_TOKEN")}
     data["SPRING_DATASOURCE_PASSWORD"] = password
     kube("create", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "Secret",
          "metadata": {"name": "core-runtime"}, "stringData": data}).encode())
+
+
+def setup():
+    runtime_secret()
     pod("core-mysql", "mysql:8.4", 3306, env=[
         {"name": "MYSQL_RANDOM_ROOT_PASSWORD", "value": "yes"},
         {"name": "MYSQL_DATABASE", "value": "govbiz_core"}, {"name": "MYSQL_USER", "value": "govbiz_core"},
@@ -104,6 +108,18 @@ def init_repo():
     (REPO / "app").mkdir()
     print("Test dependencies installed", flush=True)
 
+
+def configure_core(deployment, image):
+    pod_spec = deployment["spec"]["template"]["spec"]
+    pod_spec["enableServiceLinks"] = False
+    core = pod_spec["containers"][0]
+    core.update(image=image, imagePullPolicy="Never", envFrom=[{"secretRef": {"name": "core-runtime"}}])
+    for env in core["env"]:
+        if env["name"] in ("LANGFUSE_ENABLED", "CATALOG_PROJECTION_ENABLED"):
+            env["value"] = "false"
+    return pod_spec
+
+
 def manifests(case, image):
     base = ROOT / "infrastructure/gitops/applications/base/core-service"
     rollout = yaml.safe_load((base / "deployment.yaml").read_text())
@@ -116,13 +132,7 @@ def manifests(case, image):
                   {"analysis": {"templates": [{"templateName": "core-quality"}],
                                 "args": [{"name": "scenario", "value": case}]}},
                   {"setWeight": 100}]}}
-    pod_spec = spec["template"]["spec"]
-    pod_spec["enableServiceLinks"] = False
-    core = pod_spec["containers"][0]
-    core.update(image=image, imagePullPolicy="Never", envFrom=[{"secretRef": {"name": "core-runtime"}}])
-    for env in core["env"]:
-        if env["name"] in ("LANGFUSE_ENABLED", "CATALOG_PROJECTION_ENABLED"):
-            env["value"] = "false"
+    pod_spec = configure_core(rollout, image)
     pod_spec["volumes"].append({"name": "probe", "configMap": {"name": "probe"}})
     pod_spec["containers"].append({
         "name": "probe", "image": "python:3.12-alpine", "command": ["python", "-B", "/lab/probe.py"],
