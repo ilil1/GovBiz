@@ -145,11 +145,13 @@ class IncrementalReleaseTests(unittest.TestCase):
     def deploy(self):
         with patch.object(gitops, "selection", wraps=gitops.selection) as select:
             self.gateway.reset_mock()
-            gitops.build_images(self.sha, self.output)
+            required = gitops.build_images(self.sha, self.output)
             select.assert_called_once_with(self.sha)
             select.side_effect = AssertionError("Deployment must reuse the build plan")
-            gitops.deploy(self.sha, self.output)
+            if required:
+                gitops.deploy(self.sha, self.output)
             self.gateway.assert_called_once()
+            return required
 
     def fail_sync(self, name):
         status = self.apps[gitops.APPS[name]][1]["status"]
@@ -620,6 +622,26 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(len({r[1] for r in gitops.latest_services(gitops.ORDER).values()}), 4)
         self.assertEqual(gitops.selection(self.sha)["deploy"], [])
 
+    def test_unchanged_release_saves_receipt_but_gateway_only_still_deploys(self):
+        self.configure([])
+        with patch.object(gitops, "deploy", side_effect=AssertionError("Unexpected deployment")):
+            self.assertFalse(self.deploy())
+        record = json.loads(self.output.read_text())
+        self.assertEqual(record["images"], record["selection"]["installed"])
+        self.assertEqual(record["selection"]["deploy"], [])
+        self.assertFalse(record["selection"]["gateway"]["changed"])
+        tags = gitops.backend_tags()
+        retagged = {**tags, "api-gateway": ((11, 1), tags["api-gateway"][1])}
+        with patch.object(gitops, "backend_tags", side_effect=[tags, retagged]):
+            with self.assertRaisesRegex(ValueError, "Gateway tag changed"):
+                self.deploy()
+        self.gateway.return_value = True
+        with patch.object(gitops, "deploy_gateway") as route:
+            self.assertTrue(self.deploy())
+            route.assert_called_once()
+        self.assertEqual(self.builds, [])
+        self.assertEqual(self.tags, [])
+
     def test_ecr_reuse_and_same_sha_retry_verify_previous_argo_result(self):
         self.configure([CATALOG])
         self.registry[CATALOG] = "sha256:" + "c" * 64
@@ -627,6 +649,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.builds, [])
         self.assertEqual(self.tags, [CATALOG])
         os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.assertFalse(self.deploy())
         # A previously deployed service must still report the exact operation revision.
         operation = self.apps[gitops.APPS[CATALOG]][1]["status"]["operationState"]
         operation["syncResult"]["revision"] = "f" * 40
@@ -659,7 +682,7 @@ class IncrementalReleaseTests(unittest.TestCase):
 
     def test_config_only_runner_uses_live_ops_image_and_both_hooks_without_docker(self):
         self.configure([], runner_config=True)
-        self.deploy()
+        self.assertTrue(self.deploy())
         self.assertFalse(self.builds)
         self.assertEqual(self.tags, [RUNNER])
         revision = gitops.latest_services([RUNNER])[RUNNER][1]
@@ -747,9 +770,16 @@ class SchedulingTests(unittest.TestCase):
         argv = ["gitops.py", "build", "--sha", sha, "--receipt", "release.json"]
         with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight"),
               patch.object(gitops, "build_images") as build, patch.object(gitops, "deploy") as deploy,
-              patch.object(gitops, "publish") as publish):
+              patch.object(gitops, "publish") as publish, tempfile.TemporaryDirectory() as tmp,
+              patch.dict(os.environ, GITHUB_OUTPUT=str(Path(tmp) / "output"))):
+            build.side_effect = [True, False, ValueError("Unverified release")]
             gitops.main()
             build.assert_called_once_with(sha, Path("release.json"), None)
+            gitops.main()
+            with self.assertRaises((ValueError, gitops.GitOpsDiagnosticError)):
+                gitops.main()
+            self.assertEqual((Path(tmp) / "output").read_text().splitlines(),
+                             ["deploy_required=true", "deploy_required=false"])
             deploy.assert_not_called()
             publish.assert_not_called()
 

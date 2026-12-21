@@ -274,9 +274,15 @@ class EksReleaseTests(unittest.TestCase):
         build = w["jobs"]["backend-build"]
         backend = w["jobs"]["backend-deploy"]
         self.assertEqual(backend["needs"], ["gate", "platform-publish", "backend-build"])
-        self.assertNotIn("if", backend)  # Default success() requires both predecessors.
+        self.assertEqual(backend["if"], "needs.backend-build.outputs.deploy_required == 'true'")
         self.assertEqual(build["permissions"], {"contents": "read", "actions": "read"})
-        self.assertEqual(build["outputs"], {"receipt": "${{ steps.build.outputs.receipt }}"})
+        self.assertEqual(build["outputs"], {"receipt": "${{ steps.build.outputs.receipt }}",
+                                            "deploy_required": "${{ steps.build.outputs.deploy_required }}"})
+        evidence, = [s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
+        self.assertEqual(evidence["if"], "steps.build.outputs.deploy_required == 'false'")
+        self.assertEqual(evidence["with"]["name"], "eks-release")
+        self.assertEqual(evidence["with"]["path"], "${{ runner.temp }}/release.json")
+        self.assertEqual(evidence["with"]["if-no-files-found"], "error")
         self.assertEqual(build["runs-on"], backend["runs-on"])
         self.assertEqual(build["env"], backend["env"])
         build_step, = [step for step in build["steps"] if step.get("id") == "build"]
@@ -339,7 +345,7 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "platform-publish", "backend-deploy", "bootstrap-backend", "platform-rollout"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform-publish", "backend-build", "backend-deploy", "bootstrap-backend", "platform-rollout"])
         gateway = w["jobs"]["gateway"]
         self.assertEqual(gateway["needs"], ["gate", "platform-publish"])
         guarded = w["jobs"]["platform-rollout"]
@@ -359,7 +365,12 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("needs.platform-rollout.result == 'skipped'", pre_build_check["if"])
         self.assertIn("needs.platform-publish.outputs.rollout_plan == '{}'", pre_build_check["if"])
         self.assertIn("inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success'", pre_build_check["if"])
-        self.assertIn("inputs.target != 'bootstrap' && needs.backend-deploy.result == 'success'", pre_build_check["if"])
+        condition = " ".join(pre_build_check["if"].split())
+        self.assertIn("inputs.target != 'bootstrap' && needs.backend-build.result == 'success' && "
+                      "needs.backend-build.outputs.receipt != '' && "
+                      "((needs.backend-build.outputs.deploy_required == 'true' && needs.backend-deploy.result == 'success') || "
+                      "(needs.backend-build.outputs.deploy_required == 'false' && needs.backend-deploy.result == 'skipped'))", condition)
+        self.assertIn("needs.platform-publish.result == 'success'", condition)
         self.assertEqual(gateway["runs-on"], backend["runs-on"])
         self.assertEqual(gateway["permissions"], backend["permissions"])
         self.assertIn("needs.platform-publish.outputs.gateway == 'true'", gateway["if"])
@@ -374,10 +385,9 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("gh auth setup-git", run["run"])
         self.assertIn('--receipt "$RUNNER_TEMP/gateway.json"', run["run"])
         self.assertGreater(int(gateway["timeout-minutes"]), 60)
-        self.assertEqual(web["needs"], ["gate", "platform-publish", "backend-deploy", "pre-build-check"])
+        self.assertEqual(web["needs"], ["gate", "pre-build-check"])
         for job in (pre_build_check, web):
-            for dependency in ("platform-publish", "backend-deploy"):
-                self.assertIn(f"needs.{dependency}.result == 'success'", job["if"])
+            self.assertIn("!cancelled()", job["if"])
             for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])

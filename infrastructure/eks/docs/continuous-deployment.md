@@ -51,20 +51,24 @@ flowchart LR
     L -->|rollout_plan · 자동 복구 대상과 기준 리비전| PS[platform-rollout · Application별 배포 및 확인]
     PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
     PR -->|필수 Application| RV
-    BOTH --> PG{계획에 Gateway 배포 포함}
+    BD --> PG{계획에 Gateway 배포 포함}
     PG -->|변경| DEP[변경된 Core·Ops 완료 대기 · 공동 배포 시 실행기 포함]
     DEP --> GW[설치된 Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
     M -->|해당 버전 실패 확인| GB[직전 정상 Gateway 커밋으로 복구 태그 발행]
     GB --> RV
-    BOTH --> P{전달된 계획에 배포 대상이 있는가}
+    BD --> P{업무·평가 서비스 변경 여부}
     B --> C{새 이미지 빌드 필요}
     C -->|예| U[최대 2개 병렬 빌드]
     U -->|각 이미지 빌드가 끝나는 즉시| V[이미지별 CI 재확인 · ECR 최대 2개 병렬 업로드]
     V --> IMG[전체 이미지 digest 및 서비스별 배포 계획 전달]
     C -->|기존 digest 재사용| IMG
     B -->|빌드 또는 업로드 실패| AB
-    IMG --> BOTH[backend-deploy · needs로 두 작업 성공 확인]
+    IMG --> BOTH{업무·평가 5개 또는 Gateway 변경 여부}
+    BOTH -->|있음| BD[backend-deploy]
+    BOTH -->|없음| SKIP[backend-build에서 기록과 재시도 검증 · backend-deploy 생략]
+    SKIP -->|검증 성공| W
+    SKIP -->|검증 실패| AB
     P -->|있음| D{함께 변경된 Ops와 실행기인가}
     D -->|아니요| E[해당 서비스만 설정 검증 · 태그 발행]
     E -->|Core| F[Core 동기화]
@@ -87,7 +91,7 @@ flowchart LR
     F & G & H & R & S -->|성공| J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
     P -->|없음| T[platform-publish 성공과 최신 main 및 필수 CI 확인]
     J --> T
-    T --> W[업무·Gateway 및 필요한 platform-rollout 모두 성공]
+    T --> W[업무·Gateway 배포 성공 또는 생략 검증 완료 · 필요한 platform-rollout 성공]
     PG -->|미변경| W
     M -->|성공| W
     PS -->|필수 대상 성공| W
@@ -126,18 +130,23 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 일반 배포는 `gate` 통과 후 `platform-publish`와 `backend-build`를 동시에 시작한다. 빌드 작업은 변경된 이미지의 ECR 업로드를 모두 마치면 소스 SHA, 대상 환경, 서비스별 배포 계획과 이미지 digest를 Job Output인 `receipt`로 전달한다.
 
-`backend-deploy`는 GitHub Actions의 `needs`로 두 작업이 모두 성공한 뒤에만 시작한다. 이 작업은 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 `needs.backend-build.outputs.receipt`의 `selection`을 그대로 사용한다. 업무 서비스의 Git diff와 DB 하위 호환성 검사는 반복하지 않는다. Gateway도 빌드 단계에서 정한 배포 여부를 사용한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
+`backend-build`는 서비스별 배포 목록(`selection.deploy`)과 Gateway 변경 여부(`selection.gateway.changed`)로 `deploy_required`를 결정한다. 이미지 빌드 없이 설정만 변경하거나 Gateway만 변경해도 배포한다.
+
+- **배포 대상이 있는 경우** GitHub Actions는 `needs`로 두 작업의 성공을 확인한 뒤 `backend-deploy`를 시작한다.
+- **배포 대상이 없는 경우** `backend-build`가 설치 이미지와 기록, 최신 태그, 미완료 Ops·평가 실행기 공동 배포 여부를 확인한다. 같은 SHA로 이미 배포한 서비스는 Argo CD 작업 리비전과 필수 훅, 이미지도 재검증한다. 최종 CI 확인까지 통과하면 `deploy_required=false`를 출력하고 `release.json`을 보관한다. 이때 `backend-deploy`용 CodeBuild 실행 한 건을 생략한다.
+
+`backend-deploy`가 실행되면 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 `needs.backend-build.outputs.receipt`의 `selection`을 그대로 사용한다. 업무 서비스의 Git diff와 DB 하위 호환성 검사는 반복하지 않는다. Gateway도 빌드 단계에서 정한 배포 여부를 사용한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
 
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
-일반 자동 배포와 `target=all`에서는 `platform-publish`가 성공하고 Gateway를 포함한 `backend-deploy`와 필요한 `platform-rollout`이 모두 성공하면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
+일반 자동 배포와 `target=all`에서 `pre-build-check`를 실행하려면 `platform-publish`, 필요한 `platform-rollout`, `backend-build`가 성공하고 `receipt`가 있어야 한다. 배포 대상이 있으면 `backend-deploy`의 성공을 요구하고, `deploy_required=false`일 때만 해당 작업의 생략을 허용한다. 출력 누락이나 작업 실패·취소 시 웹 전환을 차단한다.
 빌드 전과 웹 전환 직전에는 같은 함수로 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기 5개를 병렬 조회한다. 변경되지 않은 서비스도 포함한다.
 
 - 15개가 같은 조회 회차에 모두 `Healthy`여야 웹 빌드를 시작한다. 조회 오류는 빌드를 차단한다.
 - 업무·평가 5개와 기존 동기화가 끝난 미변경 플랫폼은 `Progressing`이면 기다린다. 그 외 비정상 상태나 상태 누락은 즉시 차단한다.
 - 대기 중에는 15초 간격으로 15개를 모두 다시 조회한다. 예를 들어 Redis가 복구되는 동안 Core에 장애가 발생하면 웹 빌드를 시작하지 않는다. 기본 대기 상한은 30분이다. 이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최초 조회 시작부터 최대 50분까지 기다린다.
 
-**배포 리비전 검증**은 기존 범위를 유지한다. 업무·평가 리비전과 배포 기록은 `backend-deploy`에서 확인한다. 플랫폼은 첫 조회 결과로 아래 대상을 선정하고, 같은 응답을 리비전 검증에도 사용한다. 이 단계에서는 한 번 읽은 Git 태그 목록으로 대상 리비전과 실제 발행된 설정을 함께 검증한다.
+**배포 리비전 검증**은 기존 범위를 유지한다. 업무·평가 리비전과 배포 기록은 배포 시 `backend-deploy`에서, 변경이 없으면 `backend-build`에서 확인한다. 플랫폼은 첫 조회 결과로 아래 대상을 선정하고, 같은 응답을 리비전 검증에도 사용한다. 이 단계에서는 한 번 읽은 Git 태그 목록으로 대상 리비전과 실제 발행된 설정을 함께 검증한다.
 
 - 최초 설치(`bootstrap`)에서는 플랫폼 10개 모두를 검증한다.
 - 일반 배포에서는 현재 GitHub Actions 실행에서 발행한 대상(재시도 포함), 이전 동기화 실패·진행 중·결과 누락 대상, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 대상을 검증한다. 이때 기존 동기화 완료 대기와 실패 판정 기준을 유지한다.
@@ -261,7 +270,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 #### Helm 설정의 조건부 자동 롤백
 
-[platform_release.py](../../gitops/scripts/release/platform_release.py)는 각 Application의 마지막 태그와 이번 커밋의 입력을 비교한다. 최초 설치는 기존 순서를 유지한다. 일반 배포에서는 `platform-publish` 발행 성공 후 [platform-rollout](../scripts/platform_rollout.py)와 이미 시작한 `backend-deploy`의 서비스 배포를 병렬로 진행한다. 조건부 복구 대상이 없으면 `platform-rollout`을 생략한다. 플랫폼 단독 배포는 `backend-deploy`를 생략한다. 기존 EKS 읽기 권한과 Git 발행 권한을 사용한다.
+[platform_release.py](../../gitops/scripts/release/platform_release.py)는 각 Application의 마지막 태그와 이번 커밋의 입력을 비교한다. 최초 설치는 기존 순서를 유지한다. 일반 배포에서는 `platform-publish` 발행 성공 후 [platform-rollout](../scripts/platform_rollout.py)과 `backend-deploy`를 각각 필요한 경우에만 병렬로 실행한다. 조건부 복구 대상이 없으면 `platform-rollout`을 생략한다. 플랫폼 단독 배포는 `backend-deploy`를 생략한다. 기존 EKS 읽기 권한과 Git 발행 권한을 사용한다.
 
 | 변경 범위 | 처리 |
 |---|---|
@@ -345,7 +354,7 @@ Ops가 변경되지 않은 실행기 배포에 적용한다. 같은 워크플로
 - 같은 최신 main 커밋으로 배포를 다시 실행하면 각 Application의 실제 동기화 커밋에서 배포 기록을 읽는다. 반영된 서비스는 건너뛰고 ECR에 남은 이미지는 재사용한다. 새 이미지가 필요한 서비스만 다시 빌드한다.
 - Ops가 성공하고 실행기 태그 발행 전에 중단된 경우 기존 Ops 배포 커밋의 소스 SHA, 두 이미지, 실행기 설정과 이전 리비전을 대조한다. 일치하면 원래 배포 ID로 실행기 태그만 발행한다. 이때 PostSync가 원래 중지한 평가 접수를 복구할 수 있다.
 - Git의 최신 태그가 아직 Argo CD에 반영되지 않았으면 동기화 결과를 먼저 확인한다. 서비스별 복구 조건을 충족하지 못했거나 평가 실행기 이미지가 일치하지 않으면 운영자가 원인을 확인한다. [배포 실패와 데이터 보호](#배포-실패와-데이터-보호)를 따른다.
-- Actions의 `eks-release` 아티팩트에는 배포 작업이 빌드 기록을 전달받으면 `release.json`이 남는다. 일반 배포는 태그 발행 시도 전에 서비스별 `release-<서비스>.json`을 기록하며, 동기화 확인 후 `verified` 목록을 추가한다. Ops와 실행기를 묶어 배포하면 `release-ops-service.json`에 함께 기록한다. 파일 생성만으로 배포 성공을 판단하지 않는다.
+- Actions의 `eks-release` 아티팩트에는 배포 시 `backend-deploy`가, 변경이 없으면 검증을 마친 `backend-build`가 `release.json`을 보관한다. 일반 배포는 태그 발행 시도 전에 서비스별 `release-<서비스>.json`을 기록하며, 동기화 확인 후 `verified` 목록을 추가한다. Ops와 실행기를 묶어 배포하면 `release-ops-service.json`에 함께 기록한다. 파일 생성만으로 배포 성공을 판단하지 않는다.
 
 Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다. BuildKit 캐시 ID는
 [Core](../../../backend/core-service/Dockerfile)의 `govbiz-core-gradle`과

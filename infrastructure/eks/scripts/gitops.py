@@ -1210,7 +1210,11 @@ def pending_runner(sha, plan):
 
 def verify_deployed(sha, plan, records, settings):
     """Recheck previously successful services too when completing a partial release."""
-    latest = latest_services(ORDER)
+    if not records and not plan["gateway"]["changed"]:
+        latest = backend_tags()
+        check_gateway_tag(plan["gateway"], latest["api-gateway"])
+    else:
+        latest = latest_services(ORDER)
     for name in ORDER:
         revision = latest[name][1]
         if name in records:
@@ -1502,12 +1506,21 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     return record
 
 
-def backend_baselines(plan):
+def backend_tags():
     # Read all six tag tips together. Recheck the affected subset just before each push.
     prefixes = {name: app + "/" for name, app in APPS.items()}
-    latest = latest_tags_by_prefix({**prefixes, "api-gateway": GATEWAY_PREFIX})
+    return latest_tags_by_prefix({**prefixes, "api-gateway": GATEWAY_PREFIX})
+
+
+def backend_baselines(plan):
+    latest = backend_tags()
     check_baselines(plan, ORDER, latest=latest)
     return latest["api-gateway"]
+
+
+def check_gateway_tag(gateway_plan, baseline):
+    release.require(gateway_plan.get("version") == list(baseline[0]) and gateway_plan.get("sha") == baseline[1],
+                    "Gateway tag changed since build. Rerun the workflow")
 
 
 def gateway_changed(sha, previous):
@@ -1528,6 +1541,20 @@ def build_images(sha, receipt, plan=None):
         current["gateway"] = {"changed": gateway_changed(sha, previous),
                               "version": list(version), "sha": previous}
     release.publish(sha, receipt, current)
+    if bootstrap_release() or current["deploy"] or current["gateway"]["changed"]:
+        return True
+
+    # A retry can have no work left but still lack a verified Argo operation.
+    checks = []
+    release.check(sha, evidence=checks)
+    record = json.loads(receipt.read_text())
+    validate_record(record, sha)
+    release.require(record["selection"] == current and record["images"] == current["installed"],
+                    "Unexpected unchanged release receipt")
+    pending_runner(sha, current)
+    verify_deployed(sha, current, {}, release_settings(ROOT, sha))
+    confirm_ci(sha, checks)
+    return False
 
 
 def deploy(sha, receipt):
@@ -1562,8 +1589,7 @@ def deploy_services(sha, plan, images, receipt):
     release.require(isinstance(gateway_plan, dict) and type(gateway_plan.get("changed")) is bool,
                     "Missing or invalid Gateway plan")
     baseline = backend_baselines(plan)
-    release.require(gateway_plan.get("version") == list(baseline[0]) and gateway_plan.get("sha") == baseline[1],
-                    "Gateway tag changed since build. Rerun the workflow")
+    check_gateway_tag(gateway_plan, baseline)
     gateway = gateway_plan["changed"]
     retry = pending_runner(sha, plan)
     selected = plan["deploy"]
@@ -1646,10 +1672,13 @@ def main():
                 release.require(plan is None, "Deploy requires the build receipt only")
                 deploy(args.sha, args.receipt)
             else:
-                build_images(args.sha, args.receipt, plan)
+                required = build_images(args.sha, args.receipt, plan)
                 if args.command == "bootstrap":
                     publish(args.sha, args.receipt)
                     wait(args.sha, args.receipt)
+                elif os.environ.get("GITHUB_OUTPUT"):
+                    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                        print("deploy_required=" + json.dumps(required), file=output)
 
 
 def cli():

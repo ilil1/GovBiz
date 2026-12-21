@@ -84,6 +84,7 @@ jobs:
     if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform' && inputs.target != 'bootstrap'
     outputs:
       receipt: ${{ steps.build.outputs.receipt }}
+      deploy_required: ${{ steps.build.outputs.deploy_required }}
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 195
     environment: eks-production
@@ -140,8 +141,18 @@ jobs:
           python3 -B infrastructure/eks/scripts/gitops.py build --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
           python3 -c 'import json, sys; print("receipt=" + json.dumps(json.load(sys.stdin)))' < "$RUNNER_TEMP/release.json" >> "$GITHUB_OUTPUT"
 
+      - name: Save verified release evidence when no deployment is required
+        if: steps.build.outputs.deploy_required == 'false'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: eks-release
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error
+          retention-days: 30
+
   backend-deploy:
     needs: [gate, platform-publish, backend-build]
+    if: needs.backend-build.outputs.deploy_required == 'true'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 195
     environment: eks-production
@@ -292,13 +303,16 @@ jobs:
 
   pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform-publish, backend-deploy, bootstrap-backend, platform-rollout]
+    needs: [gate, platform-publish, backend-build, backend-deploy, bootstrap-backend, platform-rollout]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
       (inputs.target == 'bootstrap' || needs.platform-publish.outputs.rollout_plan == '{}'))) &&
       ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
-       (inputs.target != 'bootstrap' && needs.backend-deploy.result == 'success')) &&
+       (inputs.target != 'bootstrap' && needs.backend-build.result == 'success' &&
+        needs.backend-build.outputs.receipt != '' &&
+        ((needs.backend-build.outputs.deploy_required == 'true' && needs.backend-deploy.result == 'success') ||
+         (needs.backend-build.outputs.deploy_required == 'false' && needs.backend-deploy.result == 'skipped')))) &&
       inputs.target != 'eks' && inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 60
@@ -325,10 +339,10 @@ jobs:
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
-    needs: [gate, platform-publish, backend-deploy, pre-build-check]
+    # pre-build-check enforces publication, deployment or a verified skip, and cluster health.
+    needs: [gate, pre-build-check]
     if: >-
-      needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
-      needs.backend-deploy.result == 'success' && needs.pre-build-check.result == 'success' &&
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.pre-build-check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
