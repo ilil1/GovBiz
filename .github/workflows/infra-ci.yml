@@ -238,7 +238,7 @@ jobs:
       - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
         run: bash tests/eks-mysql.sh
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, release record caching, Gateway checkout and routing, rollback and web promotion
+      - name: Test EKS registration, releases, Gateway routing, interrupted joint rollback and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

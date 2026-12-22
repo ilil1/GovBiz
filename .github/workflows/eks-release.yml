@@ -274,7 +274,8 @@ jobs:
         if: always() && inputs.target != 'platform'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: eks-release
+          # Preserve the interrupted attempt's evidence even when only backend-deploy is rerun.
+          name: ${{ github.run_attempt == '1' && 'eks-release' || format('eks-release-{0}', github.run_attempt) }}
           path: |
             ${{ runner.temp }}/release.json
             ${{ runner.temp }}/release-*-service.json

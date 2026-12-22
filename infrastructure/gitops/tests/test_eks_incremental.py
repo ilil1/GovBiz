@@ -450,6 +450,105 @@ class IncrementalReleaseTests(unittest.TestCase):
             ])
         self.assertEqual(gitops.selection(self.sha)["deploy"], [OPS, RUNNER])
 
+    def interrupt_joint_rollback(self, stop_after, *, resumed=False):
+        self.configure([OPS, RUNNER], runner_config=True)
+        self.original_plan = gitops.backend_plan(self.sha)
+
+        def interrupt(name):
+            if len(self.tags) == 2:
+                self.fail_sync(name)
+                if resumed:
+                    operation = self.apps[gitops.APPS[RUNNER]][1]["status"]["operationState"]
+                    for row in operation["syncResult"]["resources"]:
+                        if row.get("hookType") == "PostSync":
+                            row["hookPhase"] = "Succeeded"
+            if len(self.tags) == stop_after:
+                raise KeyboardInterrupt
+
+        self.after_push = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.deploy()
+        self.after_push = lambda name: None
+        # A fresh Actions worker has neither the previous report nor the build receipt.
+        for path in self.root.glob("*.json"):
+            path.unlink()
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+
+    def test_joint_retry_after_ops_recovery_reuses_pause_and_publishes_only_runner(self):
+        self.interrupt_joint_rollback(3)
+        published = gitops.latest_services([OPS])[OPS]
+        plan = gitops.backend_plan(self.sha)
+        self.assertEqual(gitops.backend_action(plan), "deploy")
+        self.assertEqual(plan["build"], [])
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS, RUNNER, OPS, RUNNER])
+        self.assertCountEqual(self.builds, [OPS, RUNNER])
+        latest = gitops.latest_services([OPS, RUNNER])
+        self.assertEqual(latest[OPS], published)
+        self.assertEqual(latest[RUNNER][0], (123, 2))
+        report = json.loads((self.root / "rollback-evaluation.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(report["cause"], "ARGO_SYNC_FAILED")
+        self.assertEqual(report["restored"], [OPS, RUNNER])
+        job, = [r for r in self.render_tag(RUNNER, latest[RUNNER][1]) if r["kind"] == "Job"]
+        self.assertEqual(job["spec"]["template"]["spec"]["containers"][0]["command"][-3:],
+                         ["resume", "--release", "govbiz-eks/v1.123.1"])
+
+    def test_joint_retry_after_runner_publication_rechecks_hooks_without_push(self):
+        self.interrupt_joint_rollback(4, resumed=True)
+        latest = gitops.latest_services([OPS, RUNNER])
+        # Rerunning only the failed job reuses the original Actions plan.
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED"):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        report = json.loads((self.root / "rollback-evaluation.json").read_text())
+        self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.2")
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(gitops.latest_services([OPS, RUNNER]), latest)
+        self.assertEqual(self.tags, [OPS, RUNNER, OPS, RUNNER])
+
+    def test_joint_retry_before_first_recovery_tag_requires_failed_run(self):
+        self.interrupt_joint_rollback(2)
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS, RUNNER, OPS, RUNNER])
+        for version, _ in gitops.latest_services([OPS, RUNNER]).values():
+            self.assertEqual(version, (123, 4))
+
+    def test_joint_retry_before_first_tag_reestablishes_timeout(self):
+        self.interrupt_joint_rollback(2)
+        status = self.apps[gitops.APPS[RUNNER]][1]["status"]
+        status["operationState"]["phase"] = "Succeeded"
+        status["health"]["status"] = "Progressing"
+        with patch.object(gitops, "time") as clock:
+            clock.monotonic.side_effect = [0, 1199, 1200, 1201, 1202, 1203, 1204]
+            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED"):
+                self.deploy()
+            clock.sleep.assert_called_once_with(1)
+        report = json.loads((self.root / "rollback-evaluation.json").read_text())
+        self.assertEqual(report["cause"], "ARGO_SYNC_TIMEOUT")
+        self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.4")
+
+    def test_joint_retry_healthy_original_release_verifies_without_rollback(self):
+        self.configure([OPS, RUNNER])
+        self.deploy()
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.deploy()
+        self.assertEqual(self.tags, [OPS, RUNNER])
+        self.assertFalse((self.root / "rollback-evaluation.json").exists())
+
+    def test_joint_retry_blocks_changed_runner_or_failed_ops_recovery(self):
+        self.interrupt_joint_rollback(3)
+        self.fail_sync(OPS)
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        plan = gitops.backend_plan(self.sha)
+        rev = gitops.latest_services([RUNNER])[RUNNER][1]
+        git_bytes(self.root, "push", "-q", self.remote, rev + ":refs/tags/govbiz-evaluation-runner/v1.124.1")
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_CONFLICT"):
+            gitops.deploy(self.sha, self.output, plan)
+        self.assertEqual(self.tags, [OPS, RUNNER, OPS])
+
     def test_paired_recovery_stops_before_resume_when_ops_recovery_fails(self):
         self.configure([OPS, RUNNER])
         self.after_push = lambda name: self.fail_sync(name) if len(self.tags) >= 2 else None
@@ -906,7 +1005,7 @@ class PlatformPublicationTests(unittest.TestCase):
                     reuse={n: image for n, image in installed.items() if n != CORE})
         record["selection"] = plan
         record["images"][CORE] = installed[CORE].replace("a" * 64, "c" * 64)
-        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV),
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV, GITHUB_RUN_ATTEMPT="1"),
               patch.object(gitops, "check_checkout"), patch.object(gitops, "selection") as select,
               patch.object(gitops, "live_baseline", return_value=("b" * 40, {"images": installed})),
               patch.object(gitops, "deploy_services") as start):
@@ -993,6 +1092,23 @@ class SchedulingTests(unittest.TestCase):
                     gitops.main()
                     run.assert_called_once_with(sha, Path("release.json"), plan, snapshot={}, target=None)
                     publish.assert_not_called()
+
+    def test_rerun_checks_permissions_then_recovery_before_idle_installation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.json"
+            path.write_text(json.dumps({"deploy": [OPS, RUNNER], "gateway": {"changed": False}}))
+            argv = ["gitops.py", "deploy", "--sha", "a" * 40, "--receipt", "release.json", "--plan", str(path)]
+            events = []
+            with (patch.object(gitops.sys, "argv", argv), patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"),
+                  patch.object(gitops, "preflight", return_value=(None, None)) as preflight,
+                  patch.object(gitops, "check_checkout"),
+                  patch.object(gitops, "resume_joint_rollback", side_effect=lambda *a: events.append("resume")),
+                  patch.object(gitops, "check_installation", side_effect=lambda **kw: events.append("idle")),
+                  patch.object(gitops, "checked_receipt", side_effect=ValueError("No receipt")),
+                  self.assertRaises(gitops.GitOpsDiagnosticError)):
+                gitops.main()
+            preflight.assert_called_once_with(permissions_only=True)
+            self.assertEqual(events, ["resume", "idle"])
 
     def test_bad_gateway_plan_blocks_service_and_gateway_before_any_tags(self):
         valid = {"changed": True, "version": [10, 1], "sha": self.baseline[1]}

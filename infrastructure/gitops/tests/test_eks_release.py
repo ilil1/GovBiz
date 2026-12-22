@@ -527,7 +527,10 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("release.py check", commands)
         for old_step in ("release.py publish", "gitops.py publish", "gitops.py wait"):
             self.assertNotIn(old_step, commands)
-        artifact, = [s for s in backend["steps"] if s.get("with", {}).get("name") == "eks-release"]
+        artifact, = [s for s in backend["steps"] if "rollback-evaluation.json" in s.get("with", {}).get("path", "")]
+        self.assertEqual(artifact["with"]["name"],
+                         "${{ github.run_attempt == '1' && 'eks-release' || format('eks-release-{0}', github.run_attempt) }}")
+        self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertIn("always()", artifact["if"])
         for path in ("release.json", "release-*-service.json", "rollback-*-service.json",
                      "release-evaluation-runner.json", "rollback-evaluation-runner.json", "rollback-evaluation.json"):
