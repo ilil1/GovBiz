@@ -35,9 +35,14 @@ def eligible(run):
     )
 
 
-def interrupted(log):
+def transient(event):
+    return (event.get("code") in ("COMMAND_TIMEOUT", "ROLLBACK_TIMEOUT", "RATE_LIMITED")
+            or (event.get("code") == "REMOTE_SERVER_ERROR" and event.get("http_status") in (429, 500, 502, 503, 504)))
+
+
+def interrupted(log, *, missing=None):
     """Read only our fixed JSON events. Never print, evaluate or persist job output."""
-    pending = None
+    pending = missing
     for line in log.decode("utf-8", errors="replace").splitlines():
         # The job log API prefixes lines with an ISO timestamp.
         line = re.sub(r"^\d{4}-\d\d-\d\dT[\d:.]+Z\s+", "", line.lstrip("\ufeff"))
@@ -47,6 +52,8 @@ def interrupted(log):
             event = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(event, dict):
+            continue
         if event.get("event") == "service_rollback" and "restore" in event:
             if (event.get("restore") != [OPS, RUNNER] or event.get("service") != RUNNER
                     or event.get("cause") not in ("ARGO_SYNC_FAILED", "ARGO_SYNC_TIMEOUT")
@@ -54,18 +61,16 @@ def interrupted(log):
                 return None
             pending = event
         if event.get("event") == "eks_gitops_error":
-            transient = event.get("code") in ("COMMAND_TIMEOUT", "ROLLBACK_TIMEOUT", "RATE_LIMITED")
-            if event.get("code") == "REMOTE_SERVER_ERROR":
-                transient = event.get("http_status") in (429, 500, 502, 503, 504)
-            if not transient:
+            if not transient(event):
                 return None
     return pending
 
 
-def pointers():
+def pointers(run_id):
     raw = subprocess.check_output(
         ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
          "ls-remote", "--refs", f"https://github.com/{REPO}.git", "refs/heads/main",
+         f"refs/tags/govbiz-joint/{run_id}/*",
          *(f"refs/tags/{app}/v1.*" for app in APPS.values())], timeout=45, stderr=subprocess.PIPE,
     )
     return {ref: sha for sha, ref in (line.split() for line in raw.decode().splitlines())}
@@ -107,6 +112,24 @@ def matches(run, report, refs):
             and (runner == original or tags[RUNNER][runner] == revisions.get(RUNNER)))
 
 
+def checkpoint(run, refs):
+    """Only a single open attempt on the exact source may replace missing logs."""
+    prefix = f"refs/tags/govbiz-joint/{run['id']}/{run['run_attempt']}/"
+    rows = [(ref[len(prefix):], sha) for ref, sha in refs.items() if ref.startswith(prefix)]
+    if len(rows) != 1:
+        return None
+    key, failed = rows[0]
+    match = re.fullmatch(r"([0-9a-f]{40})/([1-9]\d{0,2})/([0-9a-f]{40})/([0-9a-f]{40})", key)
+    if not match:
+        return None
+    source, patch, ops, runner = match.groups()
+    if int(patch) % 2 or int(patch) > 2 * run["run_attempt"] or len({failed, ops, runner}) != 3:
+        return None
+    return dict(sourceSha=source, run=run["id"], attempt=run["run_attempt"], state="prepared",
+                failedRevision=failed, tag=f"{APPS[RUNNER]}/v1.{run['id']}.{patch}",
+                recoveryRevisions={OPS: ops, RUNNER: runner})
+
+
 def watch(event):
     run = event["workflow_run"]
     if event["repository"]["full_name"] != REPO or not eligible(run):
@@ -126,8 +149,30 @@ def watch(event):
     if any(step["name"] == "Check deployment baselines and deploy planned services and Gateway"
            and step["conclusion"] in ("success", "skipped") for step in job.get("steps", [])):
         return False
-    report = interrupted(api(f"actions/jobs/{job['id']}/logs"))
-    if not report or not matches(run, report, pointers()):
+    try:
+        log = api(f"actions/jobs/{job['id']}/logs")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        log = b""
+    missing = object()
+    report = interrupted(log, missing=missing)
+    if report is None:
+        return False  # Explicit rejection or completion always takes precedence.
+    refs = pointers(run["id"])
+    prefix = f"refs/tags/govbiz-joint/{run['id']}/{run['run_attempt']}/"
+    if report is missing or any(ref.startswith(prefix) for ref in refs):
+        stored = checkpoint(run, refs)
+        if not stored:
+            return False
+        if report is missing:
+            print("Joint rollback checkpoint found in Git without a log event")
+        else:
+            # A worker may have flushed only the earlier "preparing" event.
+            if any(report.get(k) != stored[k] for k in ("sourceSha", "run", "attempt", "failedRevision")):
+                return False
+            if any(k in report and report[k] != stored[k] for k in ("tag", "recoveryRevisions")):
+                return False
+        report = stored
+    if not matches(run, report, refs):
         return False
     current = get(path)
     if not eligible(current) or any(current[k] != run[k] for k in ("id", "run_attempt", "head_sha")):

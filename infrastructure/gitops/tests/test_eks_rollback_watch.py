@@ -1,5 +1,6 @@
 """Offline workflow_run / jobs API fixtures. No AWS or GitHub writes."""
 import json
+import subprocess
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -120,6 +121,57 @@ class RollbackWatchTests(unittest.TestCase):
                     "refs/tags/govbiz-evaluation-runner/v1.124.1", "refs/tags/govbiz-ops/v1.124.1"):
             with patch.dict(self.refs, {ref: "f" * 40}):
                 self.assertFalse(watch.watch(self.event))
+        self.assertFalse(self.posts)
+
+    def no_logs(self, error=None):
+        def request(path, *, method="GET"):
+            if path.endswith("/logs"):
+                if error:
+                    raise error
+                return b"no structured events"
+            return self.api(path, method=method)
+        return patch.object(watch, "api", side_effect=request)
+
+    def test_git_only_before_between_and_after_recovery_pushes(self):
+        prefix = "refs/tags/govbiz-joint/123/1/"
+        self.refs[prefix + f"{SHA}/2/{OPS_REV}/{RUNNER_REV}"] = FAILED
+        ops = self.refs.pop("refs/tags/govbiz-ops/v1.123.2")
+        with self.no_logs():
+            self.assertTrue(watch.watch(self.event))
+        self.refs["refs/tags/govbiz-ops/v1.123.2"] = ops
+        with self.no_logs(subprocess.CalledProcessError(1, ["gh"])):
+            self.assertTrue(watch.watch(self.event))
+        self.refs["refs/tags/govbiz-evaluation-runner/v1.123.2"] = RUNNER_REV
+        with self.no_logs(subprocess.TimeoutExpired("gh", 45)):
+            self.assertTrue(watch.watch(self.event))
+        self.assertEqual(len(self.posts), 3)
+
+    def test_only_preparing_log_survived(self):
+        self.refs[f"refs/tags/govbiz-joint/123/1/{SHA}/2/{OPS_REV}/{RUNNER_REV}"] = FAILED
+        self.report.update(state="preparing", restored=[])
+        del self.report["recoveryRevisions"]
+        self.assertTrue(watch.watch(self.event))
+        self.report["failedRevision"] = RUNNER_REV
+        self.assertFalse(watch.watch(self.event))
+
+    def test_missing_logs_require_unambiguous_current_open_checkpoint(self):
+        prefix = "refs/tags/govbiz-joint/123/1/"
+        marker = prefix + f"{SHA}/2/{OPS_REV}/{RUNNER_REV}"
+        with self.no_logs():
+            self.assertFalse(watch.watch(self.event))
+            for bad in (marker.replace("/1/", "/2/"), marker.replace(SHA, FAILED),
+                        marker.replace("/2/", "/4/"), marker.replace(OPS_REV, SHA), marker + "/extra"):
+                with patch.dict(self.refs, {bad: FAILED}):
+                    self.assertFalse(watch.watch(self.event))
+            self.refs[marker] = FAILED
+            for changed in ({prefix + "verified": FAILED}, {prefix + "blocked": FAILED},
+                            {marker: SHA}, {"refs/heads/main": FAILED},
+                            {marker.replace(OPS_REV, SHA): FAILED},
+                            {"refs/tags/govbiz-evaluation-runner/v1.123.2": SHA}):
+                with patch.dict(self.refs, changed):
+                    self.assertFalse(watch.watch(self.event))
+        self.extra = [dict(event="eks_gitops_error", code="ACCESS_DENIED")]
+        self.assertFalse(watch.watch(self.event))
         self.assertFalse(self.posts)
 
     def test_watcher_has_only_read_checkout_and_job_rerun_permissions(self):

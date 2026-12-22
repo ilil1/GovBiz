@@ -1,0 +1,28 @@
+{
+  "run": 51106879997,
+  "failed": 1797956363.894789,
+  "initial": 2,
+  "blocked": 3,
+  "failedRevision": "dc052accb38556e53e31c2d9b679f374836901f3",
+  "baseline": "d90355562fd9ba32cef3f4225605f6fd580cef97",
+  "ops": "561c53a9c6f0542f168cc3080fb5a660bdde86ae",
+  "container": "208fa23aab0a",
+  "ready": 1797956409.736807,
+  "interrupted": 1797956410.742091,
+  "recoveryContainer": "b740d75292e0",
+  "resumed": 1797957040.1755037,
+  "verified": 1797957107.9395154,
+  "attempt": 2,
+  "recovery": {
+    "evaluation-runner": "8334422396bb795282d37b4648693f2d22498c15",
+    "ops-service": "561c53a9c6f0542f168cc3080fb5a660bdde86ae"
+  },
+  "admissionVersion": 4,
+  "failureToVerified": 744.045,
+  "interruptToVerified": 697.197,
+  "interruptToResume": 629.433,
+  "firstJobCompletedAt": "2026-12-22T16:30:01+00:00",
+  "killToJobCompletion": 590.258,
+  "jobCompletionToResume": 39.176,
+  "resumeToVerified": 67.764
+}

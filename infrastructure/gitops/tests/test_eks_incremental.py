@@ -486,6 +486,9 @@ class IncrementalReleaseTests(unittest.TestCase):
             refs[ref] = sha
         run = dict(head_sha=self.sha, id=123, run_attempt=1)
         self.assertTrue(rollback_watch.matches(run, report, refs))
+        stored = rollback_watch.checkpoint(run, refs)
+        self.assertEqual(stored["recoveryRevisions"], report["recoveryRevisions"])
+        self.assertTrue(rollback_watch.matches(run, stored, refs))
         plan = gitops.backend_plan(self.sha)
         self.assertEqual(gitops.backend_action(plan), "deploy")
         self.assertEqual(plan["build"], [])
@@ -497,6 +500,9 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.tags, [OPS, RUNNER, OPS, RUNNER])
         self.assertCountEqual(self.builds, [OPS, RUNNER])
         latest = gitops.latest_services([OPS, RUNNER])
+        closed = git_bytes(self.root, "ls-remote", "--refs", self.remote,
+                           "refs/tags/govbiz-joint/123/2/verified")
+        self.assertTrue(closed.startswith(report["failedRevision"].encode()))
         self.assertEqual(latest[OPS], published)
         self.assertEqual(latest[RUNNER][0], (123, 2))
         report = json.loads((self.root / "rollback-evaluation.json").read_text())
@@ -570,6 +576,9 @@ class IncrementalReleaseTests(unittest.TestCase):
         report = json.loads((self.root / "rollback-evaluation.json").read_text())
         self.assertEqual(report["restored"], [])
         self.assertNotEqual(report["state"], "verified")
+        blocked = git_bytes(self.root, "ls-remote", "--refs", self.remote,
+                            "refs/tags/govbiz-joint/123/1/blocked")
+        self.assertTrue(blocked.startswith(report["failedRevision"].encode()))
 
     def test_interrupted_pair_uses_original_pause_when_runner_fails_on_retry(self):
         self.configure([OPS, RUNNER])

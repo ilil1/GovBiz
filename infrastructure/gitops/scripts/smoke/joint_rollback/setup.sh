@@ -8,7 +8,7 @@ N=${LAB_NAME:?}
 [[ "$D" == /* && "$N" =~ ^joint-proof-[0-9a-f]{7,12}$ ]]
 [[ "$(docker info --format '{{.Architecture}}')" == x86_64 ]]
 mkdir "$D"
-mkdir "$D/source"
+mkdir -m 755 "$D/source"
 umask 022
 git archive HEAD infrastructure/eks/scripts infrastructure/release infrastructure/gitops/scripts |
   tar -x -C "$D/source"

@@ -8,7 +8,7 @@ permissions: {}
 concurrency: joint-watch-${{ github.event.workflow_run.id }}
 jobs:
   recover:
-    if: github.event.workflow_run.run_attempt <= 2 && github.event.workflow_run.conclusion == 'failure'
+    if: github.event.workflow_run.run_attempt <= 2 && contains(fromJSON('["failure","timed_out"]'), github.event.workflow_run.conclusion)
     runs-on: [self-hosted, joint-watch]
     timeout-minutes: 4
     permissions:

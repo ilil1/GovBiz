@@ -1,4 +1,5 @@
 """Joint recovery on a disposable kind cluster. No credentials or images from EKS."""
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -124,7 +125,8 @@ def register(name, url):
     source = dict(repoURL=url, path=g.EKS_OVERLAYS + "/" + name, tagPrefix=app + "/",
                   targetRevision=">=1.0.0 <2.0.0")
     policy = dict(automated=dict(enabled=True, prune=False, selfHeal=False),
-                  syncOptions=["FailOnSharedResource=true"])
+                  syncOptions=["FailOnSharedResource=true"],
+                  retry=dict(limit=5, backoff=dict(duration="3s", factor=1, maxDuration="3s")))
     for kind, spec in [("AppProject", dict(sourceRepos=[url], destinations=[dest])),
                        ("Application", dict(project=app, destination=dest, source=source, syncPolicy=policy))]:
         kubectl("-n", "argocd", "apply", "-f", "-", body=dict(apiVersion="argoproj.io/v1alpha1", kind=kind,
@@ -182,13 +184,18 @@ def first(sha, run, lab, evidence):
         if names == [RUNNER]:
             require(not admission()["accepting"], "Premature resume")
             timing["ops"] = g.latest_services([OPS])[OPS][1]
-            timing["interrupted"] = time.time()
-            evidence.write_text(json.dumps(timing))
-            print("INJECTED_INTERRUPTION", timing, flush=True)
-            os._exit(86)
+            timing.update(container=os.uname().nodename, ready=time.time())
+            pending = evidence.with_suffix(".tmp")
+            pending.write_text(json.dumps(timing))
+            pending.replace(evidence)
+            # The host kills this disposable worker. Never self-exit as a substitute.
+            time.sleep(180)
+            raise RuntimeError("No host interruption")
         publish(restored, names, before_push)
 
-    with patch.object(g, "point_services", interrupt):
+    # Model complete loss of structured rollback logs even if GitHub streamed earlier steps.
+    with (patch.object(g, "point_services", interrupt), open(os.devnull, "w") as sink,
+          redirect_stdout(sink)):
         g.rollback_service(OPS, record, [], SETTINGS, evidence, "ARGO_SYNC_FAILED")
     raise RuntimeError("Missing interruption")
 
@@ -198,6 +205,11 @@ def resume(sha, run, evidence):
     timing = json.loads(evidence.read_text())
     require(timing["run"] == run and os.environ.get("GITHUB_TRIGGERING_ACTOR") == "github-actions[bot]",
             "Only the automatic retry proves recovery")
+    killed = json.loads(evidence.with_suffix(".kill").read_text())
+    require(killed["container"] == timing["container"] != os.uname().nodename
+            and killed["run"] == run and timing["ready"] <= killed["interrupted"] <= start,
+            "Missing host kill or reused worker")
+    timing.update(killed, recoveryContainer=os.uname().nodename)
     require(not admission()["accepting"], "Admission changed before restart")
     try:
         g.resume_joint_rollback(sha, evidence, {})
@@ -224,6 +236,9 @@ def main():
     lab = guard()
     require(repo.endswith(lab.removeprefix("joint-proof-")) and MIRROR.is_dir(), "Wrong lab")
     url = os.environ["LAB_GIT"]
+    # Argo reads the isolated mirror. Checkpoint writes go only to the private origin.
+    origin = git("remote", "get-url", "origin")
+    git("config", "--local", f"url.{origin}.pushInsteadOf", url)
     sha, run = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"])
     evidence = MIRROR.parent / f"timing-{run}.json"
     with (patch.multiple(g, ROOT=ROOT, Fork=lambda _: SimpleNamespace(url=url), point_services=publish,

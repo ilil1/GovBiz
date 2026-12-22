@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -23,6 +23,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import release
+import rollback_watch
 
 sys.path.insert(0, str(ROOT))
 from infrastructure.release import schema_compatibility
@@ -1427,6 +1428,29 @@ def recovery_record(name, record, previous, tag, images, recovery, *, existing=N
     return restored
 
 
+@contextmanager
+def joint_checkpoint(report, patch):
+    """Keep immutable per-attempt evidence outside the Argo service tag prefixes."""
+    prefix = f"refs/tags/govbiz-joint/{report['run']}/{report['attempt']}/"
+    revisions = report["recoveryRevisions"]
+    key = f"{report['sourceSha']}/{patch}/{revisions[OPS]}/{revisions[RUNNER]}"
+    url = Fork(release.SOURCE).url
+
+    def mark(suffix):
+        git_bytes(ROOT, "push", url, f"{report['failedRevision']}:{prefix}{suffix}")
+
+    mark(key)
+    try:
+        yield
+    except Exception as error:
+        details = error.details if isinstance(error, GitOpsDiagnosticError) else failure_diagnostic("rollback", error)
+        if not rollback_watch.transient(details):
+            mark("blocked")
+        raise
+    else:
+        mark("verified")
+
+
 def rollback_service(name, record, checks, settings, evidence, cause, *, checkpoint=None):
     """Verify all recovery inputs before publishing. Only the last app may resume admission."""
     revision = record["gitopsRevision"]
@@ -1532,30 +1556,31 @@ def rollback_service(name, record, checks, settings, evidence, cause, *, checkpo
         confirm_ci(record["sourceSha"], checks)
         release.require(still_failed(), "Deployment changed during rollback")
 
-    for n in targets:
-        if n not in existing:
-            point_services(restored[n], [n], before_push=before_restore)
-            log("published")
-        else:
-            log("rechecking")
-        deadline = time.monotonic() + 1200
-        while True:
-            ready = service_ready(n, restored[n], gates[n])
-            remaining = deadline - time.monotonic()
-            release.require(remaining > 0, "Rollback timed out")
-            if ready:
-                break
-            time.sleep(min(15, remaining))
-        release.require(latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"]),
-                        "Recovery tag superseded")
-        if joint:
-            report["restored"].append(n)
-            log("restored")
-    if both:
-        release.require(confirmed(OPS), "Ops changed during joint rollback")
-        if checkpoint:
-            check_installation([OPS, RUNNER])
-            confirm_ci(record["sourceSha"], checks)
+    with joint_checkpoint(report, patch) if both else nullcontext():
+        for n in targets:
+            if n not in existing:
+                point_services(restored[n], [n], before_push=before_restore)
+                log("published")
+            else:
+                log("rechecking")
+            deadline = time.monotonic() + 1200
+            while True:
+                ready = service_ready(n, restored[n], gates[n])
+                remaining = deadline - time.monotonic()
+                release.require(remaining > 0, "Rollback timed out")
+                if ready:
+                    break
+                time.sleep(min(15, remaining))
+            release.require(latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"]),
+                            "Recovery tag superseded")
+            if joint:
+                report["restored"].append(n)
+                log("restored")
+        if both:
+            release.require(confirmed(OPS), "Ops changed during joint rollback")
+            if checkpoint:
+                check_installation([OPS, RUNNER])
+                confirm_ci(record["sourceSha"], checks)
     log("verified")
 
 

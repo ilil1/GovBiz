@@ -13,6 +13,7 @@ LAB = Path(__file__).resolve().parents[1] / "scripts/smoke/joint_rollback"
 with patch.object(sys, "path", [str(LAB), *sys.path]):
     import proof
     import prepare
+    import interrupt
     import verify
 
 
@@ -49,6 +50,22 @@ class JointLab(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     proof.private_lab()
 
+    def test_kill_only_targets_our_disposable_deploy_worker(self):
+        name, short = "joint-proof-abcdef0", "a" * 12
+        timing = dict(run=123, container=short)
+        info = dict(Id=short * 5 + "ffff", Name="/" + name + "-deploy-234",
+                    Config=dict(Hostname=short, Image=name + ":actions",
+                                Env=["LAB_NAME=" + name, "LAB_LABEL=joint-deploy"]),
+                    NetworkSettings=dict(Networks={name: {}}), State=dict(Running=True),
+                    HostConfig=dict(AutoRemove=True))
+        self.assertEqual(interrupt.target(name, timing, 123, info), info["Id"])
+        for changed in (dict(Id="b" * 64), dict(Name="/" + name + "-watch-234"),
+                        dict(NetworkSettings=dict(Networks={"bridge": {}})), dict(HostConfig=dict(AutoRemove=False))):
+            with self.assertRaises(ValueError):
+                interrupt.target(name, timing, 123, dict(info, **changed))
+        with self.assertRaises(ValueError):
+            interrupt.target(name, timing, 124, info)
+
     def test_only_candidate_runner_postsync_fails(self):
         record = dict(tag="govbiz-eks/v1.123.1", images=proof.images("lab"),
                       sourceSha="a" * 40, selection={"deploy": proof.PAIR})
@@ -65,7 +82,8 @@ class JointLab(unittest.TestCase):
             os.environ, GITHUB_TRIGGERING_ACTOR="github-actions[bot]", GITHUB_RUN_ATTEMPT="2"
         ):
             path = Path(directory) / "timing.json"
-            path.write_text(json.dumps(dict(run=12, ops="ops", failed=1, interrupted=3, blocked=4)))
+            path.write_text(json.dumps(dict(run=12, ops="ops", failed=1, ready=2, container="abc", blocked=4)))
+            path.with_suffix(".kill").write_text(json.dumps(dict(run=12, interrupted=3, container="abc")))
             path.with_name("rollback-evaluation.json").write_text(json.dumps(dict(
                 state="verified", restored=proof.PAIR, recoveryRevisions={proof.OPS: "ops", proof.RUNNER: "run"}
             )))
@@ -87,8 +105,26 @@ class JointLab(unittest.TestCase):
             self.assertEqual((result["failureToVerified"], result["interruptToVerified"],
                               result["interruptToResume"]), (11, 9, 4))
 
+    def test_recorded_runner_timing(self):
+        result = json.loads((LAB / "runner-measurement.json").read_text())
+        self.assertNotEqual(result["container"], result["recoveryContainer"])
+        self.assertEqual(result["admissionVersion"], result["initial"] + 2)
+        self.assertEqual(result["ops"], result["recovery"]["ops-service"])
+        self.assertAlmostEqual(result["interruptToVerified"], result["killToJobCompletion"]
+                               + result["jobCompletionToResume"] + result["resumeToVerified"], delta=0.002)
+
+    def test_host_requires_open_first_attempt_and_verified_second_attempt(self):
+        result = dict(run=12, attempt=2, failedRevision="failed", ops="a", recovery={proof.RUNNER: "b"})
+        prefix = "refs/tags/govbiz-joint/12/"
+        refs = {prefix + name: "failed" for name in ("1/sha/2/a/old", "2/sha/2/a/b", "2/verified")}
+        verify.verify_tags(result, "sha", refs)
+        with self.assertRaises(ValueError):
+            verify.verify_tags(result, "sha", {**refs, prefix + "1/blocked": "failed"})
+        with self.assertRaises(ValueError):
+            verify.verify_tags(result, "sha", {**refs, prefix + "2/verified": "stale"})
+
     def test_host_cross_checks_github_timing_and_argo(self):
-        result = dict(run=12, attempt=2, failed=1, interrupted=3, resumed=7, verified=12,
+        result = dict(run=12, attempt=2, failed=1, ready=2, container="abc", recoveryContainer="def", interrupted=3, resumed=7, verified=12,
                       failureToVerified=11, interruptToVerified=9, interruptToResume=4,
                       initial=2, blocked=3, admissionVersion=4, ops="a",
                       recovery={proof.OPS: "a", proof.RUNNER: "b"})
