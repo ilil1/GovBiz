@@ -36,6 +36,9 @@ class InfraToolchainTests(unittest.TestCase):
     def test_eks_image_publication_changes_require_the_pipeline_tests(self):
         for path in (
             ".github/workflows/eks-release.yml",
+            ".github/workflows/eks-rollback-watch.yml",
+            "infrastructure/eks/scripts/rollback_watch.py",
+            "infrastructure/gitops/tests/test_eks_rollback_watch.py",
             "infrastructure/eks/cloudformation/release-stack.yaml",
             "infrastructure/eks/scripts/release.py",
             "infrastructure/gitops/tests/test_eks_image_builds.py",
@@ -124,6 +127,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "tests/test_platform_release.py tests/test_eks_gitops.py"),
             ("kubernetes-manifests", "scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py"),
             ("kubernetes-manifests", "../../.github/workflows/eks-release.yml tests/test_eks_release.py"),
+            ("kubernetes-manifests", "../../.github/workflows/eks-rollback-watch.yml ../eks/scripts/rollback_watch.py tests/test_eks_rollback_watch.py"),
             ("kubernetes-manifests", "tests/test_eks_image_builds.py ../eks/scripts/release.py ../eks/scripts/gitops.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
@@ -141,7 +145,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("helm-gitops", "helm lint official-charts/prefect/eks/pdb --namespace govbiz-evaluation --strict"),
             ("helm-gitops", "cd official-charts/langfuse"),
             ("helm-gitops", "--strict -f local/values.yaml"),
-            ("helm-gitops", "helm template govbiz-observability *.tgz -n govbiz-observability --skip-tests -f eks/values.yaml"),
+            ("helm-gitops", "helm template govbiz-observability ./*.tgz -n govbiz-observability --skip-tests -f eks/values.yaml"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
             step = next((s for s in steps if command in s.get("run", "")), None)

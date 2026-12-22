@@ -1,0 +1,38 @@
+name: EKS joint rollback watch
+
+on:
+  workflow_run:
+    workflows: [EKS and Vercel release]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: eks-rollback-watch-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: >-
+      github.repository == 'ilil1/GovBiz' && vars.EKS_RELEASE_ENABLED == 'true' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/eks-release.yml' &&
+      github.event.workflow_run.run_attempt <= 2 &&
+      contains(fromJSON('["failure","timed_out"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      # Never run a script from a release artifact or an event-supplied ref.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: infrastructure/eks/scripts
+      - name: Check the interrupted joint rollback and rerun only backend-deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B infrastructure/eks/scripts/rollback_watch.py

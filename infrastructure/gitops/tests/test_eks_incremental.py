@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from infrastructure.eks.scripts import rollback_watch
 from rendered_argo import rendered_units
 from test_eks_gitops import ENV, ROOT, gitops, receipt
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -466,8 +467,9 @@ class IncrementalReleaseTests(unittest.TestCase):
                 raise KeyboardInterrupt
 
         self.after_push = interrupt
-        with self.assertRaises(KeyboardInterrupt):
+        with redirect_stdout(StringIO()) as log, self.assertRaises(KeyboardInterrupt):
             self.deploy()
+        self.interrupted_log = log.getvalue().encode()
         self.after_push = lambda name: None
         # A fresh Actions worker has neither the previous report nor the build receipt.
         for path in self.root.glob("*.json"):
@@ -477,11 +479,21 @@ class IncrementalReleaseTests(unittest.TestCase):
     def test_joint_retry_after_ops_recovery_reuses_pause_and_publishes_only_runner(self):
         self.interrupt_joint_rollback(3)
         published = gitops.latest_services([OPS])[OPS]
+        report = rollback_watch.interrupted(self.interrupted_log)
+        refs = {"refs/heads/main": self.sha}
+        for row in git_bytes(self.root, "ls-remote", "--refs", self.remote).decode().splitlines():
+            sha, ref = row.split()
+            refs[ref] = sha
+        run = dict(head_sha=self.sha, id=123, run_attempt=1)
+        self.assertTrue(rollback_watch.matches(run, report, refs))
         plan = gitops.backend_plan(self.sha)
         self.assertEqual(gitops.backend_action(plan), "deploy")
         self.assertEqual(plan["build"], [])
-        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED"):
+        with (patch.dict(os.environ, GITHUB_TRIGGERING_ACTOR="github-actions[bot]"),
+              redirect_stdout(StringIO()) as recovered,
+              self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_VERIFIED")):
             self.deploy()
+        self.assertIsNone(rollback_watch.interrupted(recovered.getvalue().encode()))
         self.assertEqual(self.tags, [OPS, RUNNER, OPS, RUNNER])
         self.assertCountEqual(self.builds, [OPS, RUNNER])
         latest = gitops.latest_services([OPS, RUNNER])
@@ -1092,6 +1104,14 @@ class SchedulingTests(unittest.TestCase):
                     gitops.main()
                     run.assert_called_once_with(sha, Path("release.json"), plan, snapshot={}, target=None)
                     publish.assert_not_called()
+
+    def test_automatic_rerun_cannot_fall_through_to_normal_deployment(self):
+        with (patch.dict(os.environ, GITHUB_TRIGGERING_ACTOR="github-actions[bot]", GITHUB_RUN_ATTEMPT="2"),
+              patch.object(gitops, "check_checkout"), patch.object(gitops, "resume_joint_rollback"),
+              patch.object(gitops, "deploy_services") as publish,
+              self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "JOINT_ROLLBACK_CONFLICT")):
+            gitops.deploy("a" * 40, Path("release.json"), {"deploy": [OPS, RUNNER]})
+        publish.assert_not_called()
 
     def test_rerun_checks_permissions_then_recovery_before_idle_installation(self):
         with tempfile.TemporaryDirectory() as tmp:

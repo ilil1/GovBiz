@@ -187,6 +187,7 @@ jobs:
             done
           done
           git ls-files --error-unmatch ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
+          git ls-files --error-unmatch ../../.github/workflows/eks-rollback-watch.yml ../eks/scripts/rollback_watch.py tests/test_eks_rollback_watch.py >/dev/null
           python -B ../eks/scripts/platform_rollout.py --help | grep -F -- '--receipts'
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
           release_usage="$(python -B ../eks/scripts/gitops.py --help)"

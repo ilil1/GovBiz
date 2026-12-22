@@ -1455,7 +1455,10 @@ def rollback_service(name, record, checks, settings, evidence, cause, *, checkpo
     report = {"service": failed_name, "failedRevision": revision, "baseline": baselines[failed_name],
               "cause": cause}
     if joint:
-        report.update(baselines=baselines, restore=targets, restored=[])
+        report.update(baselines=baselines, restore=targets, restored=[], sourceSha=record["sourceSha"],
+                      run=run, attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]))
+        if existing:
+            report["recoveryRevisions"] = existing
 
     def log(state):
         report["state"] = state
@@ -1499,6 +1502,9 @@ def rollback_service(name, record, checks, settings, evidence, cause, *, checkpo
                   tag=APPS[failed_name] + f"/v1.{run}.{patch}")
     if joint:
         report["recoveryRevisions"] = {n: restored[n]["gitopsRevision"] for n in targets}
+        if both:
+            # Flush the expected revisions before a push can outlive this worker.
+            log("prepared")
 
     def confirmed(n):
         return (latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"])
@@ -1861,6 +1867,9 @@ def deploy(sha, receipt, plan, *, snapshot=None, target=None):
         check_checkout(sha)
         with diagnostic_stage("rollback", APPS[OPS]):
             resume_joint_rollback(sha, receipt, plan)
+            # A watcher retry must never fall through to ordinary deployment if tags changed.
+            release.require(os.environ.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]",
+                            "Joint rollback checkpoint changed")
         if snapshot is None:
             snapshot = {}
             check_installation(snapshot=snapshot)
