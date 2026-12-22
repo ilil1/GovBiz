@@ -409,6 +409,8 @@ RELEASE_RBAC_BRANCH = "deploy/eks/release-rbac"
 RELEASE_RBAC_PATH = PREFIX + "argocd/release-rbac"
 FOUNDATION_BRANCH = "deploy/eks/foundation"
 FOUNDATION_PATH = PREFIX + "cluster/eks"
+ROLLOUTS_PATH = PREFIX + "official-charts/argo-rollouts"
+ROLLOUTS_BRANCH = "deploy/eks/argo-rollouts/2.40.5"
 PROMETHEUS_PATH = PREFIX + "official-charts/prometheus"
 PROMETHEUS_BRANCH = "deploy/eks/prometheus/31.3.1"
 GRAFANA_PATH = PREFIX + "official-charts/grafana"
@@ -452,6 +454,7 @@ def main():
         publish_eks_source(ROOT, fork.url, args.sha, recheck, FOUNDATION_BRANCH, FOUNDATION_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, GRAFANA_BRANCH, GRAFANA_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, ROLLOUTS_BRANCH, ROLLOUTS_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, PROMETHEUS_BRANCH, PROMETHEUS_PATH)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):

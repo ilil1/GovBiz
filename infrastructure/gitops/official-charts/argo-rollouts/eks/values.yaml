@@ -1,0 +1,29 @@
+installCRDs: true
+keepCRDs: true
+crdAnnotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false
+clusterInstall: true
+createClusterAggregateRoles: true
+controller:
+  replicas: 1
+  readinessProbe:
+    initialDelaySeconds: 10
+  image:
+    tag: v1.8.3
+    pullPolicy: Always
+  resources:
+    limits:
+      ephemeral-storage: 1Gi
+  metrics:
+    enabled: true
+# Match the permissions of the upstream v1.8.3 install.yaml.
+providerRBAC:
+  providers:
+    contour: false
+    glooPlatform: false
+    gatewayAPI: false
+notifications:
+  configmap:
+    create: false
+  secret:
+    create: true

@@ -19,6 +19,7 @@ from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
+    ROLLOUTS_BRANCH, ROLLOUTS_PATH,
     GRAFANA_BRANCH, GRAFANA_PATH, PROMETHEUS_BRANCH, PROMETHEUS_PATH, publish_eks_source, verify_profiles,
 )
 
@@ -173,7 +174,7 @@ def create_once(row, installation):
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
 REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", **{n: "services/" + n for n in gitops.ORDER},
                       "autoscaler": "platform/cluster-autoscaler", "grafana": "platform/grafana",
-                      "prometheus": "platform/prometheus"}
+                      "rollouts": "platform/argo-rollouts", "prometheus": "platform/prometheus"}
 
 
 def registration_state(row, installation):
@@ -245,7 +246,8 @@ def ready(rows, revision=None, *, pending_claims=False):
             raise ValueError("Argo CD sync failed for " + name)
         if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
                 or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler",
-                                                            "govbiz-grafana", "govbiz-prometheus")) and phase != "Succeeded":
+                                                            "govbiz-argo-rollouts", "govbiz-grafana",
+                                                            "govbiz-prometheus")) and phase != "Succeeded":
             return False
         if isinstance(revision, list):
             if status.get("sync", {}).get("revisions") != revision:
@@ -522,7 +524,6 @@ def register_services(installation, revision):
 
 
 RELIABILITY = ROOT / "infrastructure/gitops/reliability/eks"
-ROLLOUTS_HASH = "6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145"
 
 
 def archive_objects(account):
@@ -557,7 +558,7 @@ def archive_objects(account):
         yield cron
 
 
-def install_rollouts(installation, account):
+def check_reliability_prerequisites(account):
     for service in gitops.CANARY_SERVICES:
         if kube("-n", MSA, "get", "deployment/" + service, "--ignore-not-found", "-o", "name"):
             raise ValueError(f"Migrate the existing {service} Deployment before enabling Rollouts")
@@ -574,14 +575,37 @@ def install_rollouts(installation, account):
                                           "--namespace", MSA, "--service-account", service, "--output", "json"))
         if not associations["associations"]:
             raise ValueError("Install the Pod Identity for " + service)
-    content = subprocess.check_output(["curl", "-fsSL", "--max-time", "90",
-        "https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml"])
-    if hashlib.sha256(content).hexdigest() != ROLLOUTS_HASH:
-        raise ValueError("Unexpected Rollouts checksum")
+
+
+ROLLOUTS_CRDS = tuple("crd/" + name + ".argoproj.io" for name in (
+    "rollouts", "analysistemplates", "analysisruns", "clusteranalysistemplates", "experiments",
+))
+
+
+def install_rollouts(installation, sha):
+    rows = registration_names(["govbiz-argo-rollouts"])
+    states = [registration_state(row, installation) for row in rows]
+    if states[1] is None:
+        # The raw upstream Deployment uses a different immutable selector. Never replace it.
+        for scope, resources in (
+            (("-n", "argo-rollouts"), ("deployment/argo-rollouts", "serviceaccount/argo-rollouts",
+                                      "service/argo-rollouts-metrics", "configmap/argo-rollouts-config",
+                                      "secret/argo-rollouts-notification-secret")),
+            ((), (*ROLLOUTS_CRDS, "clusterrolebinding/argo-rollouts", "clusterrole/argo-rollouts",
+                  *("clusterrole/argo-rollouts-aggregate-to-" + role for role in ("admin", "edit", "view")))),
+        ):
+            for resource in resources:
+                if kube(*scope, "get", resource, "--ignore-not-found", "-o", "name"):
+                    raise ValueError("Unmanaged Argo Rollouts resource: " + resource)
+    check_source(sha)
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argo-rollouts"}}, installation)
-    kube("-n", "argo-rollouts", "apply", "--server-side", "-f", "-", data=content.decode(), timeout=240)
-    kube("wait", "--for=condition=Established", "crd/rollouts.argoproj.io", "crd/analysistemplates.argoproj.io",
-         "crd/analysisruns.argoproj.io", "--timeout=120s", timeout=140)
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
+                                  ROLLOUTS_BRANCH, ROLLOUTS_PATH)
+    if states != ["registered", "registered"]:
+        create_registrations("rollouts", rows, installation)
+    version = yaml.safe_load((ROOT / ROLLOUTS_PATH / "chart.lock.yaml").read_text())["version"]
+    wait_for(lambda: ready(rows, [version, revision]), "Check Argo Rollouts sync")
+    kube("wait", "--for=condition=Established", *ROLLOUTS_CRDS, "--timeout=120s", timeout=140)
     kube("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts", "--timeout=300s", timeout=320)
 
 
@@ -646,6 +670,7 @@ def install(stages, installation, argo, sha, account):
         state = registration_state(row, installation)
         if row["kind"] == "Application" and state is not None:
             existing = True
+    install_rollouts(installation, sha)
     if existing:
         dispatch("platform")
         run_id = None
@@ -700,13 +725,14 @@ def provision(config, account):
             raise ValueError("EKS_RELEASE_ENABLED is not true")
         stages = plan(config)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
-        install_rollouts(installation, account)
+        check_reliability_prerequisites(account)
         installed = core_installed(stages, installation)
         if not installed:
             install(stages, installation, argo.decode(), sha, account)
         else:
             sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)
+            install_rollouts(installation, sha)
             # Allow the new Pod label in Grafana before switching a running Service.
             install_grafana(installation, sha)
             install_prometheus(installation, sha)

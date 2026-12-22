@@ -62,17 +62,60 @@ class EksReliability(unittest.TestCase):
               patch.object(bootstrap, "command", side_effect=[
                   "", '{"addon":{"status":"ACTIVE"}}', '{"associations":[{}]}', '{"associations":[]}'
               ]), self.assertRaisesRegex(ValueError, "mysql-restore")):
-            bootstrap.install_rollouts("test", ACCOUNT)
+            bootstrap.check_reliability_prerequisites(ACCOUNT)
 
     def test_old_core_deployment_cannot_be_adopted(self):
         with patch.object(bootstrap, "kube", return_value="deployment/core-service"), self.assertRaises(ValueError):
-            bootstrap.install_rollouts("test", ACCOUNT)
+            bootstrap.check_reliability_prerequisites(ACCOUNT)
 
     def test_old_ai_deployment_blocks_dual_ownership(self):
         with patch.object(bootstrap, "kube", side_effect=["", "deployment/ai-service"]), self.assertRaisesRegex(
             ValueError, "ai-service"
         ):
-            bootstrap.install_rollouts("test", ACCOUNT)
+            bootstrap.check_reliability_prerequisites(ACCOUNT)
+
+    def test_rollouts_registration_waits_for_both_sources_crds_and_controller(self):
+        rows = bootstrap.registration_names(["govbiz-argo-rollouts"])
+        for states in ([None, None], ["registered", None], ["registered", "registered"]):
+            with (self.subTest(states=states), patch.object(bootstrap, "registration_state", side_effect=states),
+                  patch.object(bootstrap, "kube", return_value="") as kube,
+                  patch.object(bootstrap, "check_source"), patch.object(bootstrap, "create_once"),
+                  patch.object(bootstrap, "create_registrations") as register,
+                  patch.object(bootstrap, "publish_eks_source", return_value="approved") as publish,
+                  patch.object(bootstrap, "ready", return_value=True) as ready):
+                bootstrap.install_rollouts("ours", "sha")
+                self.assertEqual(publish.call_args.args[-2:], (bootstrap.ROLLOUTS_BRANCH, bootstrap.ROLLOUTS_PATH))
+                ready.assert_called_once_with(rows, ["2.40.5", "approved"])
+                if states[1] is None:
+                    register.assert_called_once_with("rollouts", rows, "ours")
+                else:
+                    register.assert_not_called()
+                wait, controller = kube.call_args_list[-2:]
+                self.assertEqual(wait.args[:2], ("wait", "--for=condition=Established"))
+                self.assertEqual(len(bootstrap.ROLLOUTS_CRDS), 5)
+                self.assertEqual(wait.args[2:-1], bootstrap.ROLLOUTS_CRDS)
+                self.assertEqual(controller.args[:5], ("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts"))
+
+    def test_unmanaged_rollouts_resources_block_publication(self):
+        for conflict in ("deployment/argo-rollouts", "clusterrole/argo-rollouts", "crd/rollouts.argoproj.io"):
+            with (self.subTest(conflict=conflict), patch.object(bootstrap, "registration_state", return_value=None),
+                  patch.object(bootstrap, "kube", side_effect=lambda *args: conflict if conflict in args else ""),
+                  patch.object(bootstrap, "publish_eks_source") as publish,
+                  patch.object(bootstrap, "create_registrations") as register,
+                  self.assertRaisesRegex(ValueError, "Unmanaged Argo Rollouts")):
+                bootstrap.install_rollouts("ours", "sha")
+            publish.assert_not_called()
+            register.assert_not_called()
+
+    def test_rollouts_sync_failure_blocks_release(self):
+        with (patch.object(bootstrap, "kube"), patch.object(bootstrap, "create_once"),
+              patch.object(bootstrap, "sync_foundation"), patch.object(bootstrap, "sync_release_rbac"),
+              patch.object(bootstrap, "check_source"), patch.object(bootstrap, "start_bootstrap") as start,
+              patch.object(bootstrap, "install_rollouts", side_effect=TimeoutError),
+              patch.object(bootstrap, "register_services") as register, self.assertRaises(TimeoutError)):
+            bootstrap.install({"apps": [], "secrets": []}, "ours", "argo", "sha", "account")
+        start.assert_not_called()
+        register.assert_not_called()
 
     def test_prometheus_registration_waits_for_both_sources_and_resumes(self):
         rows = bootstrap.registration_names(["govbiz-prometheus"])

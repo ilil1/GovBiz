@@ -1,0 +1,118 @@
+"""Offline comparison against the v1.8.3 release manifest and Git sources used by EKS."""
+
+import hashlib
+import itertools
+import json
+import subprocess
+import unittest
+
+import yaml
+
+from infrastructure.gitops.scripts.release.platform_release import ROLLOUTS_BRANCH, ROLLOUTS_PATH, ROOT
+
+CHART = ROOT / ROLLOUTS_PATH
+NAME = "argo-rollouts"
+APP = "govbiz-argo-rollouts"
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def permissions(rows):
+    roles = {}
+    for (kind, name), role in rows.items():
+        if kind != "ClusterRole":
+            continue
+        grants = set()
+        for rule in role["rules"]:
+            if set(rule) != {"apiGroups", "resources", "verbs"}:
+                raise ValueError("Unexpected RBAC rule shape")
+            grants.update(itertools.product(rule["apiGroups"], rule["resources"], rule["verbs"]))
+        labels = {k: v for k, v in role["metadata"]["labels"].items() if k.startswith("rbac.")}
+        roles[name] = (labels, sorted(grants))
+    return roles
+
+
+def schemas(rows):
+    return {name: r["spec"] for (kind, name), r in rows.items() if kind == "CustomResourceDefinition"}
+
+
+class RolloutsChartTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.project, cls.app = yaml.safe_load_all(subprocess.check_output([
+            "kubectl", "kustomize", CHART.parents[1] / "argocd/applications/eks/platform/argo-rollouts"]))
+        lock = yaml.safe_load((CHART / "chart.lock.yaml").read_text())
+        archive = CHART / f"{NAME}-{lock['version']}.tgz"
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
+            raise ValueError("Unexpected chart archive")
+        cls.lock = lock
+        cls.metadata = yaml.safe_load(subprocess.check_output(["helm", "show", "chart", archive]))
+        rendered = subprocess.check_output(["helm", "template", NAME, archive, "-n", NAME,
+                                            "-f", CHART / "eks/values.yaml"])
+        cls.rows = {}
+        for r in yaml.load_all(rendered, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
+            if r:
+                key = (r["kind"], r["metadata"]["name"])
+                if key in cls.rows:
+                    raise ValueError("Duplicate resource")
+                cls.rows[key] = r
+
+    def test_sources_and_project(self):
+        spec = self.app["spec"]
+        self.assertEqual(self.project["metadata"]["name"], APP)
+        self.assertEqual((self.app["metadata"]["name"], spec["project"]), (APP, APP))
+        self.assertEqual(spec["destination"]["namespace"], NAME)
+        for key in ("name", "version", "appVersion"):
+            self.assertEqual(self.metadata[key], self.lock[key])
+        self.assertEqual(self.lock["repository"], "https://argoproj.github.io/argo-helm")
+        self.assertEqual(self.lock["appVersion"], "v1.8.3")
+        self.assertEqual(self.lock["sha256"], "33852519247dcc8e07bd141c13bf347dd970657b18f3dd87ba820cdc8af3d3a4")
+        self.assertEqual(ROLLOUTS_BRANCH, "deploy/eks/argo-rollouts/" + self.lock["version"])
+        self.assertEqual(spec["sources"], [
+            {"repoURL": self.lock["repository"], "chart": NAME, "targetRevision": self.lock["version"],
+             "helm": {"releaseName": NAME, "valueFiles": ["$values/" + ROLLOUTS_PATH + "/eks/values.yaml"]}},
+            {"repoURL": "https://github.com/ilil1/GovBiz.git", "ref": "values", "targetRevision": ROLLOUTS_BRANCH},
+        ])
+        policy = spec["syncPolicy"]
+        self.assertEqual(policy["automated"], {"enabled": True, "prune": False, "selfHeal": False})
+        self.assertEqual(policy["retry"]["limit"], 5)
+        self.assertCountEqual(policy["syncOptions"], ["ServerSideApply=true", "FailOnSharedResource=true"])
+        project = self.project["spec"]
+        self.assertEqual(project["destinations"], [spec["destination"]])
+        self.assertCountEqual(project["sourceRepos"], [source["repoURL"] for source in spec["sources"]])
+        for scope in ("cluster", "namespace"):
+            allowed = {(r["group"], r["kind"]) for r in project[scope + "ResourceWhitelist"]}
+            actual = {(r["apiVersion"].rpartition("/")[0], kind) for (kind, _), r in self.rows.items()
+                      if ("namespace" in r["metadata"]) == (scope == "namespace")}
+            self.assertEqual(allowed, actual)
+
+    def test_upstream_rbac_and_crds(self):
+        # Normalized from the original v1.8.3 install.yaml (SHA-256 6f4f581d…fc145).
+        self.assertEqual(fingerprint(permissions(self.rows)), "d5aa3e80dbaa2fcd9f0b6f4d51bca98bcc38d8d43815e7d2ef9e4ceec0c5a323")
+        self.assertEqual(fingerprint(schemas(self.rows)), "ec0b45c204bd3c8a2473f109026b060c79ca2281f8b90f7556c44a79fc0c3843")
+        bindings = [r for (kind, _), r in self.rows.items() if kind.endswith("Binding")]
+        self.assertEqual(len(bindings), 1)
+        self.assertEqual(bindings[0]["roleRef"], {"apiGroup": "rbac.authorization.k8s.io",
+                                                 "kind": "ClusterRole", "name": NAME})
+        self.assertEqual(bindings[0]["subjects"], [{"kind": "ServiceAccount", "name": NAME, "namespace": NAME}])
+        for name in schemas(self.rows):
+            annotations = self.rows["CustomResourceDefinition", name]["metadata"]["annotations"]
+            self.assertEqual(annotations["helm.sh/resource-policy"], "keep")
+            self.assertEqual(annotations["argocd.argoproj.io/sync-options"], "Prune=false,Delete=false")
+
+    def test_controller_and_metrics(self):
+        deployment = self.rows["Deployment", NAME]["spec"]
+        self.assertEqual(deployment["replicas"], 1)
+        pod = deployment["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], NAME)
+        controller, = pod["containers"]
+        self.assertEqual(controller["image"], "quay.io/argoproj/argo-rollouts:v1.8.3")
+        self.assertEqual(controller["resources"]["limits"], {"ephemeral-storage": "1Gi"})
+        self.assertEqual(controller["readinessProbe"]["initialDelaySeconds"], 10)
+        self.assertEqual(controller["readinessProbe"]["httpGet"]["path"], "/metrics")
+        self.assertEqual(controller["livenessProbe"]["httpGet"]["path"], "/healthz")
+        service = self.rows["Service", "argo-rollouts-metrics"]["spec"]
+        self.assertEqual(service["ports"][0]["port"], 8090)
+        self.assertTrue(service["selector"].items() <= deployment["template"]["metadata"]["labels"].items())

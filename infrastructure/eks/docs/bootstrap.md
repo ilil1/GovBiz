@@ -23,7 +23,7 @@
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Prometheus에는 `deploy/eks/prometheus/31.3.1`, Grafana에는 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/prometheus/31.3.1`, Grafana에는 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
 - 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
@@ -71,6 +71,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
+   설치 도구는 [Argo Rollouts 전용 Application](../../gitops/argocd/applications/eks/platform/argo-rollouts/)을 등록합니다. Argo CD가 공식 차트 2.40.5와 승인된 Git 설정을 동기화하고 CRD 5개와 v1.8.3 컨트롤러가 준비돼야 다음 단계로 진행합니다. 기존 직접 설치본이 있으면 [소유권 확인 절차](reliability.md#argo-rollouts-설치와-보존-정책)를 먼저 확인합니다.
    업무 Application 5개가 모두 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
    - `platform-publish`는 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
    - `bootstrap-backend`는 CodeBuild에서 업무 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.

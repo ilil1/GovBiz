@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-argo-rollouts
+  namespace: argocd
+spec:
+  project: govbiz-argo-rollouts
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+  sources:
+  - repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    targetRevision: 2.40.5
+    helm:
+      releaseName: argo-rollouts
+      valueFiles:
+      - $values/infrastructure/gitops/official-charts/argo-rollouts/eks/values.yaml
+  - repoURL: https://github.com/ilil1/GovBiz.git
+    targetRevision: deploy/eks/argo-rollouts/2.40.5
+    ref: values
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+    - FailOnSharedResource=true
+    - ServerSideApply=true

@@ -292,9 +292,10 @@ class BootstrapTests(unittest.TestCase):
         for fail in (False, True):
             with (
                 patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
+                patch.object(fresh, "install_rollouts", side_effect=lambda *_: rbac.assert_called_once_with("id", "sha")) as rollouts,
                 patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "registration_state", return_value=None),
-                patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
+                patch.object(fresh, "start_bootstrap", side_effect=lambda: rollouts.assert_called_once_with("id", "sha") or 123) as start,
                 patch.object(fresh, "wait_for_initial_publication", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
                 patch.object(fresh, "install_prometheus") as prometheus,
@@ -317,6 +318,7 @@ class BootstrapTests(unittest.TestCase):
                     sleep.assert_not_called()
                     first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
+                rollouts.assert_called_once_with("id", "sha")
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
                 stages = ["platform", "gateway"] if fail else ["platform", "gateway", *fresh.gitops.ORDER]
@@ -488,6 +490,7 @@ class BootstrapTests(unittest.TestCase):
     def test_retry_with_existing_application_never_requests_initial_release(self):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
+            patch.object(fresh, "install_rollouts"),
             patch.object(fresh, "create_registrations"),
             patch.object(fresh, "install_prometheus") as prometheus,
             # Catalog can be the only application created before interruption.
@@ -509,6 +512,7 @@ class BootstrapTests(unittest.TestCase):
     def test_first_release_failure_leaves_services_unregistered(self):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
+            patch.object(fresh, "install_rollouts"),
             patch.object(fresh, "create_registrations") as create,
             patch.object(fresh, "registration_state", side_effect=lambda row, _: "registered" if row["kind"] == "AppProject" else None),
             patch.object(fresh, "start_bootstrap", return_value=123),
@@ -546,6 +550,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "dispatch") as workflow,
             patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
+            patch.object(fresh, "check_reliability_prerequisites") as prerequisites,
             patch.object(fresh, "install_rollouts") as rollouts,
             patch.object(fresh, "install_prometheus") as prometheus, patch.object(fresh, "install_archive") as backup,
             patch.object(fresh, "install_autoscaler") as autoscaler, patch.object(fresh, "install_grafana") as grafana,
@@ -556,7 +561,8 @@ class BootstrapTests(unittest.TestCase):
             grafana.assert_called_once()
             prometheus.side_effect = lambda *_: self.assertEqual(grafana.call_count, 2)
             fresh.provision(self.inputs, account)
-        self.assertEqual(rollouts.call_count, 2)
+        self.assertEqual(prerequisites.call_args_list, [call(account)] * 2)
+        rollouts.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(backup.call_count, 2)
         prometheus.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(grafana.call_args_list, [call(install.call_args.args[1], sha)] * 2)

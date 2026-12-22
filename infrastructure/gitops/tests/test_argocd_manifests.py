@@ -44,6 +44,8 @@ class ArgoDeclarations(unittest.TestCase):
             "applications/eks/release-rbac/govbiz-eks-release.yaml",
             "projects/eks/release-rbac/govbiz-eks-release.yaml",
             "release-rbac/release-rbac.yaml",
+            "applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml",
+            "projects/eks/argo-rollouts/govbiz-argo-rollouts.yaml",
             "applications/eks/platform/prometheus/govbiz-prometheus.yaml",
             "projects/eks/prometheus/govbiz-prometheus.yaml",
             "applications/eks/platform/grafana/govbiz-grafana.yaml",

@@ -88,6 +88,21 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(publish(), self.sha)
         self.assertEqual(self.recheck.call_count, 2)
 
+    def test_rollouts_branch_only_moves_for_approved_chart_changes(self):
+        def publish():
+            return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,
+                                              release.ROLLOUTS_BRANCH, release.ROLLOUTS_PATH)
+
+        initial = self.sha
+        self.assertEqual(publish(), initial)
+        self.files[self.gateway] += b" change"
+        self.commit()
+        self.assertEqual(publish(), initial)
+        self.files[release.ROLLOUTS_PATH + "/eks/values.yaml"] += b"\n"
+        self.commit()
+        self.assertEqual(publish(), self.sha)
+        self.assertEqual(self.recheck.call_count, 2)
+
     def test_prometheus_publication_only_tracks_server_and_discovery_inputs(self):
         def publish():
             return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,
