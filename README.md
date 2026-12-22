@@ -6,7 +6,7 @@
 
 원본에서 구현한 공고 검색·추천, 원문 기반 질의응답, 신청 문서 작성 기능을 바탕으로, 운영자가 실제 답변을 추적하고 프롬프트 변경 효과를 검증한 뒤 운영에 반영할 수 있도록 개선했습니다.
 
-[주요 개선점](#improvements) · [서비스 구조](#서비스-구성) · [LLMOps](#llmops-평가운영) · [AI 보안](#security) · [배포](#gitops) · [화면 시연](#demos) · [로컬 실행](#로컬-시작)
+[주요 개선점](#improvements) · [서비스 구조](#서비스-구성) · [LLMOps](#llmops-평가운영) · [AI 보안](#security) · [배포](#gitops) · [관측성 도입 계획](#observability-roadmap) · [화면 시연](#demos) · [로컬 실행](#로컬-시작)
 
 <a id="improvements"></a>
 
@@ -122,6 +122,23 @@ EKS의 DB·외부 솔루션은 CPU·메모리, 노드 선택, 헬스체크 시�
 EKS에서 업무 서비스나 평가 실행기 배포 실패가 확인되면 직전 정상 이미지와 설정으로 [자동 롤백](infrastructure/eks/docs/continuous-deployment.md#서비스별-자동-롤백)을 시도합니다. Core·Catalog·Ops는 [DB 하위 호환성 검사](infrastructure/eks/docs/continuous-deployment.md#db-하위-호환성-검사)를 거칩니다. Ops와 평가 실행기가 함께 변경됐다면 Ops부터 복구하고 실행기까지 정상임을 확인한 뒤 평가 접수를 이전 상태로 복원합니다. 복구에 성공해도 해당 실행의 웹 전환은 중단합니다.
 
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/docs/argo-cd.md) · [GitHub Actions](.github/workflows/)
+
+<a id="observability-roadmap"></a>
+
+## 향후 도입 계획 · 서비스 관측성 확장
+
+현재 EKS 배포 구성에서는 [Prometheus](infrastructure/gitops/docs/prometheus.md)가 Core·AI의 오류율과 응답 지연을 수집하고, [Grafana](infrastructure/gitops/docs/grafana.md)에서 Canary 버전과 기존 버전의 지표를 비교합니다. [Langfuse](#llmops-평가운영)는 AI 요청별 모델 입출력, 토큰 사용량, 비용과 평가 점수를 추적합니다.
+
+앞으로는 AI 답변이 늦거나 실패했을 때 **같은 요청의 로그와 처리 시간을 서비스별로 확인**할 수 있도록 다음 순서로 확장할 예정입니다.
+
+| 순서 | 도입 예정 기술 | 활용 목적 |
+|---|---|---|
+| 1 | Grafana Alloy · Loki | Alloy로 Gateway와 각 서비스의 로그를 수집하고 민감정보를 가린 뒤 Loki에 저장해 Grafana에서 요청 ID로 검색 |
+| 2 | Node Exporter · kube-state-metrics | 노드의 CPU·메모리 사용량과 Pod의 준비 상태·재시작 횟수를 Prometheus로 수집해 장애 시점의 인프라 상태 확인 |
+| 3 | Tempo · OpenTelemetry 계측 확대 | Core와 AI 사이의 기존 추적 정보를 활용해 Gateway부터 DB·검색·모델 호출까지 구간별 지연을 분석하고, 모델 입출력은 Langfuse에서 확인 |
+| 4 | Alertmanager | Prometheus의 오류율·지연 경보를 서비스별로 묶고 중복 알림을 줄여 운영자에게 전달 |
+
+**추가 검토 대상**은 Pyroscope와 Mimir입니다. 부하 테스트에서 함수별 CPU·메모리 사용량 분석이 필요해지면 Pyroscope를, 여러 클러스터의 메트릭을 장기간 통합 보관해야 할 때는 Mimir를 검토합니다.
 
 <a id="demos"></a>
 <a id="웹-수행-결과"></a>
