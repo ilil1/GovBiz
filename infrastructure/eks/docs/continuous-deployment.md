@@ -391,6 +391,8 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 4. 같은 Actions 실행에서 최초 공동 배포가 `v1.123.1`이면 각 서비스의 복구 태그는 `v1.123.2`다. Ops 성공 후 중단돼 2회차에서 원래 실행기 태그 발행을 이어가다가 실패하면 원래 접수 ID를 확인하고 `v1.123.4`로 복구한다.
 #### 공동 롤백 도중 Actions가 중단된 경우
 
+[격리형 GitHub Actions·kind 실증 절차와 측정 기준](../../gitops/scripts/smoke/joint_rollback/README.md)에서 Ops 복구 후 실행기 복구 직전에 프로세스를 종료하고 자동 재시도와 평가 접수 복원을 확인한다. 별도 비공개 저장소에서만 실행한다.
+
 [`eks-rollback-watch.yml`](../../../.github/workflows/eks-rollback-watch.yml)이 `EKS and Vercel release` 종료 이벤트를 받는다. 감시 작업은 GitHub 호스팅 러너에서 [`rollback_watch.py`](../scripts/rollback_watch.py)를 실행한다. EKS 배포가 활성화된 원본 저장소의 `main`만 대상으로 한다.
 
 1. 해당 시도의 `backend-deploy`가 실패하거나 시간 초과로 끝났는지 확인한다. 작업 로그에서 Ops와 실행기 양쪽을 복구하던 기록을 찾고 실행 ID, 시도 번호, 소스 SHA, 실패한 리비전과 원격 태그를 대조한다.

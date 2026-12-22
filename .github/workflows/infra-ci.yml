@@ -187,6 +187,9 @@ jobs:
             done
           done
           git ls-files --error-unmatch ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
+          lab=scripts/smoke/joint_rollback
+          git ls-files --error-unmatch "$lab"/{Dockerfile,setup.sh,worker.sh,load-images.sh,observe.py,prepare.py,proof.py,verify.py,release.yml.in,watch.yml.in,README.md} tests/test_joint_rollback_lab.py >/dev/null
+          for script in "$lab"/*.sh; do bash -n "$script"; done
           git ls-files --error-unmatch ../../.github/workflows/eks-rollback-watch.yml ../eks/scripts/rollback_watch.py tests/test_eks_rollback_watch.py >/dev/null
           python -B ../eks/scripts/platform_rollout.py --help | grep -F -- '--receipts'
           python -B ../eks/scripts/bootstrap.py --help >/dev/null

@@ -37,6 +37,9 @@ class InfraToolchainTests(unittest.TestCase):
         for path in (
             ".github/workflows/eks-release.yml",
             ".github/workflows/eks-rollback-watch.yml",
+            "infrastructure/gitops/scripts/smoke/joint_rollback/watch.yml.in",
+            "infrastructure/gitops/scripts/smoke/joint_rollback/proof.py",
+            "infrastructure/gitops/tests/test_joint_rollback_lab.py",
             "infrastructure/eks/scripts/rollback_watch.py",
             "infrastructure/gitops/tests/test_eks_rollback_watch.py",
             "infrastructure/eks/cloudformation/release-stack.yaml",

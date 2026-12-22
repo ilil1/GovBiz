@@ -1,0 +1,16 @@
+name: Joint rollback lab
+on: workflow_dispatch
+permissions: {}
+concurrency: isolated-joint-proof
+jobs:
+  backend-deploy:
+    runs-on: [self-hosted, joint-deploy]
+    timeout-minutes: 23
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Exercise real Argo CD and interrupt between recovery tags
+        run: python3 -Bu proof.py
