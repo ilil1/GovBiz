@@ -201,6 +201,21 @@ jobs:
       - name: Build package
         run: uv build
 
+      - name: Verify packaged LLMOps client against the pinned SDK
+        run: |
+          python - <<'PYTHON'
+          import hashlib
+          import pathlib
+          import zipfile
+
+          wheel, = pathlib.Path("dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as package:
+              package.getinfo("app/saas_traces.py")
+              sdk = package.read("app/_vendor/llmops_sdk/__init__.py")
+          if hashlib.sha256(sdk).hexdigest() != "ab7600b29f0483d1817226e9bc3c4f265511ab558779937a37e388726ecb031e":
+              raise SystemExit("Unexpected LLMOps SDK version")
+          PYTHON
+
       - name: Prepare approved evaluation package resources
         working-directory: .
         run: python infrastructure/llmops/scripts/bundle_runner_inputs.py

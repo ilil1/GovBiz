@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from contextvars import ContextVar
 from typing import Any
@@ -16,6 +17,8 @@ from typing import Any
 import httpx
 from openai import DefaultAsyncHttpxClient
 from opentelemetry.trace import TraceFlags, get_current_span
+
+from app.saas_traces import TraceSender, configured_sdk
 
 USAGE_HEADER = "x-govbiz-openai-usage"
 _USAGE_PATHS = ("/responses", "/chat/completions", "/embeddings")
@@ -30,6 +33,9 @@ Send = Callable[[Message], Awaitable[None]]
 
 def usage_http_client() -> httpx.AsyncClient:
     """OpenAI SDK 기본 설정에 사용량 수집 훅만 더한 HTTP 클라이언트."""
+    sdk = configured_sdk()
+    if sdk is not None:
+        return _MonitoredClient(sdk)
     return DefaultAsyncHttpxClient(event_hooks={"response": [record_openai_usage]})
 
 
@@ -52,6 +58,8 @@ async def record_openai_usage(response: httpx.Response) -> None:
     if context.is_valid and context.trace_flags & TraceFlags.SAMPLED:
         call["traceId"] = f"{context.trace_id:032x}"
     calls.append(call)
+    if response.request.extensions.get("govbiz_monitor"):
+        response.extensions["govbiz_usage"] = call
 
 
 def usage_of(body: Any) -> dict[str, Any] | None:
@@ -152,3 +160,40 @@ class OpenAIUsageMiddleware:
             await self.app(scope, receive, send_with_usage)
         finally:
             _calls.reset(token)
+
+
+class _MonitoredClient(DefaultAsyncHttpxClient):
+    """측정 단위는 전체 대화가 아니라 OpenAI HTTP 호출 한 번이다."""
+
+    def __init__(self, sdk, **kwargs):
+        super().__init__(event_hooks={"response": [record_openai_usage]}, **kwargs)
+        self.sender = TraceSender(sdk)
+
+    async def send(self, request, **kwargs):
+        path = request.url.path
+        operation = next((p for p in _USAGE_PATHS if path.endswith(p)), None)
+        if _calls.get() is None or not operation or request.method != "POST":
+            return await super().send(request, **kwargs)
+        request.extensions["govbiz_monitor"] = True
+        start = time.monotonic()
+        response = None
+        try:
+            response = await super().send(request, **kwargs)
+            return response
+        finally:
+            elapsed = int((time.monotonic() - start) * 1000)
+            failed = response is None or not response.is_success
+            usage = None if failed else response.extensions.get("govbiz_usage")
+            self.sender.submit("openai." + operation[1:].replace("/", "."), elapsed, failed, usage)
+
+    async def aclose(self):
+        try:
+            await super().aclose()
+        finally:
+            await self.sender.close()
+
+    async def __aexit__(self, *args):
+        try:
+            return await super().__aexit__(*args)
+        finally:
+            await self.sender.close()

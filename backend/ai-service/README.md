@@ -1132,3 +1132,34 @@ Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /inter
 `GOVBIZ_CANARY_METRICS=true`일 때만 내부 `GET /internal/ai-metrics`에서 API 요청·오류·지연 건수와 누적 처리 시간을 제공한다. [Grafana](../../infrastructure/gitops/docs/grafana.md)는 리비전별 평균 응답 시간과 지연율을 표시한다. [집계 대상](app/canary_metrics.py)은 공고 검색·근거 답변, 에이전트, 도우미, 대화 해석, 추천과 조합 검토 POST 요청이다. 요청 본문과 사용자 식별자는 노출하지 않는다. 로컬 기본 설정에서는 이 경로가 열리지 않는다.
 
 Prometheus가 후보 Pod의 지표를 수집하고 Argo Rollouts가 승격을 판단한다. [품질 기준과 자동 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고한다. [격리된 kind 실증](../../infrastructure/gitops/docs/ai-canary.md)으로 유료 모델 호출 없이 오류·지연 시 자동 롤백과 정상 승격을 확인할 수 있다.
+
+## 독립 LLMOps SaaS 연결
+
+GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다. 독립 플랫폼에 추가로 보내려면 워크스페이스에서 GovBiz 프로젝트를 만들고 **질문·답변 수집 허용**을 끈 수집 키를 발급합니다.
+
+| AI Service 환경변수 | 설정 |
+|---|---|
+| GOVBIZ_SAAS_ENABLED | 기본 false. true로 설정한 프로세스에서만 전송 |
+| GOVBIZ_SAAS_URL | SaaS 루트 주소. HTTPS 필수, 동일 호스트의 루프백만 HTTP 허용 |
+| GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 수집 전용 키. 서버의 비밀 설정으로 주입 |
+
+동일한 개발 컴퓨터에서 두 저장소를 나란히 두었다면 LLMOps에서 `bash infrastructure/dev.sh`로 서버를 시작합니다. GovBiz의 기존 AI 실행 환경에 위 세 변수를 추가하고 프로세스를 시작합니다. 로컬 연동용 환경 파일이 준비된 경우 아래처럼 불러올 수 있습니다.
+
+```bash
+# GovBiz 루트에서 실행. 기존 AI Service 환경 설정이 필요합니다.
+source ../LLMOps/.env.govbiz-client
+cd backend/ai-service
+uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --port 8000
+```
+
+로컬 호스트의 SaaS 주소는 `http://127.0.0.1:8100`입니다. Compose에서는 루프백이 AI 컨테이너 자신을 가리키므로 컨테이너에서 접근 가능한 별도 HTTPS 주소를 사용합니다. 배포 시 키를 프런트엔드나 Git에 넣지 않습니다. 연결을 끄려면 활성화 변수를 false로 바꾼 후 AI Service를 다시 시작합니다.
+
+### 수집 범위와 확인 방법
+
+[OpenAI 공통 클라이언트](app/openai_usage.py) → [전송 대기열](app/saas_traces.py) → [Python SDK](app/_vendor/llmops_sdk/__init__.py) → `POST /api/v1/traces` 순서로 전달합니다. 콘솔의 **실행 추적**에서 모델명과 토큰 합계를 확인합니다.
+
+- AI의 HTTP 요청 안에서 공통 클라이언트로 보낸 Responses, Chat Completions, Embeddings 호출마다 한 건을 기록합니다. 대화 한 번에 여러 호출이 생길 수 있고 별도 평가 실행기 호출은 포함하지 않습니다.
+- 호출마다 새 UUID를 발급합니다. HTTP 오류와 연결 실패는 실패로 집계하고 모델·사용량을 확인할 수 없으면 unknown과 0으로 표시합니다. 지연 시간은 모델 HTTP 호출 기준입니다.
+- 질문, 답변, 검색 근거, 사용자 식별자, 요청 헤더, 원본 오류와 기존 추적 ID는 보내지 않습니다. 이 기록으로는 SaaS 본문 평가를 실행할 수 없습니다.
+- 프로세스당 최대 128건을 메모리에서 대기시키고 별도 스레드가 전송합니다. SDK 타임아웃은 2초입니다. 오류·대기열 초과 시 경고를 남기고 전송을 생략합니다. 강제 종료 시 미전송 기록이 유실될 수 있습니다. 과금과 정산은 기존 Core 기록을 사용합니다.
+- SDK는 독립 저장소의 `aeede6c` 기준 `packages/python-sdk/llmops_sdk/__init__.py` 버전 0.1.0을 그대로 포함합니다. 공개 GovBiz CI에 비공개 저장소 인증이 필요 없습니다. SDK를 갱신할 때는 원본을 대조하고 CI의 wheel 해시와 [HTTP 계약 테스트](tests/test_saas_traces.py)를 함께 확인합니다.

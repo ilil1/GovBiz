@@ -147,6 +147,9 @@ services:
     image: ${AI_SERVICE_IMAGE:?Set a release image built from backend/ai-service}
     mem_limit: 1g
     environment:
+      GOVBIZ_SAAS_ENABLED: ${GOVBIZ_SAAS_ENABLED:-false}
+      GOVBIZ_SAAS_URL: ${GOVBIZ_SAAS_URL:-}
+      GOVBIZ_SAAS_API_KEY: ${GOVBIZ_SAAS_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?Set the existing OpenAI API key on EC2 only}
       OPENAI_BASE_URL: https://api.openai.com/v1
       LLMOPS_PROMPT_RELEASES_ENABLED: ${LLMOPS_PROMPT_RELEASES_ENABLED:-true}
