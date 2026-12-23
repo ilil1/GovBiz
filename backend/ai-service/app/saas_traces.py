@@ -1,4 +1,4 @@
-"""Optional, bounded, metadata-only delivery to the independent LLMOps API."""
+"""Optional, bounded, request and model delivery to the independent LLMOps API."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import os
 import queue
 import threading
 import uuid
+from contextvars import ContextVar
 from urllib.error import HTTPError
 
 from app._vendor.llmops_sdk import LLMOps
@@ -28,6 +29,13 @@ def configured_sdk() -> LLMOps | None:
         return None
 
 
+request_event: ContextVar[dict | None] = ContextVar("saas_request", default=None)
+
+
+def enabled(name):
+    return os.getenv("GOVBIZ_SAAS_" + name, "").lower() == "true"
+
+
 class TraceSender:
     def __init__(self, sdk: LLMOps) -> None:
         self.sdk = sdk
@@ -36,22 +44,35 @@ class TraceSender:
         self.worker = threading.Thread(target=self._send, name="govbiz-saas", daemon=True)
         self.worker.start()
 
-    def submit(self, operation: str, latency_ms: int, failed: bool, usage: dict | None) -> None:
+    def submit(self, operation, latency_ms, failed, usage, status=None):
+        usage = usage or {}
+        data = dict(
+            event_id=str(uuid.uuid4()), operation=operation, latency_ms=latency_ms,
+            failed=failed, model=usage.get("model") or "unknown",
+            input_tokens=usage.get("inputTokens", 0), output_tokens=usage.get("outputTokens", 0),
+        )
+        event = request_event.get()
+        if event is not None:
+            details = dict(kind="model", request_id=event["event_id"], state="failed" if failed else "completed",
+                           cached_tokens=usage.get("cachedInputTokens", 0))
+            if usage.get("serviceTier"):
+                details["tier"] = usage["serviceTier"]
+            if usage.get("traceId"):
+                details["trace_id"] = usage["traceId"]
+                event["details"].setdefault("trace_id", usage["traceId"])
+            data["details"] = details
+            if status:
+                data["http_status"] = status
+            if len(event["steps"]) < 50:
+                event["steps"].append(dict(name=operation, model=data["model"], latency_ms=latency_ms,
+                                           state=details["state"]))
+        self.enqueue(data)
+
+    def enqueue(self, data):
         if self.closed.is_set():
             return
-        usage = usage or {}
         try:
-            self.pending.put_nowait(
-                {
-                    "event_id": str(uuid.uuid4()),
-                    "operation": operation,
-                    "latency_ms": latency_ms,
-                    "failed": failed,
-                    "model": usage.get("model") or "unknown",
-                    "input_tokens": usage.get("inputTokens", 0),
-                    "output_tokens": usage.get("outputTokens", 0),
-                }
-            )
+            self.pending.put_nowait(data)
         except queue.Full:
             logger.warning("llmops_saas_dropped queue_full")
 

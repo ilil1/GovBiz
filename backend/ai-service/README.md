@@ -1135,13 +1135,16 @@ Prometheus가 후보 Pod의 지표를 수집하고 Argo Rollouts가 승격을 �
 
 ## 독립 LLMOps SaaS 연결
 
-GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다. 독립 플랫폼에 추가로 보내려면 워크스페이스에서 GovBiz 프로젝트를 만들고 **질문·답변 수집 허용**을 끈 수집 키를 발급합니다.
+GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다. 독립 플랫폼에 추가로 보내려면 워크스페이스에서 GovBiz 프로젝트를 만들고 **질문·답변 수집 허용**을 기본적으로 끈 프로젝트 키를 발급합니다.
 
 | AI Service 환경변수 | 설정 |
 |---|---|
 | GOVBIZ_SAAS_ENABLED | 기본 false. true로 설정한 프로세스에서만 전송 |
 | GOVBIZ_SAAS_URL | SaaS 루트 주소. HTTPS 필수, 동일 호스트의 루프백만 HTTP 허용 |
-| GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 수집 전용 키. 서버의 비밀 설정으로 주입 |
+| GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 키. 서버의 비밀 설정으로 주입 |
+| GOVBIZ_SAAS_REQUESTS | 기본 false. AI 내부 POST 요청과 OpenAI 호출을 요청 UUID로 연결하며 응답 코드, 단계별 지연, 캐시 입력량, 처리 등급, 존재하는 추적 ID 및 보안 검사 결과를 보냅니다. |
+| GOVBIZ_SAAS_CAPTURE_CONTENT | 기본 false. 요청 수집, 본문 허용 키와 동의가 모두 필요합니다. 공고 답변과 근거 및 입력·문서 차단 발췌를 마스킹해 전송합니다. 마스킹만으로 완전한 익명화를 보장하지 않습니다. |
+| GOVBIZ_SAAS_EVIDENCE_PROMPT | 기본 공백. 운영 프롬프트 읽기 권한이 있는 키와 활성 버전 이름을 지정합니다. 이때 AI의 LLMOPS_PROMPT_RELEASES_ENABLED는 false로 두어야 합니다. 이름 불일치·조회 실패 시 생성을 중단합니다. |
 
 동일한 개발 컴퓨터에서 두 저장소를 나란히 두었다면 LLMOps에서 `bash infrastructure/dev.sh`로 서버를 시작합니다. GovBiz의 기존 AI 실행 환경에 위 세 변수를 추가하고 프로세스를 시작합니다. 로컬 연동용 환경 파일이 준비된 경우 아래처럼 불러올 수 있습니다.
 
@@ -1160,6 +1163,17 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --po
 
 - AI의 HTTP 요청 안에서 공통 클라이언트로 보낸 Responses, Chat Completions, Embeddings 호출마다 한 건을 기록합니다. 대화 한 번에 여러 호출이 생길 수 있고 별도 평가 실행기 호출은 포함하지 않습니다.
 - 호출마다 새 UUID를 발급합니다. HTTP 오류와 연결 실패는 실패로 집계하고 모델·사용량을 확인할 수 없으면 unknown과 0으로 표시합니다. 지연 시간은 모델 HTTP 호출 기준입니다.
-- 질문, 답변, 검색 근거, 사용자 식별자, 요청 헤더, 원본 오류와 기존 추적 ID는 보내지 않습니다. 이 기록으로는 SaaS 본문 평가를 실행할 수 없습니다.
-- 프로세스당 최대 128건을 메모리에서 대기시키고 별도 스레드가 전송합니다. SDK 타임아웃은 2초입니다. 오류·대기열 초과 시 경고를 남기고 전송을 생략합니다. 강제 종료 시 미전송 기록이 유실될 수 있습니다. 과금과 정산은 기존 Core 기록을 사용합니다.
-- SDK는 독립 저장소의 `aeede6c` 기준 `packages/python-sdk/llmops_sdk/__init__.py` 버전 0.1.0을 그대로 포함합니다. 공개 GovBiz CI에 비공개 저장소 인증이 필요 없습니다. SDK를 갱신할 때는 원본을 대조하고 CI의 wheel 해시와 [HTTP 계약 테스트](tests/test_saas_traces.py)를 함께 확인합니다.
+- 기본 설정에서는 본문을 보내지 않습니다. 요청 수집 시 AI HTTP 응답과 OpenAI 응답은 콘솔 수집 단위로 나눠 조회합니다. AI 요청 수는 전체 Core 요청 수와 다릅니다. 하나의 검사에 두 엔진이 참여할 수 있습니다. 단계와 검사는 요청당 각각 50개까지 수집합니다.
+- 본문 허용 시 문서 ID는 해시로 전송하고 청크 순서에 따른 1부터 시작하는 번호로 인용을 표시합니다. 실패 응답의 답변이나 원본 예외는 보내지 않습니다. 기존 운영 데이터는 소급 전송되지 않습니다. SaaS API를 먼저 갱신하세요.
+- 전송기당 최대 128건을 메모리에서 대기시키고 별도 스레드가 전송합니다. SDK 타임아웃은 2초입니다. 오류·대기열 초과 시 경고를 남기고 전송을 생략합니다. 강제 종료 시 미전송 기록이 유실될 수 있습니다. 과금과 정산은 기존 Core 기록을 사용합니다.
+- SDK는 독립 저장소의 `packages/python-sdk/llmops_sdk/__init__.py` 버전 0.4.0을 그대로 포함합니다. 공개 GovBiz CI에 비공개 저장소 인증이 필요 없습니다. SDK를 갱신할 때는 원본을 대조하고 CI의 wheel 해시와 [HTTP 계약 테스트](tests/test_saas_traces.py)를 함께 확인합니다.
+
+### Core 일별 지표 내보내기
+
+`backend/ai-service`에서 프로젝트 수집 키와 SaaS 주소를 준비한 뒤 `GOVBIZ_CORE_URL`에 신뢰한 Core 원점만 지정합니다. 인증된 관리 환경에서 실행할 때만 `GOVBIZ_ADMIN_COOKIE`에 해당 Core 전용 세션 쿠키를 일시적으로 주입합니다. 쿠키를 명령행, 저장소, Compose나 SaaS에 저장하지 않습니다. 실행이 끝나면 세션 변수를 제거합니다.
+
+```bash
+uv run --locked python -m app.saas_metrics 2026-12-01
+```
+
+Core 관리자 API에서 지정일의 HTTP 응답, 비동기 작업, 추적 연결 건수, 보안 집계, 추정 비용과 기존 실청구 조회 결과를 읽습니다. 일별 요청은 전체 UTC 날짜 기준이며 보안 통계는 Core가 반환하는 해당 날짜 기준입니다. 회원 계정과 이메일, 검토 본문은 제외합니다. 이 명령은 OpenAI 청구 동기화를 시작하지 않습니다. 한 API라도 실패하면 해당 날짜의 집계를 보내지 않습니다. 같은 프로젝트·날짜에 다시 보내면 일별 집계만 교체합니다. SaaS에서 모니터링과 보안 메뉴의 Core 일별 집계를 확인합니다.

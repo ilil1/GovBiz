@@ -211,8 +211,9 @@ jobs:
           wheel, = pathlib.Path("dist").glob("*.whl")
           with zipfile.ZipFile(wheel) as package:
               package.getinfo("app/saas_traces.py")
+              package.getinfo("app/saas_metrics.py")
               sdk = package.read("app/_vendor/llmops_sdk/__init__.py")
-          if hashlib.sha256(sdk).hexdigest() != "ab7600b29f0483d1817226e9bc3c4f265511ab558779937a37e388726ecb031e":
+          if hashlib.sha256(sdk).hexdigest() != "28c1f30d8a747bdcb4c226ea6c3ff1acbdb6aa212b60add2ec33f7a236480140":
               raise SystemExit("Unexpected LLMOps SDK version")
           PYTHON
 

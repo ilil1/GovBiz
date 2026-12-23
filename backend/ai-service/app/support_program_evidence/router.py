@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import Field
 
-from app.ai_security import inspect_input, inspect_text, masked_input_digest
+from app.ai_security import capture_evidence, inspect_input, inspect_text, masked_input_digest
 from app.support_program_evidence.answer_service import (
     SupportProgramEvidenceAnswerService,
 )
@@ -102,6 +102,7 @@ async def answer_with_evidence(
             service = await prompts.resolve(service)
         result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
         await inspect_text(result.answer, "output")
+        await capture_evidence(payload, result)
         return result
     except SupportProgramEvidenceError as error:
         raise HTTPException(

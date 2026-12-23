@@ -9,6 +9,7 @@ from langchain_openai import ChatOpenAI
 from langfuse.api import AsyncLangfuseAPI
 from langfuse.api.commons.errors.not_found_error import NotFoundError
 
+from app.saas_traces import configured_sdk
 from app.config import Settings, SettingsConfigurationError
 from app.support_program_evidence.agent import SupportProgramEvidenceAnswerAgent
 from app.support_program_evidence.answer_service import SupportProgramEvidenceAnswerService
@@ -24,6 +25,11 @@ class ProductionEvidencePrompts:
         cls, settings: Settings, model: ChatOpenAI, tracing: LLMTracing,
     ) -> "ProductionEvidencePrompts | None":
         enabled = environ.get("LLMOPS_PROMPT_RELEASES_ENABLED", "false").strip().lower()
+        remote = environ.get("GOVBIZ_SAAS_EVIDENCE_PROMPT", "").strip()
+        if remote:
+            if enabled != "false" or not configured_sdk() or len(remote) > 80:
+                raise SettingsConfigurationError("Choose a single prompt source and configure the SaaS SDK")
+            return cls(settings, model, tracing, remote)
         if enabled == "false":
             return None
         if enabled != "true" or not settings.langfuse.enabled:
@@ -32,7 +38,16 @@ class ProductionEvidencePrompts:
             )
         return cls(settings, model, tracing)
 
-    def __init__(self, settings: Settings, model: ChatOpenAI, tracing: LLMTracing):
+    def __init__(self, settings: Settings, model: ChatOpenAI, tracing: LLMTracing, remote: str = ""):
+        self._model = model
+        self._model_timeout = settings.llm_model_timeout_seconds
+        self._run_timeout = settings.llm_run_timeout_seconds
+        self._tracing = tracing
+
+        self._sdk = configured_sdk() if remote else None
+        if remote:
+            self._name = remote
+            return
         config = settings.langfuse
         assert config.base_url and config.public_key and config.secret_key
         self._name = f"govbiz-evidence-serving-{config.environment}"
@@ -41,15 +56,17 @@ class ProductionEvidencePrompts:
             base_url=config.base_url.rstrip("/"), username=config.public_key,
             password=config.secret_key, httpx_client=self._http,
         )
-        self._model = model
-        self._model_timeout = settings.llm_model_timeout_seconds
-        self._run_timeout = settings.llm_run_timeout_seconds
-        self._tracing = tracing
-
     async def close(self) -> None:
-        await self._http.aclose()
+        if not self._sdk:
+            await self._http.aclose()
 
     async def _instructions(self) -> str | None:
+        if self._sdk:
+            row = await asyncio.to_thread(self._sdk.prompt, self._name)
+            if (row["name"] != self._name or type(row["version"]) is not int or row["version"] < 1
+                    or not isinstance(row["body"], str) or not row["body"].strip() or len(row["body"]) > 12000):
+                raise ValueError
+            return row["body"]
         options = {"max_retries": 0}
         try:
             prompt = await self._api.prompts.get(

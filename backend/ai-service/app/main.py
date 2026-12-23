@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app import korean_pii
 from app.ai_guardrails import create_guardrails
+from app.saas_traces import TraceSender, configured_sdk, enabled
 from app.ai_security import SecurityMetricsMiddleware, router as security_router
 from app.combination_review.router import router as combination_review_router
 from app.application_preparation.agent import ApplicationPreparationAgent
@@ -69,7 +70,14 @@ def create_app(
             await asyncio.to_thread(korean_pii.load_model)
             async with create_guardrails() as guardrails:
                 application.state.security_rails = guardrails
-                yield
+                sdk = configured_sdk() if enabled("REQUESTS") else None
+                application.state.saas_requests = TraceSender(sdk) if sdk else None
+                try:
+                    yield
+                finally:
+                    if application.state.saas_requests:
+                        await application.state.saas_requests.close()
+                    application.state.saas_requests = None
         finally:
             application.state.security_rails = None
             await application.state.container.close()

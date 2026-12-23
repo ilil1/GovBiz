@@ -4,7 +4,9 @@ import base64
 import json
 import logging
 import re
+import time
 import unicodedata
+import uuid
 from collections import Counter
 from collections.abc import Iterator
 from contextvars import ContextVar
@@ -18,6 +20,7 @@ from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import ai_guardrails
+from app.saas_traces import enabled, request_event
 
 router = APIRouter(prefix="/internal/v1")
 _started = datetime.now(UTC)
@@ -47,6 +50,13 @@ class SecurityMetricsMiddleware:
         review = {} if (_REVIEW_HEADER, b"v1") in scope.get("headers", ()) else None
         review_token = _review.set(review)
         state = getattr(scope.get("app"), "state", None)
+        sender = getattr(state, "saas_requests", None)
+        started = time.monotonic()
+        event = None
+        if sender and scope.get("method") == "POST" and scope.get("path", "").startswith("/internal/v1/"):
+            event = dict(event_id=str(uuid.uuid4()), model="http", input_tokens=0, output_tokens=0,
+                         steps=[], details={"kind": "request"})
+        current = request_event.set(event)
         engine_token = ai_guardrails.request_rails.set(getattr(state, "security_rails", None))
         pii_cache = {}
         pii_token = ai_guardrails.request_pii.set(pii_cache)
@@ -69,11 +79,24 @@ class SecurityMetricsMiddleware:
                     except Exception as error:
                         # 발췌 실패가 차단, 답변 또는 통계를 바꾸지 않도록 한다. 본문은 로그에 남기지 않는다.
                         logging.getLogger(__name__).warning("security_review_omitted kind=%s", type(error).__name__)
+            if event is not None and message["type"] == "http.response.start":
+                route = scope.get("route")
+                if route and getattr(route, "name", None):
+                    code = message["status"]
+                    event.update(operation="ai." + route.name[:70], http_status=code, failed=code >= 400,
+                                 latency_ms=int((time.monotonic() - started) * 1000))
+                    event["details"]["state"] = "failed" if code >= 400 else "completed"
+                    if code >= 400:
+                        event.pop("content", None)
+                        for key in ("source", "evidence", "answer_status"):
+                            event["details"].pop(key, None)
+                    sender.enqueue(event)
             await send(message)
 
         try:
             await self.app(scope, receive, with_metrics)
         finally:
+            request_event.reset(current)
             pii_cache.clear()
             ai_guardrails.request_pii.reset(pii_token)
             _review.reset(review_token)
@@ -155,6 +178,20 @@ def _record_checks(
     """묶음 검사의 위반을 모두 집계한 후 한 번만 중단한다. 텍스트 검사는 한 항목씩 전달된다."""
     checks = _checks.get()
     blocked = Counter(reason for reason in reasons if reason)
+    event = request_event.get()
+    if event is not None:
+        rows = event.setdefault("security", [])
+        engine = "+".join(name for name, used in (("NeMo", nemo), ("Presidio", presidio)) if used)
+        excerpt = event.pop("_excerpt", None)
+        for reason in reasons[:50-len(rows)]:
+            row = dict(engine=engine or "GovBiz", stage=stage,
+                       rule=reason or ("masked" if kinds else "passed"),
+                       action="block" if reason else ("detect" if kinds else "allow"))
+            if excerpt and reason == "instruction":
+                row["excerpt"] = excerpt
+            if tool_task.get():
+                row["tool"] = tool_task.get()[:100]
+            rows.append(row)
     with _lock:
         if checks is not None:
             counts = checks.setdefault((stage, tool_task.get()), Counter())
@@ -284,6 +321,14 @@ async def inspect_text(value: object, stage: Stage, *, kinds: set[str] | None = 
         if hits:
             _record(stage, "personal", presidio=True, kinds={hit.entity_type for hit in hits})
     allowed = await ai_guardrails.allows_text(text, output=stage == "output") if text else True
+    event = request_event.get()
+    if not allowed and event is not None and enabled("CAPTURE_CONTENT") and stage in ("input","document"):
+        try:
+            excerpt = await asyncio.to_thread(_excerpt, text.replace("\0", " "), 400)
+            if excerpt:
+                event["_excerpt"] = excerpt
+        except Exception:
+            logging.getLogger(__name__).warning("saas_excerpt_omitted")
     _record(
         stage, None if allowed else "instruction", nemo=bool(text),
         presidio=stage == "output" or checked, kinds=kinds,
@@ -327,3 +372,24 @@ def security_summary():
         return {"startedAt": _started, **{key: _counts[key] for key in (
             "input", "document", "tool_call", "tool", "output", "instruction", "credential", "personal", "policy",
         )}}
+
+
+async def capture_evidence(payload, result):
+    event = request_event.get()
+    if event is None or not enabled("CAPTURE_CONTENT"):
+        return
+
+    def masked():
+        chunks = payload.chunks
+        evidence = "\n".join(f"[{i}] {_excerpt(c.text, 1800)}" for i, c in enumerate(chunks, 1))
+        content = dict(question=_excerpt(payload.question, 500), answer=_excerpt(result.answer, 4000),
+                       cited=[i for i, c in enumerate(chunks, 1) if c.id in result.citation_chunk_ids])
+        return content, dict(source=sha256(chunks[0].document_id.encode()).hexdigest(),
+                             evidence=evidence, answer_status="answered" if result.citation_chunk_ids else "withheld")
+
+    try:
+        content, details = await asyncio.to_thread(masked)
+        event["content"] = content
+        event["details"].update(details)
+    except Exception:
+        logging.getLogger(__name__).warning("saas_capture_omitted")

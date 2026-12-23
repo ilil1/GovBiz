@@ -126,3 +126,75 @@ def test_factory_only_activates_for_explicit_configuration(monkeypatch):
     monkeypatch.setenv("GOVBIZ_SAAS_API_KEY", "llm_test")
     monkeypatch.setenv("GOVBIZ_SAAS_URL", "https://example.invalid")
     asyncio.run(check())
+
+
+def test_request_link_and_masked_chunks(monkeypatch):
+    from types import SimpleNamespace
+    from app import ai_security
+    from app.saas_traces import request_event
+
+    monkeypatch.setenv("GOVBIZ_SAAS_CAPTURE_CONTENT", "true")
+    monkeypatch.setattr(ai_security.ai_guardrails, "mask_tool_text", lambda text: text.replace("PRIVATE", "***"))
+    sent = []
+    sender = SimpleNamespace(enqueue=sent.append)
+    scope = dict(type="http", method="POST", path="/internal/v1/test",
+                 app=SimpleNamespace(state=SimpleNamespace(saas_requests=sender)),
+                 route=SimpleNamespace(name="test"))
+
+    async def app(scope, receive, send):
+        ai_security._record("input", None, nemo=True, presidio=True)
+        TraceSender.submit(sender, "openai.responses", 12, False, {"traceId": "a"*32}, 200)
+        chunks = [SimpleNamespace(id=i, text="PRIVATE", document_id="doc") for i in (1, 2)]
+        await ai_security.capture_evidence(SimpleNamespace(question="PRIVATE", chunks=chunks),
+                                           SimpleNamespace(answer="password: abcdefghi", citation_chunk_ids=[2]))
+        await send(dict(type="http.response.start", status=200))
+
+    async def collect(message):
+        assert message["status"] == 200
+
+    asyncio.run(ai_security.SecurityMetricsMiddleware(app)(scope, None, collect))
+    model, request = sent
+    assert model["details"]["request_id"] == request["event_id"]
+    assert request["content"]["cited"] == [2]
+    assert request["details"]["trace_id"] == "a"*32
+    assert request["security"][0]["engine"] == "NeMo+Presidio"
+    assert "PRIVATE" not in str(sent) and "abcdefghi" not in str(sent)
+    assert request_event.get() is None
+
+
+def test_remote_prompt_is_explicit_and_validated(monkeypatch):
+    from types import SimpleNamespace
+    from app.support_program_evidence.production_prompt import ProductionEvidencePrompts
+    from app.config import SettingsConfigurationError
+    import pytest
+    monkeypatch.setenv("GOVBIZ_SAAS_EVIDENCE_PROMPT", "demo")
+    monkeypatch.setenv("GOVBIZ_SAAS_ENABLED", "true")
+    monkeypatch.setenv("GOVBIZ_SAAS_API_KEY", "llm_test")
+    monkeypatch.setenv("GOVBIZ_SAAS_URL", "https://example.org")
+    settings = SimpleNamespace(llm_model_timeout_seconds=3, llm_run_timeout_seconds=5)
+    monkeypatch.setenv("LLMOPS_PROMPT_RELEASES_ENABLED", "true")
+    with pytest.raises(SettingsConfigurationError):
+        ProductionEvidencePrompts.from_environment(settings, None, None)
+    monkeypatch.setenv("LLMOPS_PROMPT_RELEASES_ENABLED", "false")
+    source = ProductionEvidencePrompts.from_environment(settings, None, None)
+    source._sdk.prompt = lambda name: dict(name=name, version=2, body="test")
+    assert asyncio.run(source._instructions()) == "test"
+
+
+def test_daily_metrics_only_forward_aggregates():
+    from app.saas_metrics import collect
+
+    day = "2026-12-01"
+    def read(path):
+        return {"from": day, "to": day, "features": [], "daily": [{"date": day, "checks": 3, "blocked": 1}],
+                "events": [{"question": "private"}], "protection": {"masked": 0, "nemoChecks": 3, "presidioChecks": 1},
+                "byFeature": [], "byModel": [], "topAccounts": [{"email": "private"}], "actualUsd": None,
+                "totals": {"calls": 2, "inputTokens": 100, "outputTokens": 50, "cachedInputTokens": 5,
+                           "estimatedUsd": "0.123456", "unpricedCalls": 0}}
+
+    metrics = collect(day, read)
+    assert metrics["security"][0]["checks"] == 3
+    assert metrics["costs"][0]["estimatedUsd"] == "0.123456"
+    assert "private" not in str(metrics)
+    with pytest.raises(ValueError):
+        collect("2026-12-02", read)
