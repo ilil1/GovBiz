@@ -94,6 +94,9 @@ python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 CI·receipt 검증, Helm 검사, 실제 pull 권한 확인, Ops migration이 실패하면 후속 실행을 중단합니다.
 성공한 소스 SHA·발행 run·이미지는 로컬 `baseline.json`에 기록합니다. 이 초기화가 Argo 자동 배포를 켜지는 않습니다.
 
+대시보드가 필요하면 `up` 이후 [로컬 Argo CD 통합 설치](../infrastructure/gitops/docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)를 진행합니다.
+`python -B infrastructure/gitops/scripts/local/fork_cluster.py argocd`는 개발 모드를 유지하고 업무 Application을 등록하지 않습니다.
+
 ### 실제 배포 이미지와 준비 상태 확인
 
 `status --json`은 전용 kubeconfig의 소유권을 확인한 뒤 Deployment·Pod·Node·PVC·Argo 상태와

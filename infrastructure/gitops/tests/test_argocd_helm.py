@@ -1,4 +1,4 @@
-"""Render the EKS Helm release without cluster access and check its dashboard boundary."""
+"""Render the EKS and kind Helm releases without cluster access and check its dashboard boundary."""
 
 import hashlib
 import json
@@ -13,6 +13,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eks/scripts"))
 import bootstrap
+from infrastructure.gitops.scripts.helm import argocd
 
 
 def objects(data):
@@ -49,20 +50,64 @@ def specs(rows, kind):
     return {name: r["spec"] for (k, name), r in rows.items() if k == kind}
 
 
+def render(environment):
+    return json.loads(subprocess.check_output(
+        ["helm", "install", *argocd.chart_args(environment), "--server-side=true", "--dry-run=client", "--output", "json"],
+        env=argocd.helm_env(),
+    ))
+
+
 class ArgoChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        raw = subprocess.check_output(["helm", "install", *bootstrap.argocd_chart_args(),
-                                       "--server-side=true", "--dry-run=client", "--output", "json"],
-                                      env=bootstrap.argocd_helm_env())
-        release = json.loads(raw)
+        release = render("eks")
         cls.metadata = release["chart"]["metadata"]
         cls.rows = objects(release["manifest"])
         cls.dashboard = {k: v for k, v in cls.rows.items() if k[1] in ("argocd-server", "argocd-server-ingress")}
         cls.core = {k: v for k, v in cls.rows.items() if k not in cls.dashboard}
 
+    def test_kind_installs_authenticated_dashboard_without_eks_or_application_resources(self):
+        release = render("local")
+        rows = objects(release["manifest"])
+        self.assertEqual(release["chart"]["metadata"]["version"], self.metadata["version"])
+        for kind in ("Deployment", "StatefulSet", "Service"):
+            self.assertEqual(set(specs(rows, kind)), set(specs(self.rows, kind)))
+        for kind in ("Deployment", "StatefulSet"):
+            for name, spec in specs(rows, kind).items():
+                pod = spec["template"]["spec"]
+                self.assertNotIn("govbiz.io/workload-pool", pod.get("nodeSelector", {}))
+                self.assertFalse(pod.get("hostNetwork"))
+                self.assertEqual(pod["containers"][0]["image"],
+                                 self.rows[kind, name]["spec"]["template"]["spec"]["containers"][0]["image"])
+        self.assertEqual(specs(rows, "CustomResourceDefinition"), specs(self.rows, "CustomResourceDefinition"))
+        self.assertTrue(all(row["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
+                            for (kind, _), row in rows.items() if kind in ("CustomResourceDefinition", "Secret")))
+        self.assertFalse({"Application", "AppProject", "Ingress", "HTTPRoute", "PersistentVolumeClaim"}
+                         & {kind for kind, _ in rows})
+        self.assertEqual(rows["ConfigMap", "argocd-cm"]["data"], self.rows["ConfigMap", "argocd-cm"]["data"])
+        self.assertEqual(permissions({k: v for k, v in rows.items() if k[1] == "argocd-server"}),
+                         permissions(self.dashboard))
+        server = rows["Deployment", "argocd-server"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(server["args"], ["/usr/local/bin/argocd-server", "--port=8080", "--metrics-port=8083",
+                                          "--insecure=false", "--disable-auth=false"])
+        self.assertTrue(all("hostPort" not in port for port in server["ports"]))
+        self.assertEqual(specs(rows, "Service")["argocd-server"], specs(self.rows, "Service")["argocd-server"])
+        for svc in specs(rows, "Service").values():
+            self.assertEqual(svc.get("type", "ClusterIP"), "ClusterIP")
+            self.assertFalse(svc.get("externalIPs"))
+            self.assertTrue(all("nodePort" not in port for port in svc["ports"]))
+        policies = specs(rows, "NetworkPolicy")
+        self.assertEqual(set(policies), {"argocd-server-ingress", "argocd-internal"})
+        self.assertEqual(policies["argocd-server-ingress"], {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "argocd-server"}},
+            "policyTypes": ["Ingress"], "ingress": []})
+        self.assertNotIn("argocd-server", policies["argocd-internal"]["podSelector"]["matchExpressions"][0]["values"])
+        hook, = [h for h in release["hooks"] if h["kind"] == "Job"]
+        self.assertEqual(hook["name"], "argocd-redis-secret-init")
+        self.assertIn("pre-install", hook["events"])
+
     def test_pinned_core_policies(self):
-        lock = yaml.safe_load((bootstrap.ARGO_CHART / "chart.lock.yaml").read_text())
+        lock = yaml.safe_load((argocd.ARGO_CHART / "chart.lock.yaml").read_text())
         self.assertEqual(lock["sha256"], "6eda90bdd18de538511c9b9aca1ca7ba7a1ca5b919f598714d0e91cd7155d119")
         for field in ("name", "appVersion", "version"):
             self.assertEqual(self.metadata[field], lock[field])

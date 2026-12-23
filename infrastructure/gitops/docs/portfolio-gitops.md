@@ -5,6 +5,7 @@
 | 개발 중인 코드 확인 | `fork_cluster.py up --local-images <이미지 목록>` | 로컬 빌드 이미지와 서비스별 Base |
 | 발행한 이미지 확인 | `fork_cluster.py up` | CI를 통과한 커밋의 Base와 GHCR 이미지 digest |
 | 수동 동기화 계획 검토 | `deployment.py plan-gitops` | 공개 이미지와 커밋 SHA에 고정한 Base 및 Kustomize 패치 |
+| Argo CD와 대시보드 설치 | [`fork_cluster.py argocd`](local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치) | 공식 Helm 차트와 로컬 values |
 | 로컬 자동 동기화 | [로컬 Argo CD 설정](local-auto-sync.md) | 웹·업무 서비스·평가 실행기의 [로컬 Overlay](../applications/overlays/local/)와 배포 태그 |
 
 [로컬 개발 안내](../../../docs/local-fork-development.md)에서 kind 클러스터를 초기화하고

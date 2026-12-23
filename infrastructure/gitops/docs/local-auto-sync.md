@@ -51,6 +51,43 @@ Job에는 Kubernetes API 토큰·클러스터 수정 권한을 주지 않으며 
 이미 접수 복구를 끝낸 태그를 다시 동기화하는 경우에는 새 workflow 실행으로 새 태그를 발행합니다.
 DB를 과거 버전으로 되돌리는 자동 rollback은 하지 않습니다.
 
+## 개인 kind에 Argo CD와 대시보드 설치
+
+[로컬 개발 환경](../../../docs/local-fork-development.md)에서 `init`과 `up`을 마친 뒤 Argo CD가 필요할 때만 실행합니다.
+기존에 Argo CD가 있는 클러스터는 이 단계를 건너뜁니다. 저장소 루트에서 Python 3.13과 PyYAML, Helm 4.3.0, kubectl을 사용합니다.
+
+```bash
+python -B infrastructure/gitops/scripts/local/fork_cluster.py argocd
+```
+
+설치 명령은 개발 도구와 같은 잠금을 사용합니다. 전용 kubeconfig의 루프백 주소, 단일 kind 노드, 저장소와 소유권 ID를 확인합니다.
+기존에 다른 소유자가 만든 네임스페이스·릴리스나 다른 설치의 Argo CD CRD가 발견되면 중단합니다.
+같은 로컬 상태로 생성한 릴리스는 위 명령을 다시 실행해 갱신할 수 있습니다. 기존 수동 설치를 자동 인수하거나 삭제하지 않습니다.
+
+EKS와 같은 [공식 차트 10.9.6](../official-charts/argo-cd/)에 [공통 설정](../official-charts/argo-cd/common.yaml)과
+[로컬 설정](../official-charts/argo-cd/local/values.yaml)을 순서대로 적용합니다.
+Helm이 Redis 인증 초기화 Job을 실행하고 Argo CD 3.5.3의 컨트롤러 2개, 저장소 서버, Redis, 대시보드를 한 릴리스에 설치합니다.
+개발 모드와 기존 DB·PVC를 그대로 유지하며 업무 Application은 등록하지 않습니다. 자동 동기화는 아래 등록 절차에서 시작합니다.
+
+### 로컬 대시보드 열기
+
+기본 상태 경로를 사용한 예시입니다. `--state-dir`을 지정했다면 같은 경로의 kubeconfig를 사용합니다.
+아래 명령은 현재 셸에서만 전용 kubeconfig를 선택합니다. 다른 터미널에서 실행하는 명령에도 동일한 설정을 사용합니다.
+
+```bash
+export KUBECONFIG="$PWD/infrastructure/gitops/.local/fork/kubeconfig"
+kubectl config current-context
+helm status argocd -n argocd
+kubectl -n argocd port-forward --address 127.0.0.1 service/argocd-server 18443:8080
+```
+
+브라우저에서 [https://localhost:18443/](https://localhost:18443/)를 열고 `admin`으로 로그인합니다.
+최초 암호는 개인 터미널에서만 `argocd` 네임스페이스의 `argocd-initial-admin-secret`에 있는 `password` 값을 확인하고 변경합니다.
+로컬 자체 서명 인증서를 사용하므로 접속 대상과 인증서를 확인합니다. 포트 포워딩은 Ctrl+C로 종료합니다.
+
+Service는 HTTPS 8080 단일 ClusterIP 포트를 사용합니다. EKS의 Gateway, CloudFront, 노드 풀 라벨과 `/argocd` 경로는 사용하지 않습니다.
+NetworkPolicy는 서버로 오는 Pod 트래픽을 거부하도록 선언합니다. 실제 차단은 CNI의 정책 지원 여부에 따라 달라지므로 공유 클러스터에는 이 로컬 설정을 사용하지 않습니다.
+
 ## 기존 로컬 환경의 최초 전환
 
 현재 도구는 **Kubernetes 이전을 끝낸 무료 평가 환경**을 대상으로 합니다.

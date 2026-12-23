@@ -48,7 +48,11 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/eks/scripts/bootstrap.py",
             "infrastructure/gitops/official-charts/argo-cd/eks/values.yaml",
-            "infrastructure/gitops/scripts/helm/plugins/govbiz-argocd-eks/render.py",
+            "infrastructure/gitops/official-charts/argo-cd/local/values.yaml",
+            "infrastructure/gitops/official-charts/argo-cd/common.yaml",
+            "infrastructure/gitops/scripts/helm/argocd.py",
+            "infrastructure/gitops/scripts/local/fork_cluster.py",
+            "infrastructure/gitops/scripts/helm/plugins/govbiz-argocd/render.py",
             "infrastructure/gitops/tests/test_argocd_helm.py",
             "infrastructure/gitops/tests/test_eks_bootstrap.py",
             "infrastructure/gitops/tests/test_eks_parallel_release.py",
@@ -82,8 +86,10 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
+            ("kubernetes-manifests", "for target in eks local; do"),
+            ("kubernetes-manifests", "scripts/local/fork_cluster.py --help"),
             ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n argocd"),
-            ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd-eks/{plugin.yaml,render.py} tests/test_argocd_helm.py"),
+            ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd/{plugin.yaml,render.py} tests/test_argocd_helm.py"),
             ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
             ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization tests/test_argocd_manifests.py tests/rendered_argo.py"),

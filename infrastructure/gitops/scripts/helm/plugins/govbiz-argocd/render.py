@@ -1,4 +1,4 @@
-"""Helm 4 post-renderer for the EKS Argo CD release."""
+"""Helm 4 post-renderer for the GovBiz Argo CD release."""
 from pathlib import Path
 import sys
 
@@ -26,7 +26,7 @@ def release_resources(resources):
                 if "configmaps" in rule["resources"]:
                     rule["verbs"] = ["get", "list", "watch"]
         if kind in ("Deployment", "StatefulSet"):
-            # The built-in Redis Secret hook is disabled. Never start clients without its auth key.
+            # Never start clients without its auth key.
             for container in row["spec"]["template"]["spec"]["containers"]:
                 for var in container.get("env", []):
                     if var["name"] == "REDIS_PASSWORD":

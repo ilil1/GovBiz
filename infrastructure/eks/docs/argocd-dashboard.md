@@ -5,7 +5,7 @@
 [EKS 설치 도구](bootstrap.md)가 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
 동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
-로컬 kind의 Core 설치는 변경하지 않는다.
+[개인 kind](../../gitops/docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 같은 차트에 로컬 설정을 적용하고 루프백 포트 포워딩으로 접속한다.
 
 운영 접속 주소: **[Argo CD 열기](https://d1kn7p1kr532sh.cloudfront.net/argocd/)**.
 2026-10-13 운영 적용 후 앱 내 브라우저의 로그인 화면·로그인 후 Applications 화면과 관리자 API 로그인을 확인했다.

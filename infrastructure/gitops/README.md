@@ -80,6 +80,8 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 
 ## Argo CD 배포 단위
 
+EKS와 [개인 kind](docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 같은 공식 차트로 Argo CD와 대시보드를 설치합니다. 로컬에서는 `fork_cluster.py argocd`를 선택적으로 실행합니다.
+
 필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 설정된 태그 또는 브랜치를 자동 추적합니다.
 
 | 배포 대상 | 구성 도구 | 추적하는 Git 참조 |

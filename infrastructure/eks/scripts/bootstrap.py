@@ -15,7 +15,7 @@ from pathlib import Path
 
 import gitops
 from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
-from infrastructure.gitops.scripts.helm import official_charts as official
+from infrastructure.gitops.scripts.helm import argocd, official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
 from infrastructure.gitops.scripts.release.platform_release import (
@@ -30,9 +30,6 @@ FOUNDATION_APP = "govbiz-eks-foundation"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
-ARGO_CHART = ROOT / "infrastructure/gitops/official-charts/argo-cd"
-HELM_PLUGINS = ROOT / "infrastructure/gitops/scripts/helm/plugins"
-ARGO_RENDERER = "govbiz-argocd-eks"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
 
@@ -648,27 +645,9 @@ def install_archive(installation, account):
             create_once(row, installation)
 
 
-def argocd_chart_args():
-    lock = yaml.safe_load((ARGO_CHART / "chart.lock.yaml").read_text())
-    archive = ARGO_CHART / f"argo-cd-{lock['version']}.tgz"
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
-        raise ValueError("Unexpected Argo CD chart checksum")
-    return ("argocd", str(archive), "--namespace", "argocd",
-            "--values", str(ARGO_CHART / "eks/values.yaml"),
-            "--post-renderer", ARGO_RENDERER,
-            "--post-renderer-args", str(HELM_PLUGINS / ARGO_RENDERER / "render.py"))
-
-
-def argocd_helm_env():
-    # Scope the post-renderer to this Helm invocation and reuse bootstrap's PyYAML interpreter.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HELM_KUBE")}
-    return {**env, "HELM_PLUGINS": str(HELM_PLUGINS), "HELM_DRIVER": "secret",
-            "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
-
-
 def install_argocd(installation):
-    args = argocd_chart_args()
-    env = argocd_helm_env()
+    args = argocd.chart_args("eks")
+    env = argocd.helm_env()
     if command("helm", "version", "--template", "{{.Version}}", env=env) != HELM_VERSION:
         raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)

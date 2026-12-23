@@ -337,6 +337,52 @@ def locked(state):
             path.unlink()
 
 
+def install_argocd(helm, state, settings):
+    """Install only on the checkout's existing kind cluster, without registering apps."""
+    from infrastructure.gitops.scripts.helm import argocd
+    from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
+
+    kube, _, ak = commands(state, settings)
+    verify_context(kube, settings, timeout=15)
+    args = argocd.chart_args("local")
+    env = argocd.helm_env()
+    env["KUBECONFIG"] = str(state / "kubeconfig")
+    context = [helm, "--kubeconfig", env["KUBECONFIG"], "--kube-context", "kind-" + settings["cluster"]]
+
+    def query(*argv):
+        return subprocess.check_output([*context, *argv], env=env, text=True, timeout=30).strip()
+
+    if query("version", "--template", "{{.Version}}") != HELM_VERSION:
+        raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
+    label = "govbiz.io/local-state"
+    owner = settings["stateId"]
+    namespace = run(kube + ["get", "namespace", "argocd", "--ignore-not-found", "-o", "json"],
+                    capture=True, timeout=15).strip()
+    if namespace:
+        metadata = json.loads(namespace)["metadata"]
+        if metadata.get("labels", {}).get(label) != owner or metadata.get("deletionTimestamp"):
+            raise ValueError("Existing argocd namespace is not available for this local installation")
+    else:
+        # An installation in another namespace may already own these cluster-scoped resources.
+        for resource in ("crd/applications.argoproj.io", "crd/applicationsets.argoproj.io",
+                         "crd/appprojects.argoproj.io", "clusterrole/argocd-server",
+                         "clusterrole/argocd-application-controller"):
+            if run(kube + ["get", resource, "--ignore-not-found", "-o", "name"], capture=True, timeout=15).strip():
+                raise ValueError("Existing Argo CD resources detected; refusing adoption")
+        run(kube + ["create", "-f", "-"], data=json.dumps({
+            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd", "labels": {label: owner}},
+        }), timeout=30)
+    selector = f"{label}={owner}"
+    lookup = ("list", "-n", "argocd", "--filter", "^argocd$", "--short")
+    if query(*lookup) and query(*lookup, "--selector", selector) != "argocd":
+        raise ValueError("Refusing to replace a foreign Argo CD Helm release")
+    subprocess.run([*context, "upgrade", "--install", *args, "--labels", selector,
+                    "--server-side=true", "--wait", "--timeout", "5m"],
+                   env=env, check=True, timeout=650)
+    run(ak + ["rollout", "status", "deployment/argocd-server", "--timeout=120s"], timeout=140)
+    print("Argo CD ready. Use kubectl port-forward on 127.0.0.1 with this kind kubeconfig.")
+
+
 def up(args, state, settings):
     with locked(state):
         _up(args, state, settings)
@@ -534,7 +580,7 @@ def credentials(args, state, settings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "doctor", "up", "status", "credentials", "dev", "web"))
+    parser.add_argument("action", choices=("init", "doctor", "up", "argocd", "status", "credentials", "dev", "web"))
     parser.add_argument("--state-dir", type=Path, default=STATE)
     parser.add_argument("--branch", help="Explicit tracked branch at init; otherwise current origin branch")
     parser.add_argument("--token-file", type=Path, help="Your read:packages-only classic PAT file, mode0600; never copied")
@@ -590,6 +636,9 @@ def main():
             doctor(args, settings)
         elif args.action == "up":
             up(args, state, settings)
+        elif args.action == "argocd":
+            with locked(state):
+                install_argocd(args.helm, state, settings)
         elif args.action == "dev":
             development(state, settings)
         elif args.action == "credentials":

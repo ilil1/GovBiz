@@ -2,7 +2,7 @@
 
 [Application](applications/)에서 배포할 Git 경로, Helm 차트, 동기화 정책을 확인합니다.
 [AppProject](projects/)에서 허용된 저장소, 대상 네임스페이스, Kubernetes 리소스 종류를 확인합니다.
-[클러스터 설정](argocd-config.yaml)은 EKS 초기 설치 시 적용하는 `argocd-cm`입니다.
+[클러스터 설정](argocd-config.yaml)은 EKS와 개인 kind 설치 시 적용하는 `argocd-cm`입니다.
 
 | 경로 | 배포 단위 | 동기화 |
 | --- | --- | --- |
@@ -86,6 +86,11 @@ EKS 업무 앱은 Git에 선언한 태그 범위를 사용합니다. Core·AI Ro
 - [로컬 통합 배포](../docs/local-auto-sync.md)와 [독립 평가](../docs/evaluation-kubernetes.md)는 같은 실행기를 중복 관리하지 않도록 구분합니다. 신규 Prefect와 기존 PVC용 Prefect는 같은 Application 이름을 사용합니다.
 - 디렉터리 전체를 일괄 적용하지 않습니다. EKS 최초 설치에서는 단계별 이름과 소유권을 확인하고 `kubectl create -k`로 AppProject와 Application을 함께 등록합니다. YAML을 커밋해도 이미 설치한 Argo CD의 Application 자체는 자동으로 바뀌지 않습니다. 등록된 Application은 각자 설정한 소스를 계속 추적합니다.
 
+## Argo CD와 대시보드 설치
+
+[공통 Helm 입력](../scripts/helm/argocd.py)이 차트 체크섬을 검사하고 [공통 values](../official-charts/argo-cd/common.yaml)와 환경별 values를 적용합니다.
+[개인 kind 설치](../docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 `fork_cluster.py argocd`에서 실행합니다. HTTPS 포트 포워딩으로 접속하며 기존 `up`과 Application 등록은 별도 단계입니다.
+
 ## EKS 최초 설치
 
 [bootstrap.py](../../eks/scripts/bootstrap.py)가 Helm 4.3.0으로 [공식 차트 10.9.6](../official-charts/argo-cd/)을 설치합니다.
@@ -93,7 +98,7 @@ EKS 업무 앱은 Git에 선언한 태그 범위를 사용합니다. Core·AI Ro
 
 1. 설치 도구가 차트의 SHA-256과 네임스페이스 소유권을 확인합니다. 기존 Helm 릴리스는 같은 설치 ID인 경우에만 재시도하며 기존 수동 설치본의 소유권을 강제로 가져오지 않습니다.
 2. [EKS values](../official-charts/argo-cd/eks/values.yaml)로 Redis 인증 초기화와 5개 워크로드의 네트워크 정책을 설정합니다. 차트의 서버에 관리자 인증과 TLS, /argocd 경로, 기존 ClusterRole 권한과 observability 노드 배치를 지정합니다.
-3. 차트 10.9.6은 서버 Service에 HTTP와 HTTPS를 모두 생성합니다. [Helm 후처리](../scripts/helm/plugins/govbiz-argocd-eks/render.py)가 HTTP 포트를 제거하고 기존 Core 권한, Redis 인증 참조, 서비스 포트, 클러스터 설정을 유지합니다. 설치에는 이 후처리를 포함하는 `bootstrap.py`를 사용합니다.
+3. 차트 10.9.6은 서버 Service에 HTTP와 HTTPS를 모두 생성합니다. [Helm 후처리](../scripts/helm/plugins/govbiz-argocd/render.py)가 HTTP 포트를 제거하고 기존 Core 권한, Redis 인증 참조, 서비스 포트, 클러스터 설정을 유지합니다. 설치에는 이 후처리를 포함하는 `bootstrap.py`를 사용합니다.
 4. 설치가 끝나면 `helm status argocd -n argocd`로 릴리스 상태를 확인할 수 있습니다. 대시보드는 기존 관리자 인증과 API Gateway에서만 접근 가능한 HTTPS 8080 정책을 유지합니다.
 
 저장소 루트에서 Helm 4.3.0과 PyYAML을 준비하고 다음 명령으로 클러스터 연결 없이 설치 결과와 대시보드 정책을 검증합니다.

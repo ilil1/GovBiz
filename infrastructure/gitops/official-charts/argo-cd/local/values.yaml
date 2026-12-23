@@ -1,0 +1,32 @@
+# Dedicated single-node kind. No cloud gateway, host port or public ingress.
+server:
+  extraArgs: ["--insecure=false", "--disable-auth=false"]
+redisSecretInit:
+  enabled: true
+extraObjects:
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-server-ingress
+    namespace: argocd
+  spec:
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-server
+    policyTypes: [Ingress]
+    ingress: []
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-internal
+    namespace: argocd
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [argocd-redis, argocd-repo-server, argocd-application-controller, argocd-applicationset-controller]
+    policyTypes: [Ingress]
+    ingress:
+    - from:
+      - podSelector: {}

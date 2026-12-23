@@ -231,6 +231,55 @@ class ForkBootstrapTests(unittest.TestCase):
         self.fork = Fork("alice/SKN34-4th-1Team", "main")
         self.settings = cluster.initial_settings(self.fork)
 
+    def test_argocd_new_and_owned_retry_use_only_dedicated_kind(self):
+        owner = self.settings["stateId"]
+        namespace = json.dumps({"metadata": {"labels": {"govbiz.io/local-state": owner}}})
+        state = Path("/tmp/dedicated-kind")
+        for existing, releases in (("", [""]), (namespace, ["argocd", "argocd"])):
+            with (self.subTest(existing=bool(existing)), patch.object(cluster, "verify_context") as verify,
+                  patch.object(cluster, "run", side_effect=[existing] + ([""] * 6 if not existing else []) + [""]) as kube,
+                  patch.object(subprocess, "check_output", side_effect=["v4.3.0", *releases]),
+                  patch.object(subprocess, "run") as helm):
+                cluster.install_argocd("helm", state, self.settings)
+                verify.assert_called_once_with(cluster.commands(state, self.settings)[0], self.settings, timeout=15)
+                creates = [call for call in kube.call_args_list if "create" in call.args[0]]
+                self.assertEqual(len(creates), int(not existing))
+                if creates:
+                    self.assertEqual(json.loads(creates[0].kwargs["data"])["metadata"]["labels"]["govbiz.io/local-state"], owner)
+                cmd = helm.call_args.args[0]
+                self.assertEqual(cmd[:8], ["helm", "--kubeconfig", str(state / "kubeconfig"), "--kube-context",
+                                          "kind-" + self.settings["cluster"], "upgrade", "--install", "argocd"])
+                self.assertIn("govbiz.io/local-state=" + owner, cmd)
+                self.assertIn("argo-cd/local/values.yaml", " ".join(cmd))
+                self.assertNotIn("--take-ownership", cmd)
+                self.assertIn("deployment/argocd-server", kube.call_args.args[0])
+
+    def test_argocd_rejects_foreign_state_and_wrong_version_before_mutation(self):
+        ours = json.dumps({"metadata": {"labels": {"govbiz.io/local-state": self.settings["stateId"]}}})
+        for outputs, reads in ((["v3.0.0"], []), (["v4.3.0"], ['{"metadata":{"name":"argocd"}}']),
+                               (["v4.3.0"], ["", "crd/applications.argoproj.io"]),
+                               (["v4.3.0", "argocd", ""], [ours])):
+            with (self.subTest(outputs=outputs, reads=reads), patch.object(cluster, "verify_context"),
+                  patch.object(cluster, "run", side_effect=reads) as kube,
+                  patch.object(subprocess, "check_output", side_effect=outputs),
+                  patch.object(subprocess, "run") as helm, self.assertRaises(ValueError)):
+                cluster.install_argocd("helm", Path("/tmp/kind"), self.settings)
+            helm.assert_not_called()
+            self.assertTrue(all("get" in call.args[0] for call in kube.call_args_list))
+
+    def test_argocd_requires_verified_context_and_releases_lock(self):
+        with (tempfile.TemporaryDirectory() as state,
+              patch.object(cluster, "load_settings", return_value=self.settings),
+              patch.object(cluster, "verify_context", side_effect=ValueError("wrong owner")),
+              patch.object(subprocess, "run") as helm,
+              patch("sys.argv", ["fork_cluster.py", "argocd", "--state-dir", state]),
+              patch("sys.stderr", io.StringIO()) as stderr):
+            with self.assertRaises(SystemExit):
+                cluster.main()
+            self.assertIn("wrong owner", stderr.getvalue())
+            self.assertFalse((Path(state) / "dev.lock").exists())
+        helm.assert_not_called()
+
     def test_each_fork_gets_a_distinct_cluster_not_previous_portfolio(self):
         other = cluster.initial_settings(Fork("bob/SKN34-4th-1Team", "main"))
         self.assertNotEqual(self.settings["cluster"], other["cluster"])
