@@ -288,7 +288,7 @@ class BootstrapTests(unittest.TestCase):
         ):
             fresh.ready([app])
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self, core):
         for fail in (False, True):
             with (
@@ -468,7 +468,7 @@ class BootstrapTests(unittest.TestCase):
                 fresh.register_services("ours", "revision")
             self.assertNotIn(fresh.gitops.RUNNER, [c.args[0] for c in create.call_args_list])
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_foreign_runner_stops_install_before_release_or_service_registration(self, core):
         targets = [r["kind"].lower() + "/" + r["metadata"]["name"] for r in self.rows["apps"]]
         checked = []
@@ -491,7 +491,7 @@ class BootstrapTests(unittest.TestCase):
         dispatch.assert_not_called()
         create.assert_not_called()
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_retry_with_existing_application_never_requests_initial_release(self, core):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
@@ -514,7 +514,7 @@ class BootstrapTests(unittest.TestCase):
             platform.assert_called_once_with("sha", None)
             self.assertEqual(dispatch.call_args_list, [call("platform")])
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_first_release_failure_leaves_services_unregistered(self, core):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
@@ -900,7 +900,7 @@ class FoundationTests(unittest.TestCase):
                 else:
                     create.assert_called_once_with("foundation", rows, "ours")
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self, core):
         repo = {"kind": "Secret", "metadata": {"namespace": "argocd"}}
         stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
@@ -931,7 +931,7 @@ class ReleaseRbacTests(unittest.TestCase):
                     create.assert_not_called()
                     verify.assert_called_once_with(required=True)
 
-    @patch.object(fresh, "install_core")
+    @patch.object(fresh, "install_argocd")
     def test_rbac_failure_blocks_both_workflow_paths(self, core):
         with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,

@@ -122,7 +122,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 ### 2026-10-13 운영 대시보드 추가
 
 - 기존 Core와 같은 3.5.3의 `argocd-server` Deployment·ClusterIP Service·RBAC와
-  직접 인입 차단 NetworkPolicy만 [별도 매니페스트](../../gitops/argocd/dashboard/argocd-dashboard.yaml)로 추가했습니다.
+  직접 인입 차단 NetworkPolicy만 당시 별도 매니페스트로 추가했습니다. 현재 신규 설치는 [통합 Helm 설정](../../gitops/official-charts/argo-cd/eks/values.yaml)을 사용합니다.
   전체 Argo 설치 정의를 다시 적용하지 않았습니다.
 - observability 노드에서 서버 `Ready 1/1`을 확인했습니다. 기존 Core 4개 Pod의 UID·재시작
   횟수와 `govbiz-eks` Application spec 해시는 설치 전후 같고 `Synced / Healthy`를 유지했습니다.

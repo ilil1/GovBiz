@@ -48,8 +48,8 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/eks/scripts/bootstrap.py",
             "infrastructure/gitops/official-charts/argo-cd/eks/values.yaml",
-            "infrastructure/gitops/scripts/helm/plugins/govbiz-argocd-core/core.py",
-            "infrastructure/gitops/tests/test_argocd_core.py",
+            "infrastructure/gitops/scripts/helm/plugins/govbiz-argocd-eks/render.py",
+            "infrastructure/gitops/tests/test_argocd_helm.py",
             "infrastructure/gitops/tests/test_eks_bootstrap.py",
             "infrastructure/gitops/tests/test_eks_parallel_release.py",
             "infrastructure/eks/scripts/platform_rollout.py",
@@ -83,7 +83,7 @@ class InfraToolchainTests(unittest.TestCase):
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
             ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n argocd"),
-            ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd-core/{plugin.yaml,core.py} tests/test_argocd_core.py"),
+            ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd-eks/{plugin.yaml,render.py} tests/test_argocd_helm.py"),
             ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
             ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization tests/test_argocd_manifests.py tests/rendered_argo.py"),
@@ -92,7 +92,6 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "applications/base/$service/kustomization.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/eks/api-gateway"),
             ("kubernetes-manifests", "applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml"),
-            ("kubernetes-manifests", "kubectl kustomize argocd/dashboard"),
             ("kubernetes-manifests", "../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml"),
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),

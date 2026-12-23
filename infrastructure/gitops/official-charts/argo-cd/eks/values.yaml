@@ -1,4 +1,3 @@
-# Core only. The Helm post-renderer excludes the separately deployed dashboard.
 crds:
   install: true
   keep: true
@@ -6,11 +5,112 @@ global:
   image:
     tag: v3.5.3
   networkPolicy:
-    create: false  # Use the four Core ingress policies below.
+    create: false  # Use the Core and dashboard ingress policies below.
 dex:
   enabled: false
 notifications:
   enabled: false
+server:
+  replicas: 1
+  image:
+    imagePullPolicy: Always
+  volumes:
+  - name: argocd-repo-server-mtls
+    secret:
+      items:
+      - key: client.crt
+        path: client.crt
+      - key: client.key
+        path: client.key
+      - key: server-ca.crt
+        path: server-ca.crt
+      optional: true
+      secretName: argocd-repo-server-mtls
+  volumeMounts:
+  - mountPath: /app/config/reposerver/mtls
+    name: argocd-repo-server-mtls
+  # Optional v3.5.3 parameters missing from the pinned chart.
+  env:
+    - name: ARGOCD_K8S_CLIENT_QPS
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.client.qps, optional: true}
+    - name: ARGOCD_K8S_CLIENT_BURST
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.client.burst, optional: true}
+    - name: ARGOCD_K8S_CLIENT_MAX_IDLE_CONNECTIONS
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.client.max.idle.connections, optional: true}
+    - name: ARGOCD_K8S_TCP_TIMEOUT
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.tcp.timeout, optional: true}
+    - name: ARGOCD_K8S_TCP_KEEPALIVE
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.tcp.keepalive, optional: true}
+    - name: ARGOCD_K8S_TLS_HANDSHAKE_TIMEOUT
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.tls.handshake.timeout, optional: true}
+    - name: ARGOCD_K8S_TCP_IDLE_TIMEOUT
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.k8s.tcp.idle.timeout, optional: true}
+    - name: ARGOCD_SERVER_REPO_SERVER_CA_CERT_PATH
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.repo.server.ca.cert.path, optional: true}
+    - name: ARGOCD_SERVER_REPO_SERVER_CLIENT_CERT_PATH
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.repo.server.client.cert.path, optional: true}
+    - name: ARGOCD_SERVER_REPO_SERVER_CLIENT_CERT_KEY_PATH
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.repo.server.client.cert.key.path, optional: true}
+    - name: ARGOCD_SERVER_GLOB_CACHE_SIZE
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.glob.cache.size, optional: true}
+    - name: ARGOCD_SERVER_WEBHOOK_REFRESH_WORKERS
+      valueFrom:
+        configMapKeyRef: {name: argocd-cmd-params-cm, key: server.webhook.refresh.workers, optional: true}
+  extraArgs: ["--insecure=false", "--disable-auth=false", "--rootpath=/argocd"]
+  service:
+    type: ClusterIP
+    servicePortHttps: 8080
+  nodeSelector:
+    govbiz.io/workload-pool: observability
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 384Mi}
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-server
+          topologyKey: kubernetes.io/hostname
+        weight: 100
+      - podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: argocd
+          topologyKey: kubernetes.io/hostname
+        weight: 5
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+  readinessProbe:
+    initialDelaySeconds: 3
+    periodSeconds: 30
+  livenessProbe:
+    initialDelaySeconds: 3
+    periodSeconds: 30
+    timeoutSeconds: 5
+  # Preserve v3.5.3 server permissions without the chart's cluster-wide event creation or app updates.
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - {apiGroups: ['*'], resources: ['*'], verbs: [delete, get, patch]}
+      - {apiGroups: [''], resources: [events], verbs: [list]}
+      - {apiGroups: [''], resources: [pods, pods/log], verbs: [get]}
+      - {apiGroups: [argoproj.io], resources: [applications, applicationsets], verbs: [get, list, watch]}
+      - {apiGroups: [batch], resources: [jobs], verbs: [create]}
+      - {apiGroups: [argoproj.io], resources: [workflows], verbs: [create]}
 repoServer:
   automountServiceAccountToken: false
 controller:
@@ -44,7 +144,7 @@ redis:
         seccompProfile: {type: RuntimeDefault}
 
 # From argoproj/argo-cd v3.5.3 core-install.yaml. Preserve Redis initialization
-# permissions and the ingress scope of all four workloads.
+# permissions and the ingress scope of all five workloads.
 extraObjects:
 - apiVersion: rbac.authorization.k8s.io/v1
   kind: Role
@@ -170,3 +270,25 @@ extraObjects:
         app.kubernetes.io/name: argocd-repo-server
     policyTypes:
     - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-server-ingress
+    namespace: argocd
+  spec:
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-server
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: govbiz-msa
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: api-gateway
+      ports:
+      - protocol: TCP
+        port: 8080

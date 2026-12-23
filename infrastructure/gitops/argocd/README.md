@@ -92,17 +92,17 @@ EKS 업무 앱은 Git에 선언한 태그 범위를 사용합니다. Core·AI Ro
 릴리스와 네임스페이스 이름은 모두 `argocd`이며 Argo CD 버전은 3.5.3입니다. 최초 설치는 Argo CD가 실행되기 전에 진행하므로 별도 Application이 없습니다.
 
 1. 설치 도구가 차트의 SHA-256과 네임스페이스 소유권을 확인합니다. 기존 Helm 릴리스는 같은 설치 ID인 경우에만 재시도하며 기존 수동 설치본의 소유권을 강제로 가져오지 않습니다.
-2. [EKS values](../official-charts/argo-cd/eks/values.yaml)로 Redis 인증 초기화와 Core 네트워크 정책을 설정합니다. 차트에 Redis 헬스체크 스크립트용 ConfigMap이 추가됩니다.
-3. 이 버전의 차트는 기본 서버를 항상 생성합니다. 설치 도구가 [Helm 후처리 플러그인](../scripts/helm/plugins/govbiz-argocd-core/)으로 서버와 해당 권한을 제외하고 기존 Core 권한, 서비스 포트, 클러스터 설정을 적용합니다. values만으로 직접 설치하면 대시보드와 충돌할 수 있습니다.
+2. [EKS values](../official-charts/argo-cd/eks/values.yaml)로 Redis 인증 초기화와 5개 워크로드의 네트워크 정책을 설정합니다. 차트의 서버에 관리자 인증과 TLS, /argocd 경로, 기존 ClusterRole 권한과 observability 노드 배치를 지정합니다.
+3. 차트 10.9.6은 서버 Service에 HTTP와 HTTPS를 모두 생성합니다. [Helm 후처리](../scripts/helm/plugins/govbiz-argocd-eks/render.py)가 HTTP 포트를 제거하고 기존 Core 권한, Redis 인증 참조, 서비스 포트, 클러스터 설정을 유지합니다. 설치에는 이 후처리를 포함하는 `bootstrap.py`를 사용합니다.
 4. 설치가 끝나면 `helm status argocd -n argocd`로 릴리스 상태를 확인할 수 있습니다. 대시보드는 기존 관리자 인증과 API Gateway에서만 접근 가능한 HTTPS 8080 정책을 유지합니다.
 
-저장소 루트에서 Helm 4.3.0, kubectl, PyYAML을 준비하고 다음 명령으로 클러스터 연결 없이 설치 결과와 대시보드 정책을 검증합니다.
+저장소 루트에서 Helm 4.3.0과 PyYAML을 준비하고 다음 명령으로 클러스터 연결 없이 설치 결과와 대시보드 정책을 검증합니다.
 
 ```sh
-PYTHONPATH=.:infrastructure/eks/scripts:infrastructure/gitops/tests python3 -m unittest test_argocd_core
+PYTHONPATH=.:infrastructure/eks/scripts:infrastructure/gitops/tests python3 -m unittest test_argocd_helm
 ```
 
 ## EKS 대시보드와 퇴거 보호
 
-[대시보드](dashboard/)는 Argo CD Core 설치 후 [기존 접속 절차](../../eks/docs/argocd-dashboard.md)에 따라 별도로 적용합니다.
+대시보드는 같은 Helm 릴리스에 포함됩니다. [접속 절차](../../eks/docs/argocd-dashboard.md)에 따라 Gateway와 CloudFront를 준비합니다.
 [퇴거 보호 정책](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)은 EKS에서만 적용합니다. 서비스별 Kustomize Application 5개와 제품별 Helm Application 8개가 각각 담당 워크로드의 PDB 한 개를 동기화합니다.

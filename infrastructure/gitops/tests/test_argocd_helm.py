@@ -49,16 +49,17 @@ def specs(rows, kind):
     return {name: r["spec"] for (k, name), r in rows.items() if k == kind}
 
 
-class CoreChartTests(unittest.TestCase):
+class ArgoChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        raw = subprocess.check_output(["helm", "install", *bootstrap.core_chart_args(),
+        raw = subprocess.check_output(["helm", "install", *bootstrap.argocd_chart_args(),
                                        "--server-side=true", "--dry-run=client", "--output", "json"],
-                                      env=bootstrap.core_helm_env())
+                                      env=bootstrap.argocd_helm_env())
         release = json.loads(raw)
         cls.metadata = release["chart"]["metadata"]
         cls.rows = objects(release["manifest"])
-        cls.dashboard = objects(subprocess.check_output(["kubectl", "kustomize", bootstrap.ARGO / "dashboard"]))
+        cls.dashboard = {k: v for k, v in cls.rows.items() if k[1] in ("argocd-server", "argocd-server-ingress")}
+        cls.core = {k: v for k, v in cls.rows.items() if k not in cls.dashboard}
 
     def test_pinned_core_policies(self):
         lock = yaml.safe_load((bootstrap.ARGO_CHART / "chart.lock.yaml").read_text())
@@ -67,16 +68,16 @@ class CoreChartTests(unittest.TestCase):
             self.assertEqual(self.metadata[field], lock[field])
         # Baselines from upstream v3.5.3 core-install.yaml, SHA-256 1a87025d…e45c448.
         self.assertEqual(fingerprint(specs(self.rows, "CustomResourceDefinition")), "732e5f2207e226c2c5dbd1b769ad86395e8063badbbb155f3edd4718a4225042")
-        self.assertEqual(fingerprint(specs(self.rows, "NetworkPolicy")), "b148e3175f54e7b14d26bd34f4b0238b140bc5b78ee303da0d9667df3df41ff9")
-        self.assertEqual(fingerprint(permissions(self.rows)), "a9bec3789aca23b8bed134fbcb0e3bcf3daef2e6dec5e0f123fb0034d872b21a")
+        self.assertEqual(fingerprint(specs(self.core, "NetworkPolicy")), "b148e3175f54e7b14d26bd34f4b0238b140bc5b78ee303da0d9667df3df41ff9")
+        self.assertEqual(fingerprint(permissions(self.core)), "a9bec3789aca23b8bed134fbcb0e3bcf3daef2e6dec5e0f123fb0034d872b21a")
         for (kind, _), row in self.rows.items():
             if kind in ("Secret", "CustomResourceDefinition"):
                 self.assertEqual(row["metadata"]["annotations"]["helm.sh/resource-policy"], "keep")
 
-    def test_four_workloads_and_existing_service_endpoints(self):
+    def test_five_workloads_and_existing_service_endpoints(self):
         workloads = {**specs(self.rows, "StatefulSet"), **specs(self.rows, "Deployment")}
         self.assertEqual(set(workloads), {"argocd-application-controller", "argocd-repo-server",
-                                          "argocd-applicationset-controller", "argocd-redis"})
+                                          "argocd-applicationset-controller", "argocd-redis", "argocd-server"})
         self.assertNotIn("Job", {k for k, _ in self.rows})
         pods = {}
         for name, spec in workloads.items():
@@ -97,10 +98,50 @@ class CoreChartTests(unittest.TestCase):
         self.assertEqual(init["image"], "quay.io/argoproj/argocd:v3.5.3")
         self.assertEqual({n: sorted(p["port"] for p in s["ports"]) for n, s in specs(self.rows, "Service").items()},
                          {"argocd-metrics": [8082], "argocd-applicationset-controller": [7000, 8080],
-                          "argocd-repo-server": [8081, 8084], "argocd-redis": [6379]})
+                          "argocd-repo-server": [8081, 8084], "argocd-redis": [6379], "argocd-server": [8080]})
 
-    def test_separate_authenticated_gateway_only_dashboard(self):
-        self.assertFalse(self.rows.keys() & self.dashboard.keys())
+    def test_integrated_dashboard_rbac(self):
+        expected = {(kind, "argocd-server") for kind in (
+            "Deployment", "Service", "ServiceAccount", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")}
+        self.assertEqual(set(self.dashboard), expected | {("NetworkPolicy", "argocd-server-ingress")})
+        for (kind, _), row in self.dashboard.items():
+            if not kind.startswith("Cluster"):
+                self.assertEqual(row["metadata"]["namespace"], "argocd")
+        # Normalized rules and bindings of the previously deployed v3.5.3 dashboard.
+        self.assertEqual(fingerprint(permissions(self.dashboard)),
+                         "192355d0ca06d0fbd128d658fbf8cab1f89e44b4c30ea3cc6398b510a760da15")
+        self.assertFalse({"Ingress", "HTTPRoute", "Application", "AppProject"} & {k for k, _ in self.rows})
+
+    def test_dashboard_placement_and_probes(self):
+        spec = self.dashboard["Deployment", "argocd-server"]["spec"]
+        self.assertEqual(spec["strategy"]["rollingUpdate"], {"maxSurge": 0, "maxUnavailable": 1})
+        pod = spec["template"]["spec"]
+        self.assertFalse(pod.get("initContainers"))
+        self.assertEqual(pod["nodeSelector"]["govbiz.io/workload-pool"], "observability")
+        terms = pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+        self.assertEqual([item["weight"] for item in terms], [100, 5])
+        server, = pod["containers"]
+        self.assertEqual(server["imagePullPolicy"], "Always")
+        mtls, = [v for v in pod["volumes"] if v["name"] == "argocd-repo-server-mtls"]
+        self.assertEqual(mtls["secret"]["secretName"], mtls["name"])
+        self.assertTrue(mtls["secret"]["optional"])
+        self.assertIn({"mountPath": "/app/config/reposerver/mtls", "name": mtls["name"]}, server["volumeMounts"])
+        env = {v["name"]: v for v in server["env"]}
+        self.assertEqual(len(server["env"]), len(env))
+        for suffix in ("CLIENT_CERT", "CLIENT_CERT_KEY", "CA_CERT"):
+            var = env[f"ARGOCD_SERVER_REPO_SERVER_{suffix}_PATH"]
+            ref = var["valueFrom"]["configMapKeyRef"]
+            self.assertEqual(ref["name"], "argocd-cmd-params-cm")
+            self.assertTrue(ref["optional"])
+        self.assertEqual(server["resources"]["requests"], {"cpu": "50m", "memory": "128Mi"})
+        self.assertEqual(server["resources"]["limits"], {"cpu": "500m", "memory": "384Mi"})
+        for key, path, timeout in (("readinessProbe", "/healthz", 1), ("livenessProbe", "/healthz?full=true", 5)):
+            probe = server[key]
+            self.assertEqual(probe["httpGet"], {"path": path, "port": "server"})
+            self.assertEqual((probe["initialDelaySeconds"], probe["periodSeconds"], probe["timeoutSeconds"]),
+                             (3, 30, timeout))
+
+    def test_authenticated_gateway_only_dashboard(self):
         self.assertEqual(self.rows["ConfigMap", "argocd-cm"]["data"],
                          yaml.safe_load((bootstrap.ARGO / "argocd-config.yaml").read_text())["data"])
         for name in ("argocd-rbac-cm", "argocd-cmd-params-cm"):
@@ -110,19 +151,27 @@ class CoreChartTests(unittest.TestCase):
         pod = self.dashboard["Deployment", "argocd-server"]["spec"]["template"]["spec"]
         server, = pod["containers"]
         self.assertEqual(server["image"], "quay.io/argoproj/argocd:v3.5.3")
-        self.assertEqual(server["args"][1:], ["--insecure=false", "--disable-auth=false", "--rootpath=/argocd"])
+        self.assertFalse(pod.get("hostNetwork"))
+        self.assertFalse(any("hostPort" in port for port in server["ports"]))
+        self.assertEqual(server["args"], ["/usr/local/bin/argocd-server", "--port=8080", "--metrics-port=8083",
+                                          "--insecure=false", "--disable-auth=false", "--rootpath=/argocd"])
         service = self.dashboard["Service", "argocd-server"]["spec"]
         self.assertEqual(service["type"], "ClusterIP")
-        self.assertEqual([(p["port"], p["targetPort"]) for p in service["ports"]], [(8080, 8080)])
+        self.assertNotIn("externalIPs", service)
+        self.assertEqual(service["ports"], [{"name": "https", "port": 8080, "targetPort": 8080, "protocol": "TCP"}])
         policy = self.dashboard["NetworkPolicy", "argocd-server-ingress"]["spec"]
-        self.assertEqual(policy["podSelector"]["matchLabels"], service["selector"])
+        labels = self.dashboard["Deployment", "argocd-server"]["spec"]["template"]["metadata"]["labels"]
+        self.assertTrue(service["selector"].items() <= labels.items())
+        self.assertEqual(policy["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "argocd-server"})
+        self.assertEqual(policy["policyTypes"], ["Ingress"])
+        self.assertNotIn("egress", policy)
         self.assertEqual(policy["ingress"], [{"from": [{
             "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}},
             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "api-gateway"}},
         }], "ports": [{"protocol": "TCP", "port": 8080}]}])
 
 
-class CoreInstallationTests(unittest.TestCase):
+class ArgoInstallationTests(unittest.TestCase):
     def test_failed_helm_install_stops_before_registration(self):
         failure = subprocess.CalledProcessError(1, ["helm", "upgrade"])
         with (patch.object(bootstrap, "create_once"),
@@ -140,7 +189,7 @@ class CoreInstallationTests(unittest.TestCase):
                   patch.object(bootstrap, "command", side_effect=[bootstrap.HELM_VERSION, *lookup, ""]) as command,
                   patch.object(bootstrap, "kube") as kube,
                   patch.dict(os.environ, {"HELM_KUBECONTEXT": "local", "KUBECONFIG": "eks-only"})):
-                bootstrap.install_core("ours")
+                bootstrap.install_argocd("ours")
                 create.assert_called_once()
                 args = command.call_args.args
                 self.assertEqual(args[:4], ("helm", "upgrade", "--install", "argocd"))
@@ -151,7 +200,8 @@ class CoreInstallationTests(unittest.TestCase):
                 self.assertNotIn("HELM_KUBECONTEXT", env)
                 self.assertEqual(env["KUBECONFIG"], "eks-only")
                 self.assertIn("crd/applicationsets.argoproj.io", kube.call_args_list[0].args)
-                self.assertEqual(kube.call_count, 3)
+                self.assertEqual(kube.call_count, 4)
+                self.assertIn("deployment/argocd-server", kube.call_args.args)
 
     def test_other_release_or_invalid_helm_blocks_registration(self):
         for values in (["v3.18.0"], [bootstrap.HELM_VERSION, "argocd", ""]):

@@ -1,9 +1,8 @@
 # EKS Argo CD 대시보드
 
-[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/argocd/dashboard/argocd-dashboard.yaml)
+[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/official-charts/argo-cd/eks/values.yaml)
 
-[EKS 설치 도구](bootstrap.md)가 공식 Helm 차트로 설치한 Argo CD Core 3.5.3에 같은 버전의 `argocd-server`를 추가한다.
-Core 설치 시 차트 내장 서버를 제외하므로 서버와 접근 정책은 이 대시보드의 Kustomize 설정에서만 관리한다.
+[EKS 설치 도구](bootstrap.md)가 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
 동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
 로컬 kind의 Core 설치는 변경하지 않는다.
@@ -17,7 +16,7 @@ Core 설치 시 차트 내장 서버를 제외하므로 서버와 접근 정책�
 - `argocd-server`는 observability 노드에 1개 실행한다. CPU 요청 50m·제한 500m,
   메모리 요청 128Mi·제한 384Mi다. 좁은 예약 공간에서 대시보드 교체가 멈추지 않도록
   `maxSurge: 0`, `maxUnavailable: 1`을 사용한다. 교체 중에는 대시보드만 잠시 중단된다.
-- 기존 controller·repo-server·Redis·ApplicationSet controller를 재설치하지 않는다.
+- controller·repo-server·Redis·ApplicationSet controller와 서버를 함께 관리한다.
   자동 동기화의 Application, 이미지, Git revision과 기존 자원 설정을 유지한다.
 - Gateway는 ClusterIP Service의 단일 `https:8080`을 Pod의 `8080`에 연결하며 TLS와 로그인을 사용한다.
   EKS VPC CNI NetworkPolicy의 Service·컨테이너 포트 일치 조건을 지키기 위한 내부 포트다.
@@ -33,28 +32,25 @@ Core 설치 시 차트 내장 서버를 제외하므로 서버와 접근 정책�
 - IP 제한을 통과한 뒤에도 Argo의 `admin` 로그인이 필요하다. 이 계정은 관리 권한을
   가지므로 조회 전용 계정으로 취급하지 않는다. 자동 배포 확인만 할 때는 Sync·Delete 등
   변경 작업을 누를 필요가 없다.
-- `argocd-server`의 RBAC는 고정 버전 공식 설치 정의를 사용한다. 기존 공유 ConfigMap과
-  Secret을 설치 YAML에 포함하지 않는다. 처음 기동할 때 없는 관리자 암호·서명 키·TLS
-  설정은 Argo가 생성하고 기존 값은 보존한다.
+- 서버의 네임스페이스 권한과 클러스터 권한은 기존 3.5.3 배포와 같다. `server.clusterRoleRules`로
+  차트 기본값의 클러스터 전체 이벤트 생성 및 Application·ApplicationSet 수정 권한을 제외한다.
+  네임스페이스 내부의 Role과 관리자 인증은 유지한다.
 
-## 설치
+## 최초 설치 확인
 
-EKS `govbiz-eks`(`ap-southeast-2`)에 접근할 수 있는 AWS 세션과 전용 kubeconfig를 사용한다.
-먼저 기존 Argo 버전과 observability 노드의 예약 여유를 확인한다. `argocd-cm`의
-`users.anonymous.enabled`가 없거나 `false`여야 하고, `admin.enabled`는 없거나 `true`여야 한다.
-기존에 다른 인증 구성을 사용하는 클러스터에는 이 절차를 그대로 적용하지 않는다.
+[최초 설치](bootstrap.md) 전에 observability 노드의 예약 여유를 확인한다.
+설치 후 전용 kubeconfig로 릴리스와 서버 상태를 확인한다. 별도 서버 설치 명령은 없다.
 
 ```powershell
 $targetKube = '<운영 EKS kubeconfig 경로>'
 kubectl --kubeconfig $targetKube config current-context
-kubectl --kubeconfig $targetKube -n argocd get applications,pods
-kubectl --kubeconfig $targetKube apply --dry-run=server -k infrastructure/gitops/argocd/dashboard
-kubectl --kubeconfig $targetKube apply -k infrastructure/gitops/argocd/dashboard
+helm --kubeconfig $targetKube -n argocd status argocd
+kubectl --kubeconfig $targetKube -n argocd get applications,pods,services
 kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-server --timeout=180s
 ```
 
-`argocd-secret`, `argocd-redis`와 기존 Core의 ConfigMap이 선행 조건이다.
-전체 `install.yaml`을 덮어 적용하거나 기존 Secret을 초기화하지 않는다.
+`argocd-cm`의 `users.anonymous.enabled`가 없거나 `false`여야 하고, `admin.enabled`는 없거나 `true`여야 한다.
+서버가 최초 시작 시 관리자 암호·서명 키·TLS 인증서를 생성한다. 기존 Secret을 초기화하지 않는다.
 처음 기동할 때 기본 `AppProject/default`가 생성될 수 있다. 서비스별 AppProject와 Application의 관리 범위는 그대로 유지한다.
 
 ## 운영 화면 열기
@@ -94,7 +90,7 @@ DB와 외부 솔루션의 PDB는 해당 제품의 Application에서 확인한다
 1. `govbiz-msa/argocd-dashboard-proxy` Secret에 `origin-secret`과 `tls.crt`를 준비한다.
    전자는 별도 생성한 64자리 lowercase hex 비밀값이고, 후자는 현재 `argocd-secret`의 공개 서버 인증서다.
    비밀값을 명령 인자·Git·로그에 남기지 않는다. Secret이 없는 환경에서는 Argo 경로만 `403`이고 기존 API는 동작한다.
-2. [Gateway 구성](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml)과 위 대시보드 매니페스트를 적용한다.
+2. [Gateway 구성](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml)의 Argo CD 동기화를 확인한다. Secret을 나중에 추가하거나 교체하면 Gateway Pod를 순차적으로 재시작해 새 값을 반영한다.
    기존 `/api` 프록시 인증과 Core·Ops 라우팅은 유지한다.
 3. 기존 `govbiz-api-edge` 스택을 [CloudFront 템플릿](../cloudformation/api-cloudfront.yaml)으로 갱신한다.
    `ArgoAllowedIpv4`에는 CIDR 없는 관리자 IPv4 하나를, `ArgoOriginSecret`에는 Secret과 같은 값을 전달한다.
@@ -119,18 +115,13 @@ kubectl --kubeconfig $targetKube -n argocd port-forward --address 127.0.0.1 serv
 이 경로에는 Argo 자체 서명 인증서가 보이므로 앱 내 브라우저가 `ERR_CERT_AUTHORITY_INVALID`로 차단할 수 있다.
 터널이 열렸다는 사실만으로 브라우저 접속 성공을 뜻하지 않는다. 평소에는 위 CloudFront 주소를 사용한다.
 
-## 설치 확인과 되돌리기
+## 접속 검증과 차단
 
-확인은 서버 Ready·HTTPS 응답, 비로그인 Application 조회 거절, 로그인 후 서비스별 Application 조회,
-기존 4개 Pod의 UID·재시작 횟수와 Application 설정 보존으로 구분한다.
-매니페스트 검사 통과만으로 운영 설치 완료를 판단하지 않는다.
+서버 Ready와 HTTPS 응답을 확인하고, 비로그인 Application 조회 및 허용되지 않은 IP의 접속이 거절되는지 검증한다.
+로그인 후 서비스별 Application을 조회한다. 오프라인 렌더링만으로 실제 접속 여부를 확인할 수 없다.
 
-HTTPS 경로를 중지할 때는 CloudFront의 `ArgoAllowedIpv4`를 비워 Gateway 허용 표식 발행을 먼저 중지한다.
-서버까지 제거하려면 다음 명령을 사용한다. 동기화 엔진·Application·공유 Secret은 남는다.
-
-```powershell
-kubectl --kubeconfig $targetKube delete -k infrastructure/gitops/argocd/dashboard --ignore-not-found
-```
+외부 접속을 중지하려면 CloudFront의 `ArgoAllowedIpv4`를 비우고 접근이 차단되는지 확인한다.
+`helm uninstall argocd`는 동기화 엔진도 함께 제거하므로 접속 차단에 사용하지 않는다.
 
 공식 근거: [3.5.3 설치 정의](https://github.com/argoproj/argo-cd/blob/v3.5.3/manifests/install.yaml) ·
 [TLS](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/) ·

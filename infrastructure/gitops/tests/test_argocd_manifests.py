@@ -94,8 +94,7 @@ class ArgoDeclarations(unittest.TestCase):
                 self.assertNotIn("REQUIRED_GIT_SHA", str(app))
                 self.assertIn(SHA, str(app))
         self.assertEqual({str(p.relative_to(ARGO)) for p in ARGO.rglob("*.yaml")},
-                         expected | {"argocd-config.yaml", "dashboard/kustomization.yaml",
-                                     "dashboard/argocd-dashboard.yaml"})
+                         expected | {"argocd-config.yaml"})
 
     def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
         for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),

@@ -1,19 +1,16 @@
-"""Helm 4 post-renderer for the EKS Core release. Keep argocd-server independently owned."""
+"""Helm 4 post-renderer for the EKS Argo CD release."""
 from pathlib import Path
 import sys
 
 import yaml
 
 
-def core_resources(resources):
+def release_resources(resources):
     config = Path(__file__).resolve().parents[4] / "argocd/argocd-config.yaml"
     for row in resources:
         if not row:
             continue
         kind, name = row["kind"], row["metadata"]["name"]
-        # Chart 10.9.6 always renders the API server, including its cluster permissions.
-        if name == "argocd-server":
-            continue
         if kind in ("Role", "RoleBinding") and name == "argocd-repo-server":
             continue  # Empty chart RBAC unused by Core.
         if kind == "ConfigMap":
@@ -35,6 +32,12 @@ def core_resources(resources):
                     if var["name"] == "REDIS_PASSWORD":
                         var["valueFrom"]["secretKeyRef"]["optional"] = False
         if kind == "Service":
+            if name == "argocd-server":
+                # Chart 10.9.6 always adds HTTP. EKS VPC CNI needs one Service port per target.
+                https, = [port for port in row["spec"]["ports"] if port["name"] == "https"]
+                row["spec"]["ports"] = [https]
+                yield row
+                continue
             port_names = {"argocd-application-controller-metrics": "metrics", "argocd-redis": "tcp-redis",
                           "argocd-applicationset-controller": "webhook", "argocd-repo-server": "server"}
             row["spec"]["ports"][0]["name"] = port_names[name]
@@ -48,5 +51,5 @@ def core_resources(resources):
 
 if __name__ == "__main__":
     resources = yaml.load_all(sys.stdin, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
-    yaml.dump_all(core_resources(resources), sys.stdout, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper),
+    yaml.dump_all(release_resources(resources), sys.stdout, Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper),
                   explicit_start=True, sort_keys=False)

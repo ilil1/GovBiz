@@ -108,7 +108,7 @@ class EksReliability(unittest.TestCase):
             register.assert_not_called()
 
     def test_rollouts_sync_failure_blocks_release(self):
-        with (patch.object(bootstrap, "install_core"), patch.object(bootstrap, "create_once"),
+        with (patch.object(bootstrap, "install_argocd"), patch.object(bootstrap, "create_once"),
               patch.object(bootstrap, "sync_foundation"), patch.object(bootstrap, "sync_release_rbac"),
               patch.object(bootstrap, "check_source"), patch.object(bootstrap, "start_bootstrap") as start,
               patch.object(bootstrap, "install_rollouts", side_effect=TimeoutError),

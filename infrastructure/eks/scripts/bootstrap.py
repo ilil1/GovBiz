@@ -32,7 +32,7 @@ MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
 ARGO_CHART = ROOT / "infrastructure/gitops/official-charts/argo-cd"
 HELM_PLUGINS = ROOT / "infrastructure/gitops/scripts/helm/plugins"
-CORE_RENDERER = "govbiz-argocd-core"
+ARGO_RENDERER = "govbiz-argocd-eks"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
 
@@ -648,29 +648,29 @@ def install_archive(installation, account):
             create_once(row, installation)
 
 
-def core_chart_args():
+def argocd_chart_args():
     lock = yaml.safe_load((ARGO_CHART / "chart.lock.yaml").read_text())
     archive = ARGO_CHART / f"argo-cd-{lock['version']}.tgz"
     if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
         raise ValueError("Unexpected Argo CD chart checksum")
     return ("argocd", str(archive), "--namespace", "argocd",
             "--values", str(ARGO_CHART / "eks/values.yaml"),
-            "--post-renderer", CORE_RENDERER,
-            "--post-renderer-args", str(HELM_PLUGINS / CORE_RENDERER / "core.py"))
+            "--post-renderer", ARGO_RENDERER,
+            "--post-renderer-args", str(HELM_PLUGINS / ARGO_RENDERER / "render.py"))
 
 
-def core_helm_env():
+def argocd_helm_env():
     # Scope the post-renderer to this Helm invocation and reuse bootstrap's PyYAML interpreter.
     env = {k: v for k, v in os.environ.items() if not k.startswith("HELM_KUBE")}
     return {**env, "HELM_PLUGINS": str(HELM_PLUGINS), "HELM_DRIVER": "secret",
             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
 
 
-def install_core(installation):
-    args = core_chart_args()
-    env = core_helm_env()
+def install_argocd(installation):
+    args = argocd_chart_args()
+    env = argocd_helm_env()
     if command("helm", "version", "--template", "{{.Version}}", env=env) != HELM_VERSION:
-        raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD Core post-renderer")
+        raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
     owner = "govbiz.io/bootstrap=" + installation
     lookup = ("helm", "list", "-n", "argocd", "--filter", "^argocd$", "--short")
@@ -681,12 +681,13 @@ def install_core(installation):
             "--server-side=true", "--wait", "--timeout", "5m", env=env, timeout=360)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
          "crd/applicationsets.argoproj.io", "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
-    for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
+    for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server",
+                     "deployment/argocd-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
 
 
 def install(stages, installation, sha, account):
-    install_core(installation)
+    install_argocd(installation)
     # Private repositories must be accessible before the first Argo sync.
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] == "argocd":

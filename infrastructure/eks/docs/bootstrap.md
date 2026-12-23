@@ -67,7 +67,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-2. 설치 도구가 [공식 Helm 차트로 Argo CD Core를 설치](../../gitops/argocd/README.md#eks-최초-설치)합니다. 차트 체크섬과 릴리스 소유권을 확인하고 CRD 3개와 컨트롤러, 저장소 서버가 준비된 뒤 다음 단계로 진행합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
+2. 설치 도구가 [공식 Helm 차트로 Argo CD와 대시보드를 함께 설치](../../gitops/argocd/README.md#eks-최초-설치)합니다. 차트 체크섬과 릴리스 소유권을 확인하고 CRD 3개와 컨트롤러, 저장소 서버와 대시보드가 준비된 뒤 다음 단계로 진행합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
 3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
@@ -115,7 +115,7 @@ DB·외부 솔루션과 Gateway의 대기 시간은 동시에 시작합니다. G
 Argo CD가 최초 시도 후 최대 5회 재시도합니다. 설치 스크립트는 다시 등록하지 않고 진행 중인 작업이 끝나고 `Succeeded`·`Synced`·`Healthy`가 확인될 때까지 기다립니다. 플랫폼이나 Gateway가 최종 실패(`Failed`·`Error`)하거나 시간 초과하면 업무 서비스 등록 전에 중단합니다. 설치 스크립트의 시간 초과는 Argo CD 작업을 취소하지 않습니다.
 
 [서비스별 Application](../../gitops/argocd/applications/eks/services/)과 [API Gateway Application](../../gitops/argocd/applications/eks/gateway/govbiz-api-gateway.yaml)에 자동 동기화와 태그 범위를 선언합니다. Core·AI·API Gateway는 복제본 수에 별도 비교 예외를 두지 않습니다.
-플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
+플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 설치 후 Gateway의 인증서·접근용 Secret과 CloudFront의 허용 IP를 설정해야 외부에서 접속할 수 있습니다.
 HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. CI는 Core·AI Rollout에 고정 복제본 수가 없는지 확인합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개의 소스 경로, 배포 대상과 동기화 정책을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 

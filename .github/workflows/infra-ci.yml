@@ -146,9 +146,9 @@ jobs:
         run: |
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
-      - name: Validate pinned Argo CD Core chart and separate dashboard inputs
+      - name: Validate pinned Argo CD chart with integrated dashboard
         run: |
-          git ls-files --error-unmatch official-charts/argo-cd/{chart.lock.yaml,argo-cd-10.9.6.tgz,eks/values.yaml} scripts/helm/plugins/govbiz-argocd-core/{plugin.yaml,core.py} tests/test_argocd_core.py >/dev/null
+          git ls-files --error-unmatch official-charts/argo-cd/{chart.lock.yaml,argo-cd-10.9.6.tgz,eks/values.yaml} scripts/helm/plugins/govbiz-argocd-eks/{plugin.yaml,render.py} tests/test_argocd_helm.py >/dev/null
           helm lint official-charts/argo-cd/*.tgz --strict -n argocd -f official-charts/argo-cd/eks/values.yaml
           # The unittest discovery step runs Helm's client dry-run with the production post-renderer.
       - name: Build Argo CD registration resources for each environment
@@ -277,9 +277,8 @@ jobs:
           kubectl kustomize applications/base/evaluation-runner >/dev/null
           helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml >/dev/null
           kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null
-      - name: Verify EKS dashboard and official Cluster Autoscaler
+      - name: Verify official Cluster Autoscaler
         run: |
-          kubectl kustomize argocd/dashboard >/dev/null
           helm lint official-charts/cluster-autoscaler/*.tgz --strict --kube-version 1.36.0 -n kube-system -f official-charts/cluster-autoscaler/eks/values.yaml
           git ls-files --error-unmatch applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml >/dev/null
           git ls-files --error-unmatch applications/overlays/eks/ops-service/live/kustomization.yaml >/dev/null
