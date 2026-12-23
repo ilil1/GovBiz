@@ -288,7 +288,8 @@ class BootstrapTests(unittest.TestCase):
         ):
             fresh.ready([app])
 
-    def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
+    @patch.object(fresh, "install_core")
+    def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self, core):
         for fail in (False, True):
             with (
                 patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
@@ -307,17 +308,19 @@ class BootstrapTests(unittest.TestCase):
             ):
                 if fail:
                     with patch.object(fresh, "wait_for", side_effect=TimeoutError), self.assertRaises(TimeoutError):
-                        fresh.install(self.rows, "id", "manifest", "sha", "account")
+                        fresh.install(self.rows, "id", "sha", "account")
                     prometheus.assert_not_called()
                     dispatch.assert_not_called()
                 else:
                     with patch.object(fresh, "wait_for", wraps=fresh.wait_for) as wait:
-                        fresh.install(self.rows, "id", "manifest", "sha", "account")
+                        fresh.install(self.rows, "id", "sha", "account")
                     prometheus.assert_called_once_with("id", "sha")
                     self.assertGreater(wait.call_args_list[0].kwargs["timeout"], 6 * 300 + 750)
                     sleep.assert_not_called()
                     first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
+                core.assert_called_once_with("id")
+                core.reset_mock()
                 rollouts.assert_called_once_with("id", "sha")
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
@@ -465,7 +468,8 @@ class BootstrapTests(unittest.TestCase):
                 fresh.register_services("ours", "revision")
             self.assertNotIn(fresh.gitops.RUNNER, [c.args[0] for c in create.call_args_list])
 
-    def test_foreign_runner_stops_install_before_release_or_service_registration(self):
+    @patch.object(fresh, "install_core")
+    def test_foreign_runner_stops_install_before_release_or_service_registration(self, core):
         targets = [r["kind"].lower() + "/" + r["metadata"]["name"] for r in self.rows["apps"]]
         checked = []
 
@@ -481,13 +485,14 @@ class BootstrapTests(unittest.TestCase):
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
               patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,
               self.assertRaisesRegex(ValueError, "Unmanaged resource already exists: application/govbiz-evaluation-runner")):
-            fresh.install(self.rows, "ours", "manifest", "sha", "account")
+            fresh.install(self.rows, "ours", "sha", "account")
         self.assertEqual(checked, targets)
         start.assert_not_called()
         dispatch.assert_not_called()
         create.assert_not_called()
 
-    def test_retry_with_existing_application_never_requests_initial_release(self):
+    @patch.object(fresh, "install_core")
+    def test_retry_with_existing_application_never_requests_initial_release(self, core):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install_rollouts"),
@@ -504,12 +509,13 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "dispatch") as dispatch,
             patch.object(fresh, "ready", return_value=True),
         ):
-            fresh.install(self.rows, "id", "manifest", "sha", "account")
+            fresh.install(self.rows, "id", "sha", "account")
             prometheus.assert_called_once_with("id", "sha")
             platform.assert_called_once_with("sha", None)
             self.assertEqual(dispatch.call_args_list, [call("platform")])
 
-    def test_first_release_failure_leaves_services_unregistered(self):
+    @patch.object(fresh, "install_core")
+    def test_first_release_failure_leaves_services_unregistered(self, core):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install_rollouts"),
@@ -523,7 +529,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "ready", return_value=True),
             self.assertRaisesRegex(ValueError, "wrong release"),
         ):
-            fresh.install(self.rows, "id", "manifest", "sha", "account")
+            fresh.install(self.rows, "id", "sha", "account")
         self.assertCountEqual([call.args[0] for call in create.call_args_list], ["platform", "gateway"])
 
     def test_provision_prepares_cluster_before_dispatch(self):
@@ -544,8 +550,6 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "command", side_effect=command),
             patch.object(fresh.gitops.release, "aws", return_value={"Account": account}),
             patch.object(fresh, "check_source") as ci,
-            patch.object(fresh.subprocess, "check_output", return_value=b"manifest"),
-            patch.object(fresh, "ARGO_HASH", fresh.hashlib.sha256(b"manifest").hexdigest()),
             patch.object(fresh, "plan", return_value=self.rows) as plan,
             patch.object(fresh, "dispatch") as workflow,
             patch.object(fresh, "start_bootstrap") as start,
@@ -571,7 +575,7 @@ class BootstrapTests(unittest.TestCase):
         workflow.assert_not_called()
         start.assert_not_called()
         self.assertEqual(ci.call_args_list, [call(sha), call(sha)])
-        install.assert_called_once()
+        install.assert_called_once_with(self.rows, install.call_args.args[1], sha, account)
         rbac.assert_called_once_with(install.call_args.args[1], sha)
 
     def test_grafana_requires_owned_resources_and_both_revisions(self):
@@ -896,15 +900,15 @@ class FoundationTests(unittest.TestCase):
                 else:
                     create.assert_called_once_with("foundation", rows, "ours")
 
-    def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self):
+    @patch.object(fresh, "install_core")
+    def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self, core):
         repo = {"kind": "Secret", "metadata": {"namespace": "argocd"}}
         stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
         with (patch.object(fresh, "kube"), patch.object(fresh, "create_once") as create,
               patch.object(fresh, "sync_foundation", side_effect=TimeoutError),
               patch.object(fresh, "sync_release_rbac") as rbac, self.assertRaises(TimeoutError)):
-            fresh.install(stages, "ours", "argo", "sha", "account")
+            fresh.install(stages, "ours", "sha", "account")
         self.assertEqual(create.call_args_list, [
-            call({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, "ours"),
             call(repo, "ours")])
         rbac.assert_not_called()
 
@@ -927,12 +931,13 @@ class ReleaseRbacTests(unittest.TestCase):
                     create.assert_not_called()
                     verify.assert_called_once_with(required=True)
 
-    def test_rbac_failure_blocks_both_workflow_paths(self):
+    @patch.object(fresh, "install_core")
+    def test_rbac_failure_blocks_both_workflow_paths(self, core):
         with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
               patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,
               patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac", side_effect=TimeoutError), self.assertRaises(TimeoutError)):
-            fresh.install({"platform": [], "secrets": []}, "ours", "manifest", "sha", "account")
+            fresh.install({"platform": [], "secrets": []}, "ours", "sha", "account")
         start.assert_not_called()
         dispatch.assert_not_called()
         create.assert_not_called()

@@ -146,6 +146,11 @@ jobs:
         run: |
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
+      - name: Validate pinned Argo CD Core chart and separate dashboard inputs
+        run: |
+          git ls-files --error-unmatch official-charts/argo-cd/{chart.lock.yaml,argo-cd-10.9.6.tgz,eks/values.yaml} scripts/helm/plugins/govbiz-argocd-core/{plugin.yaml,core.py} tests/test_argocd_core.py >/dev/null
+          helm lint official-charts/argo-cd/*.tgz --strict -n argocd -f official-charts/argo-cd/eks/values.yaml
+          # The unittest discovery step runs Helm's client dry-run with the production post-renderer.
       - name: Build Argo CD registration resources for each environment
         run: |
           set -euo pipefail

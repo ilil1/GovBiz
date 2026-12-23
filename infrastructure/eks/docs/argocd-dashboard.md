@@ -2,7 +2,8 @@
 
 [자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/argocd/dashboard/argocd-dashboard.yaml)
 
-기존 Argo CD Core 3.5.3에 같은 버전의 `argocd-server`를 추가한다.
+[EKS 설치 도구](bootstrap.md)가 공식 Helm 차트로 설치한 Argo CD Core 3.5.3에 같은 버전의 `argocd-server`를 추가한다.
+Core 설치 시 차트 내장 서버를 제외하므로 서버와 접근 정책은 이 대시보드의 Kustomize 설정에서만 관리한다.
 동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
 로컬 kind의 Core 설치는 변경하지 않는다.

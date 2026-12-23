@@ -1,0 +1,172 @@
+# Core only. The Helm post-renderer excludes the separately deployed dashboard.
+crds:
+  install: true
+  keep: true
+global:
+  image:
+    tag: v3.5.3
+  networkPolicy:
+    create: false  # Use the four Core ingress policies below.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+repoServer:
+  automountServiceAccountToken: false
+controller:
+  metrics:
+    enabled: true
+configs:
+  secret:
+    annotations:
+      helm.sh/resource-policy: keep
+redisSecretInit:
+  enabled: false
+redis:
+  image:
+    repository: public.ecr.aws/docker/library/redis
+    tag: 8.2.3-alpine
+  serviceAccount:
+    create: true
+    name: argocd-redis
+    automountServiceAccountToken: true
+  automountServiceAccountToken: true
+  initContainers:
+    - name: secret-init
+      image: quay.io/argoproj/argocd:v3.5.3
+      imagePullPolicy: IfNotPresent
+      command: [argocd, admin, redis-initial-password]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+
+# From argoproj/argo-cd v3.5.3 core-install.yaml. Preserve Redis initialization
+# permissions and the ingress scope of all four workloads.
+extraObjects:
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: Role
+  metadata:
+    name: argocd-redis
+    namespace: argocd
+  rules:
+  - apiGroups:
+    - ''
+    resourceNames:
+    - argocd-redis
+    resources:
+    - secrets
+    verbs:
+    - get
+  - apiGroups:
+    - ''
+    resources:
+    - secrets
+    verbs:
+    - create
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: argocd-redis
+    namespace: argocd
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: Role
+    name: argocd-redis
+  subjects:
+  - kind: ServiceAccount
+    name: argocd-redis
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-application-controller-network-policy
+    namespace: argocd
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector: {}
+      ports:
+      - port: 8082
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-application-controller
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-applicationset-controller-network-policy
+    namespace: argocd
+  spec:
+    ingress:
+    - from:
+      - namespaceSelector: {}
+      ports:
+      - port: 7000
+        protocol: TCP
+      - port: 8080
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-applicationset-controller
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-redis-network-policy
+    namespace: argocd
+  spec:
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-server
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-repo-server
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-application-controller
+      ports:
+      - port: 6379
+        protocol: TCP
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-redis
+    policyTypes:
+    - Ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: argocd-repo-server-network-policy
+    namespace: argocd
+  spec:
+    ingress:
+    - from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-server
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-application-controller
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-notifications-controller
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: argocd-applicationset-controller
+      ports:
+      - port: 8081
+        protocol: TCP
+    - from:
+      - namespaceSelector: {}
+      ports:
+      - port: 8084
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: argocd-repo-server
+    policyTypes:
+    - Ingress

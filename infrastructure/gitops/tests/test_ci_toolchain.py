@@ -47,6 +47,9 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/eks/scripts/bootstrap.py",
+            "infrastructure/gitops/official-charts/argo-cd/eks/values.yaml",
+            "infrastructure/gitops/scripts/helm/plugins/govbiz-argocd-core/core.py",
+            "infrastructure/gitops/tests/test_argocd_core.py",
             "infrastructure/gitops/tests/test_eks_bootstrap.py",
             "infrastructure/gitops/tests/test_eks_parallel_release.py",
             "infrastructure/eks/scripts/platform_rollout.py",
@@ -79,6 +82,8 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
+            ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n argocd"),
+            ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd-core/{plugin.yaml,core.py} tests/test_argocd_core.py"),
             ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
             ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization tests/test_argocd_manifests.py tests/rendered_argo.py"),

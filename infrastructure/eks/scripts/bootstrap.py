@@ -17,6 +17,7 @@ import gitops
 from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
+from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
     ROLLOUTS_BRANCH, ROLLOUTS_PATH,
@@ -29,7 +30,9 @@ FOUNDATION_APP = "govbiz-eks-foundation"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
-ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
+ARGO_CHART = ROOT / "infrastructure/gitops/official-charts/argo-cd"
+HELM_PLUGINS = ROOT / "infrastructure/gitops/scripts/helm/plugins"
+CORE_RENDERER = "govbiz-argocd-core"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
 
@@ -130,10 +133,10 @@ def plan(config):
             "apps": registration_names(gitops.APPS.values())}
 
 
-def command(*args, data=None, timeout=90):
+def command(*args, data=None, timeout=90, env=None):
     # Avoid echoing manifests, environment or command stderr into logs.
     return subprocess.run(args, input=data, capture_output=True, check=True,
-                          cwd=ROOT, text=True, timeout=timeout).stdout.strip()
+                          cwd=ROOT, text=True, timeout=timeout, env=env).stdout.strip()
 
 
 def kube(*args, **kwargs):
@@ -645,15 +648,45 @@ def install_archive(installation, account):
             create_once(row, installation)
 
 
-def install(stages, installation, argo, sha, account):
+def core_chart_args():
+    lock = yaml.safe_load((ARGO_CHART / "chart.lock.yaml").read_text())
+    archive = ARGO_CHART / f"argo-cd-{lock['version']}.tgz"
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
+        raise ValueError("Unexpected Argo CD chart checksum")
+    return ("argocd", str(archive), "--namespace", "argocd",
+            "--values", str(ARGO_CHART / "eks/values.yaml"),
+            "--post-renderer", CORE_RENDERER,
+            "--post-renderer-args", str(HELM_PLUGINS / CORE_RENDERER / "core.py"))
+
+
+def core_helm_env():
+    # Scope the post-renderer to this Helm invocation and reuse bootstrap's PyYAML interpreter.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HELM_KUBE")}
+    return {**env, "HELM_PLUGINS": str(HELM_PLUGINS), "HELM_DRIVER": "secret",
+            "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]}
+
+
+def install_core(installation):
+    args = core_chart_args()
+    env = core_helm_env()
+    if command("helm", "version", "--template", "{{.Version}}", env=env) != HELM_VERSION:
+        raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD Core post-renderer")
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
-    print("Installing Argo CD Core", flush=True)
-    kube("-n", "argocd", "apply", "--server-side", "-f", "-", data=argo, timeout=240)
+    owner = "govbiz.io/bootstrap=" + installation
+    lookup = ("helm", "list", "-n", "argocd", "--filter", "^argocd$", "--short")
+    if command(*lookup, env=env) and command(*lookup, "--selector", owner, env=env) != "argocd":
+        raise ValueError("Refusing to replace a foreign Argo CD Helm release")
+    # No --take-ownership or force replacement of a non-Helm Core installation.
+    command("helm", "upgrade", "--install", *args, "--labels", owner,
+            "--server-side=true", "--wait", "--timeout", "5m", env=env, timeout=360)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
-         "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
-    kube("apply", "--server-side", "-f", str(ROOT / "infrastructure/gitops/argocd/argocd-config.yaml"))
+         "crd/applicationsets.argoproj.io", "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
+
+
+def install(stages, installation, sha, account):
+    install_core(installation)
     # Private repositories must be accessible before the first Argo sync.
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] == "argocd":
@@ -706,10 +739,6 @@ def provision(config, account):
         raise ValueError("Use clean, committed deployment files")
     sha = command("git", "rev-parse", "HEAD")
     check_source(sha)
-    argo = subprocess.check_output(["curl", "-fsSL", "--max-time", "90",
-                                    "https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml"])
-    if hashlib.sha256(argo).hexdigest() != ARGO_HASH:
-        raise ValueError("Unexpected Argo CD Core checksum")
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["KUBECONFIG"] = str(Path(tmp) / "config")
         command("aws", "eks", "update-kubeconfig", "--name", "govbiz-eks", "--region", "ap-southeast-2",
@@ -728,7 +757,7 @@ def provision(config, account):
         check_reliability_prerequisites(account)
         installed = core_installed(stages, installation)
         if not installed:
-            install(stages, installation, argo.decode(), sha, account)
+            install(stages, installation, sha, account)
         else:
             sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)

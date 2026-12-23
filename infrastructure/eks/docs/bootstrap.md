@@ -20,7 +20,7 @@
   GitHub의 `eks-production` 환경과 저장소 변수, webhook을 준비합니다. 새 클러스터에 기존 Application이나 DB를 먼저 설치하지 않습니다.
   `ilil1/GovBiz`의 최신 main에 필수 CI가 모두 통과한 뒤 `EKS_RELEASE_ENABLED=true`로 설정합니다.
 - 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../../gitops/scripts/requirements.txt),
-  kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
+  kubectl, Helm 4.3.0, AWS CLI, GitHub CLI와 Git을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
 - 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/prometheus/31.3.1`, Grafana에는 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
@@ -67,7 +67,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-2. 설치 도구가 `argocd` 네임스페이스와 체크섬을 확인한 Argo CD Core를 설치합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
+2. 설치 도구가 [공식 Helm 차트로 Argo CD Core를 설치](../../gitops/argocd/README.md#eks-최초-설치)합니다. 차트 체크섬과 릴리스 소유권을 확인하고 CRD 3개와 컨트롤러, 저장소 서버가 준비된 뒤 다음 단계로 진행합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
 3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
