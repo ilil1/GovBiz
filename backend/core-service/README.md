@@ -1647,3 +1647,12 @@ Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 
 ## EKS Core 배포 품질 측정
 
 EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수와 누적 처리 시간을 노출합니다. [Grafana](../../infrastructure/gitops/docs/grafana.md)에서 리비전별 평균 응답 시간과 지연율을 비교합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고하세요.
+
+## 독립 LLMOps 일별 통계 조회
+
+[일별 집계 API](src/main/kotlin/ai/govbiz/core/airequestmetrics/controller/DailyMetricsController.kt)는 AI Service가
+`GET /internal/v1/llmops/daily?day=YYYY-MM-DD`로 요청한 완료일의 요청·작업·사용량·보안 합계를 반환합니다.
+Core와 AI에 같은 전용 난수 `GOVBIZ_METRICS_TOKEN`을 설정하고 AI가 Bearer 방식으로 인증합니다.
+토큰 미설정, 32자 미만 또는 불일치 시 401, UTC 당일 이후 요청은 400입니다.
+공개 Gateway에 이 경로를 노출하지 않습니다. 회원별 비용, 이메일, 질문과 답변은 응답에 포함하지 않습니다.
+[AI 수집 설정](../ai-service/README.md#독립-llmops-saas-연결)을 참고하세요.

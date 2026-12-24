@@ -90,7 +90,7 @@ class SecurityMetricsMiddleware:
                         event.pop("content", None)
                         for key in ("source", "evidence", "answer_status"):
                             event["details"].pop(key, None)
-                    sender.enqueue(event)
+                    await asyncio.to_thread(sender.enqueue, event)
             await send(message)
 
         try:

@@ -42,6 +42,7 @@ services:
     image: ${CORE_API_IMAGE:?Set a release image built from backend/core-service}
     mem_limit: 2g
     environment:
+      GOVBIZ_METRICS_TOKEN: ${GOVBIZ_METRICS_TOKEN:-}
       JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60.0
       SERVER_FORWARD_HEADERS_STRATEGY: native
       # 기본 사설망 전체 신뢰를 쓰지 않고 이 Compose의 Nginx 한 주소만 신뢰한다.
@@ -146,7 +147,13 @@ services:
     <<: *runtime
     image: ${AI_SERVICE_IMAGE:?Set a release image built from backend/ai-service}
     mem_limit: 1g
+    volumes:
+      - saas-delivery:/var/lib/govbiz-saas
     environment:
+      GOVBIZ_METRICS_TOKEN: ${GOVBIZ_METRICS_TOKEN:-}
+      GOVBIZ_SAAS_DAILY: ${GOVBIZ_SAAS_DAILY:-false}
+      GOVBIZ_CORE_URL: ${GOVBIZ_CORE_URL:-}
+      GOVBIZ_SAAS_STATE_DIR: /var/lib/govbiz-saas
       GOVBIZ_SAAS_ENABLED: ${GOVBIZ_SAAS_ENABLED:-false}
       GOVBIZ_SAAS_URL: ${GOVBIZ_SAAS_URL:-}
       GOVBIZ_SAAS_REQUESTS: ${GOVBIZ_SAAS_REQUESTS:-false}
@@ -260,6 +267,7 @@ networks:
 
 # govbiz 개발 프로젝트와 분리된 named volume. Docker data-root는 EBS에 두고 별도 백업한다.
 volumes:
+  saas-delivery:
   elasticsearch-data:
   qdrant-data:
   redis-data:

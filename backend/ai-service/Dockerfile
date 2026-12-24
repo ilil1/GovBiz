@@ -85,6 +85,7 @@ COPY --from=builder --chown=govbiz:govbiz /workspace/backend/ai-service/app /app
 COPY --from=builder --chown=govbiz:govbiz /app/tokenizer-cache /app/tokenizer-cache
 COPY --from=komask /opt/komask /opt/komask
 
+RUN install -d -m 700 -o govbiz -g govbiz /var/lib/govbiz-saas
 USER govbiz:govbiz
 
 EXPOSE 8000

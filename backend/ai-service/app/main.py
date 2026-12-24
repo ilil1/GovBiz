@@ -7,7 +7,7 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from app import korean_pii
+from app import korean_pii, saas_metrics
 from app.ai_guardrails import create_guardrails
 from app.saas_traces import TraceSender, configured_sdk, enabled
 from app.ai_security import SecurityMetricsMiddleware, router as security_router
@@ -70,11 +70,15 @@ def create_app(
             await asyncio.to_thread(korean_pii.load_model)
             async with create_guardrails() as guardrails:
                 application.state.security_rails = guardrails
-                sdk = configured_sdk() if enabled("REQUESTS") else None
-                application.state.saas_requests = TraceSender(sdk) if sdk else None
+                sdk = configured_sdk()
+                application.state.saas_requests = TraceSender(sdk) if sdk and enabled("REQUESTS") else None
+                daily = asyncio.create_task(saas_metrics.schedule(sdk)) if sdk and enabled("DAILY") else None
                 try:
                     yield
                 finally:
+                    if daily:
+                        daily.cancel()
+                        await asyncio.gather(daily, return_exceptions=True)
                     if application.state.saas_requests:
                         await application.state.saas_requests.close()
                     application.state.saas_requests = None

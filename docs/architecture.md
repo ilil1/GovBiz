@@ -1731,3 +1731,12 @@ Core는 같은 요청의 이벤트에만 연결하고 관리자가 검토를 열
 ## EKS Core·AI 배포 품질 측정
 
 EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core는 `GET /internal/core-metrics`, AI는 `GET /internal/ai-metrics`에서 요청·오류·지연 건수와 누적 처리 시간을 제공합니다. [Grafana](../infrastructure/gitops/docs/grafana.md)는 Prometheus에서 리비전별 오류율·지연율과 평균 응답 시간을 조회합니다. 지연 기준은 Core 2초, AI는 요청 종류에 따라 25·45·65초입니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../infrastructure/eks/docs/reliability.md)를 참고하세요.
+
+## 독립 LLMOps 데이터 전송
+
+기존 Core 사용량 헤더와 Ops 수집은 유지합니다. 추가 수집을 켜면 AI Service는 요청과 모델 실행을
+[로컬 대기열](../backend/ai-service/app/saas_delivery.py)에 저장하고 Python SDK로 SaaS의
+`POST /api/v1/traces`에 전송합니다. SaaS 프로젝트 키와 이벤트 UUID로 재전송을 구분합니다.
+[일별 전송기](../backend/ai-service/app/saas_metrics.py)는 별도 인증으로 Core의 일별 집계를 조회하고
+`POST /api/v1/metrics`로 프로젝트·날짜별 집계를 교체합니다. SaaS는 Core DB에 직접 접속하지 않습니다.
+전송 상태는 AI의 로컬 SQLite에 저장합니다. [실행 설정과 재시도 범위](../backend/ai-service/README.md#독립-llmops-saas-연결)를 참고하세요.

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -184,7 +185,7 @@ class _MonitoredClient(DefaultAsyncHttpxClient):
             elapsed = int((time.monotonic() - start) * 1000)
             failed = response is None or not response.is_success
             usage = None if failed else response.extensions.get("govbiz_usage")
-            self.sender.submit("openai." + operation[1:].replace("/", "."), elapsed, failed, usage, response.status_code if response is not None else None)
+            await asyncio.to_thread(self.sender.submit, "openai." + operation[1:].replace("/", "."), elapsed, failed, usage, response.status_code if response is not None else None)
 
     async def aclose(self):
         try:

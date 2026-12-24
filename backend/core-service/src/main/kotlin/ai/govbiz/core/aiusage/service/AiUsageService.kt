@@ -15,6 +15,7 @@ import ai.govbiz.core.aiusage.domain.AiTraceCoverage
 import ai.govbiz.core.aiusage.domain.NewAiModelPrice
 import ai.govbiz.core.aiusage.repository.AiUsageRepository
 import ai.govbiz.core.aiusage.service.exception.AiModelPriceConflictException
+import ai.govbiz.core.aiusage.service.dto.DailyUsageResult
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDate
@@ -38,6 +39,16 @@ class AiUsageService(
     private val properties: AiCostProperties,
     @param:Qualifier("seoulClock") private val clock: Clock,
 ) {
+
+    // 회원별 사용 내역과 관리자 화면을 조회하지 않는 일별 집계 전용 경로.
+    @Transactional(readOnly = true)
+    fun dailyUsage(day: LocalDate) = DailyUsageResult(
+        repository.sumTotals(day, day, utc = true),
+        repository.comparison(day, day, properties.openaiProjectId, LocalDate.now(clock.withZone(ZoneOffset.UTC))).actualUsd,
+        repository.sumByFeature(day, day),
+        repository.sumByModel(day, day),
+        repository.traceCoverageByFeature(day, day),
+    )
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun record(operation: String, usages: List<AiModelUsage>, attribution: AiUsageAttribution?, traceId: String? = null) {

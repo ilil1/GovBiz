@@ -11,6 +11,11 @@ from app.openai_usage import OpenAIUsageMiddleware, _MonitoredClient, USAGE_HEAD
 from app.saas_traces import TraceSender, configured_sdk
 
 
+@pytest.fixture(autouse=True)
+def isolated_delivery(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOVBIZ_SAAS_STATE_DIR", str(tmp_path))
+
+
 def test_disabled_by_default_and_reject_insecure(monkeypatch):
     monkeypatch.delenv("GOVBIZ_SAAS_ENABLED", raising=False)
     monkeypatch.setenv("GOVBIZ_SAAS_API_KEY", "llm_test")
@@ -85,6 +90,8 @@ def test_sdk_http_and_existing_core_header(monkeypatch):
 
 def test_saas_error_does_not_change_model_response(caplog):
     class Down:
+        _url, _key = "https://example.invalid", "test"
+
         def trace(self, **kwargs):
             raise TimeoutError("sensitive details")
 
@@ -96,20 +103,27 @@ def test_saas_error_does_not_change_model_response(caplog):
 def test_slow_receiver_drops_overflow_without_blocking(caplog):
     release = threading.Event()
 
+    from app import saas_delivery
+    from unittest.mock import patch
+
     class Slow:
+        _url, _key = "https://example.invalid", "test"
+
         def trace(self, **event):
             release.wait(timeout=5)
             return event
 
-    sender = TraceSender(Slow())
-    try:
-        for _ in range(132):
-            sender.submit("openai.responses", 1, False, None)
-        assert "queue_full" in caplog.text
-        assert sender.pending.qsize() == 128
-    finally:
-        release.set()
-        asyncio.run(sender.close())
+    with patch.object(saas_delivery, "CAPACITY", 3):
+        sender = TraceSender(Slow())
+        try:
+            for _ in range(4):
+                sender.submit("openai.responses", 1, False, None)
+            assert "queue_full" in caplog.text
+            with saas_delivery.database() as db:
+                assert db.execute("SELECT count(*) FROM pending").fetchone()[0] == 3
+        finally:
+            release.set()
+            asyncio.run(sender.close())
 
 
 def test_factory_only_activates_for_explicit_configuration(monkeypatch):

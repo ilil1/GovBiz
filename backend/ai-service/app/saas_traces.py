@@ -5,12 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import queue
 import threading
 import uuid
 from contextvars import ContextVar
-from urllib.error import HTTPError
 
+from app import saas_delivery
 from app._vendor.llmops_sdk import LLMOps
 
 logger = logging.getLogger(__name__)
@@ -39,9 +38,15 @@ def enabled(name):
 class TraceSender:
     def __init__(self, sdk: LLMOps) -> None:
         self.sdk = sdk
-        self.pending = queue.Queue(maxsize=128)
+        self.wake = threading.Event()
+        self.target = saas_delivery.destination(sdk)
+        self.capture = enabled("CAPTURE_CONTENT")
         self.closed = threading.Event()
         self.worker = threading.Thread(target=self._send, name="govbiz-saas", daemon=True)
+        try:
+            saas_delivery.initialize()
+        except Exception as exc:
+            logger.warning("llmops_saas_storage_failed error=%s", type(exc).__name__)
         self.worker.start()
 
     def submit(self, operation, latency_ms, failed, usage, status=None):
@@ -72,26 +77,24 @@ class TraceSender:
         if self.closed.is_set():
             return
         try:
-            self.pending.put_nowait(data)
-        except queue.Full:
-            logger.warning("llmops_saas_dropped queue_full")
+            saas_delivery.enqueue(self.target, data)
+            self.wake.set()
+        except Exception as exc:
+            logger.warning("llmops_saas_dropped storage=%s", type(exc).__name__)
 
     def _send(self) -> None:
-        while not self.closed.is_set() or not self.pending.empty():
+        while True:
             try:
-                event = self.pending.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            try:
-                result = self.sdk.trace(**event)
-                if result.get("event_id") != event["event_id"]:
-                    logger.warning("llmops_saas_delivery_failed unexpected_receipt")
-            except HTTPError as error:
-                logger.warning("llmops_saas_delivery_failed http=%s", error.code)
-                error.close()
+                if saas_delivery.deliver(self.sdk, self.target, self.capture):
+                    continue
             except Exception as exc:
-                logger.warning("llmops_saas_delivery_failed error=%s", type(exc).__name__)
+                logger.warning("llmops_saas_storage_failed error=%s", type(exc).__name__)
+            if self.closed.is_set():
+                return
+            self.wake.wait(1)
+            self.wake.clear()
 
     async def close(self) -> None:
         self.closed.set()
+        self.wake.set()
         await asyncio.to_thread(self.worker.join, 2.5)

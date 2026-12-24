@@ -92,7 +92,13 @@ services:
       context: ..
       dockerfile: backend/ai-service/Dockerfile
     init: true
+    volumes:
+      - saas-delivery:/var/lib/govbiz-saas
     environment:
+      GOVBIZ_METRICS_TOKEN: ${GOVBIZ_METRICS_TOKEN:-}
+      GOVBIZ_SAAS_DAILY: ${GOVBIZ_SAAS_DAILY:-false}
+      GOVBIZ_CORE_URL: ${GOVBIZ_CORE_URL:-}
+      GOVBIZ_SAAS_STATE_DIR: /var/lib/govbiz-saas
       DOCUMENT_INTERNAL_TOKEN: ${DOCUMENT_INTERNAL_TOKEN:-}
       GOVBIZ_SAAS_ENABLED: ${GOVBIZ_SAAS_ENABLED:-false}
       GOVBIZ_SAAS_URL: ${GOVBIZ_SAAS_URL:-}
@@ -150,6 +156,7 @@ services:
       elasticsearch:
         condition: service_healthy
     environment:
+      GOVBIZ_METRICS_TOKEN: ${GOVBIZ_METRICS_TOKEN:-}
       ELASTICSEARCH_BASE_URL: http://elasticsearch:9200
       ELASTICSEARCH_INDEX_NAME: ${ELASTICSEARCH_INDEX_NAME:-govbiz-support-program-lexical-v2}
       ELASTICSEARCH_API_KEY: ${ELASTICSEARCH_API_KEY:-}
@@ -394,6 +401,7 @@ services:
       - "8004"
 
 volumes:
+  saas-delivery:
   elasticsearch-data:
   rabbitmq-data:
   redis-data:
