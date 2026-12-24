@@ -70,12 +70,14 @@ def deliver(sdk, target, capture):
         key, payload, attempts, created = row
         db.execute("UPDATE pending SET due=? WHERE target=? AND id=?", (now + 60, target, key))
     event = json.loads(payload)
+    blocked_excerpt = any("excerpt" in check for check in event.get("security", []))
     has_content = (
         "content" in event
-        or any("excerpt" in check for check in event.get("security", []))
+        or blocked_excerpt
         or {"source", "evidence", "member"}.intersection(event.get("details", {}))
     )
-    if now - created >= RETENTION or (not capture and has_content):
+    allow_excerpt = os.getenv("GOVBIZ_SAAS_CAPTURE_SECURITY_EXCERPTS", "").lower() == "true"
+    if now - created >= RETENTION or (not capture and has_content) or (blocked_excerpt and not allow_excerpt):
         logger.warning("llmops_saas_dropped expired_or_consent_removed")
     else:
         try:

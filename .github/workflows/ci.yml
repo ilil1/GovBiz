@@ -195,7 +195,11 @@ jobs:
       - name: Verify pinned KoMask model
         run: python -m app.komask_assets
 
-      - name: Test
+      - name: Test AI Service including masked GovBiz evidence delivery
+        env:
+          GOVBIZ_SAAS_STATE_DIR: ${{ runner.temp }}/govbiz-saas-test
+          GOVBIZ_SAAS_ENABLED: "false"
+          GOVBIZ_SAAS_CAPTURE_SECURITY_EXCERPTS: "false"
         run: uv run --locked --extra dev python -m pytest
 
       - name: Build package

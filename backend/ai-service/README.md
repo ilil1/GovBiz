@@ -1143,7 +1143,8 @@ GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다.
 | GOVBIZ_SAAS_URL | SaaS 루트 주소. HTTPS 필수, 동일 호스트의 루프백만 HTTP 허용 |
 | GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 키. 서버의 비밀 설정으로 주입 |
 | GOVBIZ_SAAS_REQUESTS | 기본 false. AI 내부 POST 요청과 OpenAI 호출을 요청 UUID로 연결하며 응답 코드, 단계별 지연, 캐시 입력량, 처리 등급, 존재하는 추적 ID 및 보안 검사 결과를 보냅니다. |
-| GOVBIZ_SAAS_CAPTURE_CONTENT | 기본 false. 요청 수집, 본문 허용 키와 동의가 모두 필요합니다. 공고 답변과 근거 및 입력·문서 차단 발췌를 마스킹해 전송합니다. 마스킹만으로 완전한 익명화를 보장하지 않습니다. |
+| GOVBIZ_SAAS_CAPTURE_CONTENT | 기본 false. 요청 수집, 본문 허용 키와 동의가 모두 필요합니다. 공고 근거 답변 경로에서 정상 처리한 질문·답변과 근거의 마스킹된 발췌를 전송합니다. |
+| GOVBIZ_SAAS_CAPTURE_SECURITY_EXCERPTS | 기본 false. 본문 수집과 함께 켤 때만 지시문 정책으로 차단한 입력·문서의 발췌를 전송합니다. |
 | GOVBIZ_SAAS_DAILY | 기본 false. true이면 AI가 완료된 날짜의 Core 집계를 자동 전송합니다. |
 | GOVBIZ_METRICS_TOKEN | Core와 AI에만 같은 32자 이상의 별도 난수 토큰을 주입합니다. SaaS 키와 구분합니다. |
 | GOVBIZ_CORE_URL | 로컬은 http://127.0.0.1:8080, 외부는 경로 없는 신뢰된 HTTPS 원점입니다. |
@@ -1174,6 +1175,14 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --po
 - [SQLite 전송 대기열](app/saas_delivery.py)에 저장한 후 별도 스레드가 전송합니다. SDK 제한 시간은 2초입니다. 네트워크 오류, 응답 ID 불일치, HTTP 408·425·429·5xx에는 같은 이벤트 ID로 2초부터 최대 1시간까지 간격을 두 배씩 늘려 재시도합니다. 전송 도중 종료된 건은 60초 후 다시 처리할 수 있습니다. SaaS는 같은 프로젝트와 ID의 동일 본문을 한 번만 저장합니다.
 - 주소·키별 한도는 4,096건입니다. 한도 초과, 저장소 장애, 재시도 대상이 아닌 HTTP 오류, 24시간 경과, 본문 동의 철회 시 일부 기록이 유실될 수 있습니다. 키 교체 후 이전 키의 대기 건은 새 프로젝트에 전송하지 않습니다. 마스킹된 발췌도 디스크에 남을 수 있으므로 접근을 제한하고 볼륨을 보존합니다. 과금과 정산은 기존 Core 기록을 사용합니다.
 - SDK는 독립 저장소의 `packages/python-sdk/llmops_sdk/__init__.py` 버전 0.4.0을 그대로 포함합니다. 공개 GovBiz CI에 비공개 저장소 인증이 필요 없습니다. SDK를 갱신할 때는 원본을 대조하고 CI의 wheel 해시와 [HTTP 계약 테스트](tests/test_saas_traces.py)를 함께 확인합니다.
+
+### 공고 문답을 운영 표본에서 평가 자료로 등록하기
+
+1. SaaS의 GovBiz 프로젝트에서 본문 수집을 허용한 별도 키를 발급합니다. 기존 키의 미전송 건을 먼저 확인합니다. 새 키는 서버의 `GOVBIZ_SAAS_API_KEY`에만 지정하고 `GOVBIZ_SAAS_ENABLED`, `GOVBIZ_SAAS_REQUESTS`, `GOVBIZ_SAAS_CAPTURE_CONTENT`를 true로 설정해 AI Service를 재시작합니다. 보안 발췌는 기본값으로 유지합니다.
+2. `POST /internal/v1/support-program-evidence/answers`에서 인용과 출력 검사를 통과한 응답을 대상으로 합니다. 본문은 SQLite 저장 전에 GovBiz에서 정규화하고 Presidio와 KoMask로 가립니다. 발췌 후 개인정보가 다시 탐지되거나 처리가 실패하면 본문과 근거 전체를 생략하고 실행 정보만 보냅니다. 마스킹이 완전한 익명화를 보장하지는 않습니다.
+3. [수집 코드](app/ai_security.py)는 질문 500자, 답변 4,000자, 근거 조각당 1,800자까지 발췌합니다. 근거는 최대 5개이며 원래 순서의 번호를 사용합니다. 출처에는 문서 ID의 SHA-256만 담습니다. 마스킹과 길이 제한으로 판단이 어려우면 검토를 보류합니다.
+4. SaaS의 **운영 표본 품질**에서 답변과 인용 근거를 대조해 판정을 저장합니다. **회귀 평가 초안으로 가져오기**에서 기준 답변을 확인하고 **평가 자료 관리**에서 필수 인용 번호를 검토한 뒤 게시합니다. 실제 인용과 필수 인용이 다르면 초안을 수정·저장한 뒤 게시합니다.
+5. 수집을 중지할 때는 본문 설정을 false로 변경하고 AI Service를 재시작합니다. 이미 게시한 평가 자료는 별도로 관리합니다. [연동 테스트](tests/test_saas_evidence.py)는 가상 공고와 고정 답변으로 외부 모델 호출 없이 HTTP 전송을 확인합니다.
 
 ### Core 일별 지표 내보내기
 

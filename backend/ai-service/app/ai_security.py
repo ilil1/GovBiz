@@ -322,9 +322,10 @@ async def inspect_text(value: object, stage: Stage, *, kinds: set[str] | None = 
             _record(stage, "personal", presidio=True, kinds={hit.entity_type for hit in hits})
     allowed = await ai_guardrails.allows_text(text, output=stage == "output") if text else True
     event = request_event.get()
-    if not allowed and event is not None and enabled("CAPTURE_CONTENT") and stage in ("input","document"):
+    if (not allowed and event is not None and enabled("CAPTURE_CONTENT")
+            and enabled("CAPTURE_SECURITY_EXCERPTS") and stage in ("input", "document")):
         try:
-            excerpt = await asyncio.to_thread(_excerpt, text.replace("\0", " "), 400)
+            excerpt = await asyncio.to_thread(_saas_excerpt, text.replace("\0", " "), 400)
             if excerpt:
                 event["_excerpt"] = excerpt
         except Exception:
@@ -374,6 +375,15 @@ def security_summary():
         )}}
 
 
+def _saas_excerpt(value: str, limit: int) -> str:
+    # 보이지 않는 구분자가 연락처 인식을 방해하지 않도록 전송용 복사본만 정규화한다.
+    text = "".join(c for c in value if unicodedata.category(c) != "Cf")
+    text = _excerpt(text, limit)
+    if not text or ai_guardrails.personal_data(text, source="tool"):
+        raise ValueError("unsafe SaaS excerpt")
+    return text
+
+
 async def capture_evidence(payload, result):
     event = request_event.get()
     if event is None or not enabled("CAPTURE_CONTENT"):
@@ -381,8 +391,8 @@ async def capture_evidence(payload, result):
 
     def masked():
         chunks = payload.chunks
-        evidence = "\n".join(f"[{i}] {_excerpt(c.text, 1800)}" for i, c in enumerate(chunks, 1))
-        content = dict(question=_excerpt(payload.question, 500), answer=_excerpt(result.answer, 4000),
+        evidence = "\n".join(f"[{i}] {_saas_excerpt(c.text, 1800)}" for i, c in enumerate(chunks, 1))
+        content = dict(question=_saas_excerpt(payload.question, 500), answer=_saas_excerpt(result.answer, 4000),
                        cited=[i for i, c in enumerate(chunks, 1) if c.id in result.citation_chunk_ids])
         return content, dict(source=sha256(chunks[0].document_id.encode()).hexdigest(),
                              evidence=evidence, answer_status="answered" if result.citation_chunk_ids else "withheld")
