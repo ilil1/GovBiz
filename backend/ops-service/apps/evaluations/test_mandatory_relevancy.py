@@ -95,6 +95,7 @@ class MandatoryRelevancyTests(SimpleTestCase):
         request_id = uuid4()
         config = {"model": "gpt-6-luna", "faithfulness_enabled": True}
         existing = SimpleNamespace(
+            experiment_id=None,
             requested_by_id=1,
             dataset_id="dataset",
             candidate_capture_id="candidate",

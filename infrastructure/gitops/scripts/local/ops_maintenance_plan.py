@@ -15,9 +15,9 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.backup.scripts import ops_db_snapshot as database
-from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 from infrastructure.gitops.scripts.local import ops_runtime
 from infrastructure.gitops.scripts.local.fork_cluster import locked
+from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 
 
 def require_quiet(preflight):

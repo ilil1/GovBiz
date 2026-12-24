@@ -49,6 +49,15 @@ else
 fi
 images=("$LAB_IMAGE")
 cleanup() {
+  if [[ $? -ne 0 ]]; then
+    # Capture only status fields, never Pod specs, logs or Secret values.
+    {
+      kubectl --request-timeout=10s get pods -A || true
+      kubectl --request-timeout=10s -n argocd get applications -o 'custom-columns=APP:.metadata.name,SYNC:.status.sync.status,REVISION:.status.sync.revision,HEALTH:.status.health.status,OPERATION:.status.operationState.phase,CONDITION:.status.conditions[*].type' || true
+      kubectl --request-timeout=10s -n govbiz-msa get rollouts,analysisruns || true
+      kubectl --request-timeout=10s get events -A --field-selector type=Warning -o 'custom-columns=RESOURCE:.involvedObject.name,REASON:.reason,COUNT:.count' || true
+    } | tee "$LAB_ROOT/status.txt" || true
+  fi
   kind delete cluster --name "$LAB_NAME" --kubeconfig "$KUBECONFIG"
   docker image rm "${images[@]}"
 }

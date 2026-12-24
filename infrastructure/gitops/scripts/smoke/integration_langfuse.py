@@ -3,6 +3,7 @@
 import json
 import re
 import secrets
+import subprocess
 
 from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.smoke.smoke_ops_bridge import execute
@@ -84,7 +85,25 @@ def install(kube, namespace, runner, helm):
             create(row)
 
     def ready(resource):
-        execute(nk + ["rollout", "status", resource, "--timeout=300s"], timeout=330)
+        # Cold image pulls and the first schema migrations share the rollout deadline.
+        seconds = 600 if resource.startswith("deployment/") else 300
+        try:
+            execute(nk + ["rollout", "status", resource, f"--timeout={seconds}s"], timeout=seconds + 30)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            # Only emit status codes from the disposable namespace. Never log credentials.
+            for args in (
+                ["pods", "-o", "custom-columns=POD:.metadata.name,PHASE:.status.phase,"
+                 "WAITING:.status.containerStatuses[*].state.waiting.reason,"
+                 "LAST:.status.containerStatuses[*].lastState.terminated.reason,"
+                 "RESTARTS:.status.containerStatuses[*].restartCount"],
+                ["events", "--field-selector=type=Warning", "-o",
+                 "custom-columns=RESOURCE:.involvedObject.name,REASON:.reason,COUNT:.count"],
+            ):
+                try:
+                    print(execute(nk + ["get", *args], timeout=10), flush=True)
+                except subprocess.SubprocessError:
+                    print("Langfuse status unavailable", flush=True)
+            raise
 
     for name in sorted(STORES):
         ready("statefulset/" + name)

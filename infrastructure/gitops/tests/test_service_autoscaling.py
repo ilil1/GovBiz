@@ -31,19 +31,24 @@ class ServiceAutoscalingTests(unittest.TestCase):
         self.assertEqual({r["metadata"]["name"] for r in rows if r["kind"] == "HorizontalPodAutoscaler"},
                          {"ai-service", "core-service"})
         for service in ("ai-service", "core-service"):
-            deployment = next(r for r in rows if r["kind"] == "Deployment" and r["metadata"]["name"] == service)
-            self.assertNotIn("replicas", deployment["spec"])
+            resources = {r["kind"]: r for r in rows if r["metadata"]["name"] == service}
+            self.assertNotIn("Deployment", resources)
+            self.assertNotIn("replicas", resources["Rollout"]["spec"])
+            self.assertEqual(resources["HorizontalPodAutoscaler"]["spec"]["scaleTargetRef"],
+                             {"apiVersion": "argoproj.io/v1alpha1", "kind": "Rollout", "name": service})
 
     def test_rendered_hpa_target_and_manual_replica_drift_are_rejected(self):
         original = eks("ai-service")
         settings = {"enabled": True, "minReplicas": 2, "maxReplicas": 3, "targetCPUUtilizationPercentage": 60}
         self.assertEqual(policy_errors("ai-service", original, autoscaling=settings, eks=True), [])
-        for drift in ("target", "bounds", "replicas", "cpu", "hpa-missing"):
+        for drift in ("target", "kind", "bounds", "replicas", "cpu", "hpa-missing"):
             objects = copy.deepcopy(original)
-            deployment = next(item for item in objects if item["kind"] == "Deployment")
+            deployment = next(item for item in objects if item["kind"] == "Rollout")
             hpa = next(item for item in objects if item["kind"] == "HorizontalPodAutoscaler")
             if drift == "target":
                 hpa["spec"]["scaleTargetRef"]["name"] = "ops-service"
+            elif drift == "kind":
+                hpa["spec"]["scaleTargetRef"].update(kind="Deployment", apiVersion="apps/v1")
             elif drift == "bounds":
                 hpa["spec"]["maxReplicas"] = 10
             elif drift == "replicas":

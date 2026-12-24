@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -76,6 +77,36 @@ class CoreCanaryTests(unittest.TestCase):
         with patch.object(lab, "kube", return_value=json.dumps({"items": items})):
             self.assertEqual(lab.image_ids(), {"stable"})
 
+    def test_single_service_drill_uses_real_rollback_call_contract(self):
+        for service in ("core-service", "ai-service"):
+            with self.subTest(service=service), tempfile.TemporaryDirectory() as tmp:
+                failed = {"selection": {"deploy": [service], "baselines": {service: "base"}},
+                          "gitopsRevision": "failed", "images": {service: "new"},
+                          "tag": lab.gitops.release_tag(2, 1), "sourceSha": "source"}
+                previous = {"images": {service: "old"}, "case": "baseline", "sourceSha": "source"}
+                restored = {"tag": lab.gitops.release_tag(2, 2), "gitopsRevision": "restored"}
+                latest = {service: ((2, 1), "failed")}
+
+                def publish(record, names, before_push):
+                    before_push(names)
+                    self.assertEqual(record, restored)
+                    latest[service] = ((2, 2), "restored")
+
+                with (patch.dict(os.environ, LAB_NAME="govbiz-proof-fixture"),
+                      patch.multiple(lab, SERVICE=service, APP=lab.gitops.APPS[service], WORK=Path(tmp),
+                                     IMAGE="old", AI_MODE=service == "ai-service",
+                                     publish=publish, check_failed=lambda *a, **kw: True),
+                      patch.object(lab, "run", return_value="source"),
+                      patch.object(lab, "git", return_value=""),
+                      patch.object(lab, "healthy", return_value=True),
+                      patch.object(lab, "commit", return_value=restored) as commit,
+                      patch.object(lab, "app", return_value={"spec": {"project": lab.gitops.APPS[service],
+                                                                       "source": {"repoURL": lab.URL}}}),
+                      patch.object(lab.gitops, "latest_services", return_value=latest),
+                      patch.object(lab.gitops, "read_release_record", return_value=previous)):
+                    self.assertEqual(lab.recover(failed, 2)["state"], "verified")
+                    commit.assert_called_once_with("baseline", 2, "failed", previous="base")
+
     def test_ci_and_cleanup(self):
         script = LAB / "run.sh"
         subprocess.run(["bash", "-n", script], check=True)
@@ -83,4 +114,6 @@ class CoreCanaryTests(unittest.TestCase):
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertIn(str(script.relative_to(ROOT)), str(workflow["jobs"]))
         self.assertIn("trap cleanup EXIT", script.read_text())
+        self.assertIn("status.txt", workflow["jobs"]["kind-canary"]["steps"][-1]["with"]["path"])
+        self.assertLess(script.read_text().index('tee "$LAB_ROOT/status.txt"'), script.read_text().index("kind delete"))
         self.assertIn('KUBECONFIG="$LAB_ROOT/kubeconfig"', script.read_text())

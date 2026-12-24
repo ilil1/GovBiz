@@ -744,6 +744,8 @@ class PublishedBootstrapTests(unittest.TestCase):
                 cluster, "elasticsearch_image", return_value="elasticsearch:fixture"
             ),
             patch.object(cluster, "apply"),
+            patch.object(cluster, "qdrant_binding", return_value=("existing-pvc", "existing-uid")) as binding,
+            patch.object(cluster, "verify_qdrant_binding") as verify_binding,
             patch.object(cluster, "run", side_effect=execute),
             patch(
                 "infrastructure.gitops.scripts.local.ops_migration.run_migration",
@@ -754,6 +756,8 @@ class PublishedBootstrapTests(unittest.TestCase):
             (state / "kubeconfig").write_text("fixture")
             cluster._up(args, state, settings)
             baseline = json.loads((state / "baseline.json").read_text())
+        binding.assert_called_once()
+        verify_binding.assert_called_once_with(binding.call_args.args[0], binding.return_value)
         self.assertEqual(events, ["migration", *bundle.SERVICES])
         self.assertEqual(baseline["release"], record)
         self.assertEqual(baseline["images"], record["images"])

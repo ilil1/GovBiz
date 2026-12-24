@@ -264,7 +264,8 @@ def recover(record, number):
         run("docker", "exec", os.environ["LAB_NAME"] + "-control-plane", "crictl", "inspecti", IMAGE)
         return previous
 
-    def restore(name, failed, previous, tag, images, recovery):
+    def restore(name, failed, previous, tag, images, recovery, *, existing=None):
+        gitops.release.require(existing is None, "Unexpected joint recovery checkpoint in a single-service drill")
         gitops.release.require(images == previous["images"], "Incorrect recovery image")
         restored = commit(previous["case"], number, failed["gitopsRevision"], previous=base)
         gitops.release.require(restored["tag"] == tag and not git("diff", base, "HEAD", "--", "app"),

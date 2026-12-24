@@ -24,6 +24,7 @@ def test_assets_are_pinned_and_missing_or_modified_data_is_rejected(tmp_path, mo
     "서울시 강남구에서 지원합니다.", "서울경제진흥원에서 운영합니다.",
     "신청자 이름을 어디에 적나요?", "공고 번호 123456789012입니다.",
     "행사장: 서울시 강남구 가상로 55",
+    "부울경 지역 제조업 지원사업", "예창패 같은 거 찾아줘",
 ])
 def test_public_context(text):
     assert not personal_data(text)
@@ -38,6 +39,11 @@ def test_public_context(text):
 def test_cost_sharing_is_not_a_person(text):
     assert not personal_data(text)
     assert sanitize(text) == text
+
+
+@pytest.mark.parametrize("term", ["부울경", "예창패"])
+def test_search_terms_with_person_hint_are_masked(term):
+    assert mask_tool_text(f"담당자 {term} 님", compact=False) == "담당자 [이름] 님"
 
 
 def test_cost_sharing_preserves_person_context_and_other_names():

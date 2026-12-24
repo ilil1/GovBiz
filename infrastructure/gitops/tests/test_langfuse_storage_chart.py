@@ -36,7 +36,9 @@ class LangfuseStorageChartTests(unittest.TestCase):
                 self.assertIn("fsGroup", pod["securityContext"])
         for row in self.docs:
             if row["kind"] == "Deployment":
-                keys = {e["name"] for e in row["spec"]["template"]["spec"]["containers"][0]["env"]}
+                env = row["spec"]["template"]["spec"]["containers"][0]["env"]
+                self.assertEqual([e["value"] for e in env if e["name"] == "REDIS_PORT"], ["6379"])
+                keys = {e["name"] for e in env}
                 self.assertEqual("LANGFUSE_INIT_USER_PASSWORD" in keys, row["metadata"]["name"] == "langfuse-web")
 
     def test_storage_then_bucket_then_apps(self):

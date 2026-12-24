@@ -52,6 +52,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("IDENTIFIED BY '" + password + "'", commands[0])
         self.assertFalse(any(call.args[0] == "patch" for call in kube.call_args_list))
 
+    def test_recovery_uses_the_same_tcp_connection_as_the_probe(self):
+        with patch.object(recovery.lab, "kube") as kube, patch.object(recovery.lab, "pod") as pod, \
+                patch.object(recovery.lab, "apply"), patch.object(recovery.lab, "runtime_secret"):
+            recovery.setup()
+            for index, name in enumerate((recovery.SOURCE, recovery.TARGET)):
+                probe = pod.call_args_list[index].kwargs["readinessProbe"]["exec"]["command"][-1]
+                self.assertIn("SELECT 1", probe)
+                recovery.sql(name, "SELECT 1")
+                for command in (probe, kube.call_args.args[-1]):
+                    self.assertIn("--protocol=TCP -h127.0.0.1 -uroot", command)
+
     def test_database_scope(self):
         with patch.object(recovery.lab, "kube") as kube, self.assertRaises(RuntimeError):
             recovery.sql("external", "SELECT 1")
@@ -71,4 +82,5 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn('["canary","recovery"]', job["strategy"]["matrix"]["mode"])
         files = job["steps"][-1]["with"]["path"].splitlines()
         self.assertEqual({line.split("/")[-1] for line in files},
-                         {"good.json", "slow.json", "error.json", "pitr.json", "pod-recovery.json", "route-recovery.json"})
+                         {"good.json", "slow.json", "error.json", "pitr.json", "pod-recovery.json", "route-recovery.json",
+                          "status.txt"})

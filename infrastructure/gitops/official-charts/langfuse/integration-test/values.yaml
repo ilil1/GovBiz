@@ -1,7 +1,13 @@
 # Disposable kind only. The evaluation test binds the runner namespace before creation.
 fullnameOverride: langfuse
 langfuse:
+  # Override the redis Service link (tcp://...) with the numeric port Langfuse expects.
+  additionalEnv:
+    - {name: REDIS_PORT, value: "6379"}
   web:
+    # First boot runs Postgres and ClickHouse migrations before serving HTTP.
+    livenessProbe:
+      initialDelaySeconds: 120
     pod:
       additionalEnv:
         - {name: LANGFUSE_INIT_ORG_ID, value: govbiz-test}

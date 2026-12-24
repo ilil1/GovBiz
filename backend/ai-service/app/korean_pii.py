@@ -136,9 +136,13 @@ class KoreanPiiRecognizer(EntityRecognizer):
                         if value[-1] in ("이은" if has_final_consonant else "가는"):
                             hit.end -= 1
                 elif not _PERSON_HINT.search(context):
-                    # 사람을 지칭하는 단서가 없고 비용 문맥이 명확한 '자부담'만 제외한다.
+                    # 사람을 지칭하는 단서가 없을 때만 지원사업 검색 용어를 구분한다.
                     if not _PERSON_SUFFIX.match(suffix):
                         if len(value) != 3:
+                            continue
+                        if value == "부울경" and re.match(r"\s*지역", suffix):
+                            continue
+                        if value == "예창패" and re.match(r"\s*같은\s*거\s*찾", suffix):
                             continue
                         if value == "자부담" and (_FUNDING_PREFIX.search(context) or _COST_DETAIL.match(suffix)):
                             continue

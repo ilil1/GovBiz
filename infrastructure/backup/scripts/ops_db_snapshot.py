@@ -22,7 +22,6 @@ from uuid import uuid4
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 from infrastructure.gitops.scripts.local.fork_cluster import (
     REPOSITORY_ROOT,
     STATE,
@@ -30,6 +29,7 @@ from infrastructure.gitops.scripts.local.fork_cluster import (
     load_settings,
     require_dev,
 )
+from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 from infrastructure.gitops.scripts.local.ops_runtime import BRIDGE, PROFILE, read_connection
 
 sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/llmops/backup"))

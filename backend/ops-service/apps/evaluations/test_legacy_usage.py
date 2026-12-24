@@ -682,7 +682,10 @@ class LegacyMigrationTests(TransactionTestCase):
             )
             before = apps.get_model("evaluations", "EvaluationRun").objects.values().get()
             MigrationExecutor(connection).migrate(latest)
-            self.assertEqual(EvaluationRun.objects.filter(pk=run.pk).values().get(), before)
+            self.assertEqual(
+                EvaluationRun.objects.filter(pk=run.pk).values().get(),
+                {**before, "experiment_id": None},
+            )
             self.assertEqual(EvaluationBudget.objects.get().allocated_calls, 0)
             self.assertFalse(EvaluationLegacyUsage.objects.exists())
         finally:

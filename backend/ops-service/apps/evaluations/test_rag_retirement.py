@@ -123,6 +123,7 @@ class RagRetirementTests(SimpleTestCase):
         user = SimpleNamespace(pk=1)
         request_id = uuid4()
         run = SimpleNamespace(
+            experiment_id=None,
             requested_by_id=1,
             dataset_id="old-rag",
             candidate_capture_id="candidate",

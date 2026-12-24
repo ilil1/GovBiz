@@ -58,6 +58,7 @@ class DormantStatusTests(unittest.TestCase):
         }
         self.report_path.write_text(json.dumps(self.report), encoding="utf-8")
         self.plan = {
+            "repository": self.fork.repository,
             "sourceSha": "a" * 40,
             "settings": self.values,
             "resources": release.argo_plan(self.fork, "a" * 40, self.values),

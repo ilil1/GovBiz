@@ -31,11 +31,9 @@ class StorageRolloutTests(unittest.TestCase):
             app["metadata"]["annotations"] = copy.deepcopy(
                 expected["metadata"]["annotations"]
             )
-            source = app["spec"]["source"]
-            app["status"]["sync"]["comparedTo"]["source"] = copy.deepcopy(source)
-            app["status"]["operationState"]["syncResult"]["source"] = copy.deepcopy(
-                source
-            )
+            key = "sources" if "sources" in app["spec"] else "source"
+            for target in (app["status"]["sync"]["comparedTo"], app["status"]["operationState"]["syncResult"]):
+                target[key] = copy.deepcopy(app["spec"][key])
         self.slices = []
         for index, name in enumerate(start.COMPONENTS):
             deploy = self.resource("Deployment", name)
@@ -157,7 +155,7 @@ class StorageRolloutTests(unittest.TestCase):
                     "addressType": "IPv4",
                     "ports": [
                         {
-                            "name": "http",
+                            "name": service["spec"]["ports"][0]["name"],
                             "protocol": "TCP",
                             "port": 4200,
                         }
@@ -271,17 +269,13 @@ class StorageRolloutTests(unittest.TestCase):
             ),
             lambda a: a["status"]["operationState"].update(phase="Running"),
             lambda a: a["status"]["sync"].update(status="OutOfSync"),
-            lambda a: a["status"]["operationState"]["syncResult"].update(
-                revision="b" * 40
-            ),
-            lambda a: a["status"]["operationState"]["syncResult"]["source"]["kustomize"]["replicas"][0].update(count=0),
+            lambda a: a["status"]["operationState"]["syncResult"]["revisions"].__setitem__(-1, "b" * 40),
+            lambda a: a["status"]["operationState"]["syncResult"]["sources"][0]["helm"]["valuesObject"][
+                "server"
+            ].update(replicaCount=0),
         ):
             self.apps = copy.deepcopy(original)
-            app = next(
-                a
-                for a in self.apps
-                if a["spec"]["source"]["kustomize"]["replicas"][0]["name"] == "prefect"
-            )
+            app = next(a for a in self.apps if release.component(a) == "prefect")
             mutate(app)
             with self.subTest(mutation=mutate), self.assertRaises(ValueError):
                 self.observe()

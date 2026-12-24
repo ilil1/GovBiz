@@ -25,6 +25,9 @@ class IntegrationLangfuseTests(unittest.TestCase):
                 rows[kind, name] = row
                 events.append(name)
             elif "rollout" in command:
+                seconds = 600 if command[-2].startswith("deployment/") else 300
+                self.assertEqual(command[-1], f"--timeout={seconds}s")
+                self.assertEqual(kwargs["timeout"], seconds + 30)
                 events.append(command[-2])
             elif "wait" in command:
                 events.append("bucket-ready")
@@ -37,6 +40,11 @@ class IntegrationLangfuseTests(unittest.TestCase):
             self.assertTrue(any("emptyDir" in volume for volume in pod["volumes"]))
         self.assertLess(events.index("bucket-ready"), events.index("deployment/langfuse-web"))
         self.assertLess(events.index("deployment/langfuse-web"), events.index("deployment/langfuse-worker"))
+        for component in ("langfuse-web", "langfuse-worker"):
+            pod = rows["Deployment", component]["spec"]["template"]["spec"]
+            port = rows["Service", "redis"]["spec"]["ports"][0]["port"]
+            self.assertEqual([entry["value"] for entry in pod["containers"][0]["env"]
+                              if entry["name"] == "REDIS_PORT"], [str(port)])
         web = rows["Deployment", "langfuse-web"]
         self.assertTrue(web["metadata"]["labels"]["helm.sh/chart"].startswith("langfuse-"))
         self.assertEqual(rows["Service", "langfuse-web"]["spec"]["ports"][0]["port"], 3000)
@@ -75,6 +83,27 @@ class IntegrationLangfuseTests(unittest.TestCase):
 
         with patch.object(fixture, "execute", side_effect=run), self.assertRaises(subprocess.TimeoutExpired):
             fixture.install(KUBE, NS, KEYS, "helm")
+
+    def test_rollout_timeout_reports_only_status_and_preserves_failure(self):
+        failure = subprocess.TimeoutExpired(["kubectl", "rollout"], 300)
+        queries = []
+
+        def run(command, **kwargs):
+            if "deployment/langfuse-web" in command:
+                raise failure
+            if "get" in command:
+                queries.append(command)
+                if "events" in command:
+                    raise subprocess.TimeoutExpired(command, 10)
+                return "CrashLoopBackOff"
+
+        with patch.object(fixture, "execute", side_effect=run), patch("builtins.print") as output:
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                fixture.install(KUBE, NS, KEYS, "helm")
+        self.assertIs(caught.exception, failure)
+        self.assertEqual([c[c.index("get") + 1] for c in queries], ["pods", "events"])
+        self.assertTrue(all("custom-columns=" in c[-1] for c in queries))
+        output.assert_any_call("CrashLoopBackOff", flush=True)
 
     def test_authentication_requires_explicit_success(self):
         with patch.object(fixture, "execute", return_value="BLOCKED") as run:

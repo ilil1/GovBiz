@@ -41,7 +41,7 @@ def elapsed(start):
 def sql(pod, statement):
     require(pod in (SOURCE, TARGET), "Invalid lab database")
     return lab.kube("exec", "-i", pod, "--", "sh", "-ec",
-                    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --default-character-set=utf8mb4 -BN govbiz_core',
+                    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -uroot --default-character-set=utf8mb4 -BN govbiz_core',
                     data=statement.encode())
 
 
@@ -58,7 +58,11 @@ def setup():
                          "name": "drill-admin", "key": "root"}}},
                      {"name": "MYSQL_PASSWORD", "valueFrom": {"secretKeyRef": {
                          "name": "core-runtime", "key": "SPRING_DATASOURCE_PASSWORD"}}}],
-                readinessProbe={"tcpSocket": {"port": 3306}, "periodSeconds": 2})
+                readinessProbe={
+                    "exec": {"command": ["sh", "-ec", 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" '
+                                         'mysql --protocol=TCP -h127.0.0.1 -uroot -BN govbiz_core -e "SELECT 1"']},
+                    "periodSeconds": 5, "timeoutSeconds": 4,
+                })
     lab.pod("observer", "python:3.12-alpine", 9091, command=["sleep", "3600"])
     lab.pod("redis", "redis:7.4", 6379)
     lab.kube("wait", "--for=condition=Ready", "pod/observer", "pod/redis", "pod/" + SOURCE,
@@ -95,7 +99,7 @@ def coordinates(dump):
 
 def replica():
     lines = lab.kube("exec", TARGET, "--", "sh", "-ec",
-                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -E -e "SHOW REPLICA STATUS"').splitlines()
+                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=TCP -h127.0.0.1 -uroot -E -e "SHOW REPLICA STATUS"').splitlines()
     return dict(line.strip().split(": ", 1) for line in lines if ": " in line.strip())
 
 
@@ -122,7 +126,7 @@ def restore():
     sql(SOURCE, f"CREATE USER 'drill'@'%' IDENTIFIED BY '{password}'; GRANT REPLICATION SLAVE ON *.* TO 'drill'@'%';")
     insert(1)
     dump = lab.kube("exec", SOURCE, "--", "sh", "-ec",
-                    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --single-transaction --source-data=2 '
+                    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --protocol=TCP -h127.0.0.1 -uroot --single-transaction --source-data=2 '
                     '--set-gtid-purged=OFF --hex-blob --default-character-set=utf8mb4 govbiz_core')
     file, start = coordinates(dump)
     sql(TARGET, f"""CHANGE REPLICATION SOURCE TO SOURCE_HOST='{SOURCE}', SOURCE_USER='drill',

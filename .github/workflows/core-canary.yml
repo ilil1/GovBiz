@@ -84,5 +84,6 @@ jobs:
             ${{ steps.lab.outputs.results }}/pitr.json
             ${{ steps.lab.outputs.results }}/pod-recovery.json
             ${{ steps.lab.outputs.results }}/route-recovery.json
-          if-no-files-found: error
+            ${{ steps.lab.outputs.results }}/status.txt
+          if-no-files-found: ${{ steps.lab.outcome == 'success' && 'error' || 'warn' }}
           retention-days: 14

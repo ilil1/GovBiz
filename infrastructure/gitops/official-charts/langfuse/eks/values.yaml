@@ -1,6 +1,9 @@
 # eks · langfuse
 fullnameOverride: langfuse
 langfuse:
+  # Override the redis Service link (tcp://...) with the numeric port Langfuse expects.
+  additionalEnv:
+    - {name: REDIS_PORT, value: "6379"}
   web:
     pod:
       additionalEnv:

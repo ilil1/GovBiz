@@ -192,6 +192,8 @@ class RetiredBudgetTests(TransactionTestCase):
                 "evaluations_evaluationjudgeresume", connection.introspection.table_names()
             )
             self.assertEqual(snapshot(executor.loader.project_state(new_step).apps), before)
+            # Reporting uses the current ORM, after the historical snapshot checks.
+            MigrationExecutor(connection).migrate(latest)
             self.assertTrue(
                 correct_usage(run_id=source.pk, sequence=0, apply=True, **correction)["replayed"]
             )

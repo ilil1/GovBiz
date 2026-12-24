@@ -109,6 +109,8 @@ class UpfrontMigrationTests(TransactionTestCase):
                     cursor, EvaluationBudgetReservation._meta.db_table
                 )
             self.assertNotIn("incremental_tokens", [col.name for col in columns])
+            # Reporting uses the current ORM, after the historical snapshot checks.
+            MigrationExecutor(connection).migrate(latest)
             summary = budget_summary(EvaluationBudget.objects.get())
             self.assertEqual(summary["state"], "consistent")
             self.assertEqual(

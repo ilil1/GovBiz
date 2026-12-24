@@ -180,8 +180,8 @@ jobs:
           working-directory: backend/ai-service
           enable-cache: true
           cache-dependency-glob: |
-            backend/ai-service/uv.lock
-            llm-evaluation-pipelines/uv.lock
+            uv.lock
+            ../../llm-evaluation-pipelines/uv.lock
 
       - name: Check lock file
         run: uv lock --check

@@ -41,7 +41,11 @@ django.setup()
 from django.contrib.auth import get_user_model
 from apps.evaluations.catalog import get_dataset, selection
 from apps.evaluations.execution_spec import read_release
-from apps.evaluations.models import EvaluationBudget, EvaluationRun
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+state = MigrationExecutor(connection).loader.project_state([("evaluations", "0039_schedule_live_permission")])
+EvaluationBudget = state.apps.get_model("evaluations", "EvaluationBudget")
+EvaluationRun = state.apps.get_model("evaluations", "EvaluationRun")
 
 dataset_id="fixed-context-e01-v1"
 capture_id="fixed-context-20260907-index-v1"
@@ -54,7 +58,7 @@ EvaluationBudget.objects.create(call_limit=100,allocated_calls=3,output_token_li
 for n,status in (("1","COMPLETED"),("2","FAILED")):
     identifier=UUID(n*32)
     flow=UUID(("3" if n=="1" else "4")*32)
-    run=EvaluationRun.objects.create(id=identifier,requested_by=user,dataset_id=dataset_id,
+    run=EvaluationRun.objects.create(id=identifier,requested_by_id=user.pk,dataset_id=dataset_id,
         candidate_capture_id=capture_id,reference_capture_id=capture_id,
         status=status,error_code="EVALUATION_FAILED" if status=="FAILED" else "",
         prefect_flow_run_id=flow,execution_mode="replay",
@@ -452,7 +456,7 @@ class UpgradeMySQLIntegrationTests(unittest.TestCase):
             ],
             start=True,
         )
-        temp = tempfile.TemporaryDirectory(prefix="govbiz-prefect-test-", dir="/dev/shm")
+        temp = tempfile.TemporaryDirectory(prefix="govbiz-prefect-test-")
         self.addCleanup(temp.cleanup)
         db = sqlite3.connect(Path(temp.name) / "prefect.db")
         self.addCleanup(db.close)

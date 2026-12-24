@@ -70,7 +70,8 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             self.assertEqual(services, set(settings))
             self.assertCountEqual(
                 patches,
-                [f"{name}/deployment-patch.yaml" for name in services],
+                [f"{name}/deployment-patch.yaml" for name in services]
+                + (["core-service/rollout.yaml", "ai-service/rollout.yaml"] if profile == "eks" else []),
             )
             for name in services:
                 patch = yaml.safe_load((overlay / name / "deployment-patch.yaml").read_text())
