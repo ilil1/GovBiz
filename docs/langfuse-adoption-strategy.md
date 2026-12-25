@@ -151,7 +151,7 @@ AI Service에서는 `uv run --locked --extra dev python -m pytest tests/assistan
 `llmops-ci.yml`, 승격 도구의 안내 문구·회귀 테스트와 관련 문서다.
 
 발행 흐름은 **동일 SHA의 다섯 CI 및 필수 job 성공 → 이미지 발행 → 승격 직전 같은 조건 재검증**이다.
-LLMOps CI 완료를 발행 trigger에 추가했고, 모든 push에서 실행하여 문서 변경·빈 커밋의 검사 누락을 막는다.
+LLMOps CI는 PR과 `main` push에서 문서 변경·빈 커밋도 확인한다. 이미지 발행은 최신 `main` SHA의 검증 결과를 요구한다.
 PR은 기존 관련 경로 필터를 유지하고 발행·승격 도구 경로를 추가했다. 유료 모델 호출은 추가하지 않았다.
 
 공유 gate는 workflow 경로·이벤트·SHA·브랜치·저장소와 최신 실행·재실행 결과를 확인한다.

@@ -1,10 +1,8 @@
 name: LLMOps CI
 
 on:
-  # Every push checks exact-SHA validation scope, including docs-only/empty commits.
-  # A newer run of the same ref may cancel its superseded validation.
-  # Publication separately restricts the default branch, upstream merge and fork opt-in.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
