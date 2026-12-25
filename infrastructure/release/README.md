@@ -149,6 +149,8 @@ PC의 읽기 인증과 CI의 임시 `GITHUB_TOKEN`은 별개입니다. **기존 
 
 다섯 필수 CI는 PR에서 병합 후보를 검사합니다. `main` push에서는 임시 병합 커밋과 최종 배포 커밋의 Git 트리가 같고 PR 검증 기록이 유효할 때만 결과를 재사용합니다. 확인할 수 없거나 코드가 다르면 해당 워크플로의 전체 검사를 실행합니다. 작업 브랜치 push는 별도 검증을 시작하지 않습니다. [PR 제출과 필수 CI](../../docs/merge-protection.md) 및 [EKS 운영 배포](../eks/docs/continuous-deployment.md)를 참고하세요.
 
+[Core·AI Canary와 장애 복구 검사](../../docs/merge-protection.md#canary와-장애-복구-검사-재사용)도 같은 Git 트리 검증을 사용합니다. 각 워크플로는 관련 경로가 바뀔 때만 동작하며 수동으로도 실행할 수 있습니다. 이미지 발행과 배포에 필요한 필수 검사 목록은 유지합니다.
+
 ## 개인 포크의 GHCR 이미지 발행 시점
 
 병합 보호는 [리뷰 0명·필수 CI 규칙](../../docs/merge-protection.md)을 따른다.

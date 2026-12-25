@@ -62,6 +62,9 @@ WORKFLOWS = {
 }
 SCOPE_NAMES = {name: summary.replace("Required CI", "CI scope") for name, summary in SUMMARY_NAMES.items()}
 
+# Path-filtered kind drills are independent of the mandatory release checks.
+CANARY_MODES = {"core-canary.yml": ("canary", "recovery"), "ai-canary.yml": ("ai-canary",)}
+
 
 def affected_jobs(paths):
     """Keep unknown/shared inputs conservative; exclude only known independent work."""
@@ -283,14 +286,14 @@ def successful_step(job, pattern):
     return match
 
 
-def latest_pr_runs(repository, head, get):
+def latest_pr_runs(repository, head, get, *, workflows=WORKFLOWS):
     # The Actions head SHA is the topic commit, not the merge commit checked out by CI.
     response = get(f"repos/{repository}/actions/runs?event=pull_request&head_sha={head}&per_page=100")
     runs = response["workflow_runs"]
     if not isinstance(runs, list) or response["total_count"] != len(runs):
         raise ValueError("incomplete_pr_history")
     latest = {}
-    for filename in WORKFLOWS:
+    for filename in workflows:
         path = f".github/workflows/{filename}"
         run = max((row for row in runs if row["path"] == path), key=lambda row: row["id"])
         if (run["event"] != "pull_request" or run["head_sha"] != head
@@ -312,10 +315,34 @@ def commit_tree(repository, sha, get):
     return tree, [parent["sha"] for parent in commit["parents"]]
 
 
-def verify_pr_jobs(filename, repository, number, run, tree, get, *, base=None):
-    """Reconstruct what ran on refs/pull/N/merge, including intentionally skipped jobs."""
-    url = f"repos/{repository}/actions/runs/{run['id']}"
-    response = get(url + "/jobs?filter=latest&per_page=100")
+def canary_tested_sha(filename, number, run, response):
+    """Each matrix job must have run the drill on the same PR merge checkout."""
+    prefix = "ai-canary / " if filename == "ai-canary.yml" else ""
+    rows = response["jobs"]
+    if not isinstance(rows, list) or response["total_count"] != len(rows):
+        raise ValueError("incomplete_canary_jobs")
+    jobs = {row["name"]: row for row in rows}
+    if len(jobs) != len(rows):
+        raise ValueError("duplicate_canary_job")
+    # The main-only lookup can appear as a skipped check in the PR.
+    lookup = jobs.pop(prefix + "Canary PR evidence", None)
+    if lookup and lookup["conclusion"] != "skipped":
+        raise ValueError("unexpected_pr_lookup")
+    tested = set()
+    for mode in CANARY_MODES[filename]:
+        job = jobs.pop(f"{prefix}kind-canary ({mode})")
+        if (job["run_id"] != run["id"] or job["run_attempt"] != run["run_attempt"]
+                or job["head_sha"] != run["head_sha"] or job["status"] != "completed"
+                or job["conclusion"] != "success"):
+            raise ValueError("unverified_canary_job")
+        step = successful_step(job, rf"Run isolated {mode} checks for refs/pull/{number}/merge @ ({SHA})")
+        tested.add(step.group(1))
+    if jobs or len(tested) != 1:
+        raise ValueError("inconsistent_canary_jobs")
+    return tested.pop()
+
+
+def required_tested_sha(filename, repository, number, run, response, get):
     if not successful_baseline(filename, run, response):
         raise ValueError("pr_jobs_incomplete")
     jobs = {row["name"]: row for row in response["jobs"]}
@@ -323,15 +350,26 @@ def verify_pr_jobs(filename, repository, number, run, tree, get, *, base=None):
         raise ValueError("mixed_pr_attempts")
     tested = successful_step(jobs[SCOPE_NAMES[filename]],
                              rf"Select CI scope for refs/pull/{number}/merge @ ({SHA})").group(1)
-    tested_tree, parents = commit_tree(repository, tested, get)
-    if (tested_tree != tree or len(parents) != 2 or parents[1] != run["head_sha"]
-            or (base is not None and parents[0] != base)):
-        raise ValueError("pr_tree_or_parent_mismatch")
     if any(row["conclusion"] == "skipped" for row in jobs.values()):
         scope = plan(filename, repository, "main", tested, run["id"], get)
         for identity in scope["selected"]:
             if any(jobs[name]["conclusion"] != "success" for name in WORKFLOW_JOBS[filename][identity]):
                 raise ValueError("required_pr_job_skipped")
+    return tested
+
+
+def verify_pr_jobs(filename, repository, number, run, tree, get, *, base=None):
+    """Reconstruct what ran on refs/pull/N/merge and verify the exact tree and run."""
+    url = f"repos/{repository}/actions/runs/{run['id']}"
+    response = get(url + "/jobs?filter=latest&per_page=100")
+    if filename in CANARY_MODES:
+        tested = canary_tested_sha(filename, number, run, response)
+    else:
+        tested = required_tested_sha(filename, repository, number, run, response, get)
+    tested_tree, parents = commit_tree(repository, tested, get)
+    if (tested_tree != tree or len(parents) != 2 or parents[1] != run["head_sha"]
+            or (base is not None and parents[0] != base)):
+        raise ValueError("pr_tree_or_parent_mismatch")
     confirmed = get(url)
     if any(confirmed[key] != run[key] for key in (
             "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion")):
@@ -351,7 +389,8 @@ def push_plan(filename, repository, sha, run_id, get=api):
                 or base["repo"]["full_name"] != repository or head["repo"]["full_name"] != repository
                 or not re.fullmatch(SHA, head["sha"]) or not re.fullmatch(SHA, base["sha"])):
             raise ValueError("unverified_merge")
-        run = latest_pr_runs(repository, head["sha"], get)[filename]
+        workflows = (filename,) if filename in CANARY_MODES else WORKFLOWS
+        run = latest_pr_runs(repository, head["sha"], get, workflows=workflows)[filename]
         if run["id"] >= run_id or run["head_branch"] != head["ref"]:
             raise ValueError("unrelated_pr_run")
         tree, _ = commit_tree(repository, sha, get)
@@ -360,7 +399,7 @@ def push_plan(filename, repository, sha, run_id, get=api):
                 "validation": f"PR #{number} {head['sha']} run {run['id']}.{run['run_attempt']}"}
     except LOOKUP_ERRORS as error:
         # Never dump API responses or credentials into Actions outputs.
-        return {"selected": list(WORKFLOW_JOBS[filename]), "validation": "full",
+        return {"selected": list(CANARY_MODES.get(filename) or WORKFLOW_JOBS[filename]), "validation": "full",
                 "reason": "pr_not_verified", "error": type(error).__name__}
 
 
@@ -409,6 +448,9 @@ if __name__ == "__main__":
                 raise ValueError("CI checkout does not match the event commit")
             if os.environ["GITHUB_EVENT_NAME"] == "push" and branch == "main":
                 result = push_plan(sys.argv[2], repository, sha, run_id)
+            elif sys.argv[2] in CANARY_MODES:
+                result = {"selected": list(CANARY_MODES[sys.argv[2]]), "validation": "full",
+                          "reason": "canary_requires_live_drill"}
             else:
                 result = plan(sys.argv[2], repository, branch, sha, run_id,
                               default_branch=metadata["default_branch"],

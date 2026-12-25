@@ -80,7 +80,23 @@ PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부�
 4. **전체 검사**는 트리가 다르거나, PR을 특정할 수 없거나, 다른 저장소에서 보낸 PR이거나, API 오류·누락·재실행 등으로 재사용을 입증할 수 없을 때 수행한다. 해당 워크플로는 문서 변경이어도 모든 작업을 실행한다. 수동 전체 검사는 기존대로 유지한다.
 5. **배포 전**에는 [발행 가드](../infrastructure/release/gate.py)가 최신 `main`의 다섯 push 실행과 재사용한 PR 근거를 다시 대조한다. 그사이 PR 검사를 다시 실행했거나 기록이 사라졌으면 배포를 중단한다. 최신 PR 검사 상태를 확인한 뒤 해당 `main` push 워크플로의 모든 작업을 다시 실행해 근거를 갱신한다.
 
-[커밋에 연결된 PR 조회](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)에 필요한 `pull-requests: read`는 다섯 CI의 `changes`에만 추가한다. 배포 작업은 기존 권한으로 Git과 Actions 기록을 조회한다.
+[커밋에 연결된 PR 조회](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)에 필요한 `pull-requests: read`는 필수 CI의 `changes`와 아래 Canary 재사용 판정에만 사용한다. 배포 작업은 기존 권한으로 Git과 Actions 기록을 조회한다.
+
+## Canary와 장애 복구 검사 재사용
+
+관련 경로가 바뀌면 PR에서 일회용 kind 클러스터로 검사한다. 각 검사는 실제 체크아웃한 SHA를 확인하고 실행 단계 이름에 PR 번호와 SHA를 남긴다. `main`에 병합하면 `Canary PR evidence`가 위와 같은 방식으로 PR과 Git 트리를 대조한다. 두 워크플로는 독립적으로 판단한다.
+
+| 워크플로 | 재사용에 필요한 최신 PR 실행 결과 | 근거가 부족할 때 |
+| --- | --- | --- |
+| [Core](../.github/workflows/core-canary.yml) | 같은 실행과 차수에서 동일한 병합 후보로 Canary와 장애 복구 모두 성공 | 두 실험을 모두 실행 |
+| [AI](../.github/workflows/ai-canary.yml) | AI 전용 실행에서 해당 병합 후보로 AI Canary 성공 | AI 실험을 실행 |
+
+코드가 다르거나 PR과 실행 기록을 확인할 수 없으면 해당 워크플로의 전체 실험을 실행한다. 작업이나 실험 단계가 누락·실패·취소·생략된 경우도 같다. PR에서 생략되는 `Canary PR evidence` 자체는 실험에 포함하지 않는다. 수동 실행은 항상 새 클러스터에서 진행한다.
+
+재사용하면 `main` 실행 요약에 `verified_pr_tree`, 원본 PR 번호와 실행 ID·차수, 검사한 SHA와 트리 ID가 남는다. 측정 파일은 원본 PR 실행에서 확인한다. 새 파일이 필요하면 해당 워크플로를 수동 실행한다.
+AI 호출 작업은 [공유 워크플로의 권한 상한](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#access-and-permissions-for-nested-workflows)에 맞춰 조회 권한을 전달한다. kind 실험에는 `contents: read`만 부여한다.
+
+이 두 워크플로는 기존 24개 필수 검사와 별개다. EKS에서 실제 트래픽으로 수행하는 Canary 품질 판정, 배포 검증과 자동 롤백에는 PR 결과를 사용하지 않는다.
 
 ## 같은 ref의 중복 CI 실행
 

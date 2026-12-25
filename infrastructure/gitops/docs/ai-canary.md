@@ -31,6 +31,8 @@ bash infrastructure/gitops/scripts/smoke/core_canary/run.sh ai-canary
 
 콘솔의 `Test evidence` 경로에서 `error.json`, `slow.json`, `good.json`을 확인한다. [AI 전용 CI](../../../.github/workflows/ai-canary.yml)는 [공통 실증 작업](../../../.github/workflows/core-canary.yml)을 호출하고 결과 JSON을 14일간 보관한다. AI 코드만 바뀌면 Core의 DB 복구 실험은 실행하지 않는다.
 
+`main`에서는 Git 트리가 같고 AI 전용 PR 실행이 성공한 경우에만 [AI 검사 결과를 재사용](../../../docs/merge-protection.md#canary와-장애-복구-검사-재사용)한다. 코드가 다르거나 기록을 확인할 수 없으면 오류·지연·정상 시나리오를 모두 실행한다. 수동 실행은 언제나 새로 측정한다.
+
 이 실험은 모델 답변의 정확도, 실제 사용자 트래픽의 분배 비율, AWS 권한 및 ECR, EKS 장애 복구 시간을 검증하지 않는다. GitHub와 ECR 대신 임시 Git과 kind 노드의 로컬 이미지를 사용한다. 배포 기록과 소스 확인은 실험용 저장소에 맞게 대체한다.
 
 ## 로컬 kind 실측 예시

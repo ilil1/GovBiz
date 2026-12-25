@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths: &canary-paths
       - .github/workflows/core-canary.yml
+      - infrastructure/release/ci_policy.py
       - backend/core-service/src/main/**
       - backend/core-service/*.gradle.kts
       - backend/core-service/gradle/**
@@ -29,7 +30,33 @@ permissions:
   contents: read
 
 jobs:
+  reuse:
+    name: Canary PR evidence
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      selected: ${{ steps.scope.outputs.selected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check merged PR and kind results
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B infrastructure/release/ci_policy.py --plan ${{ inputs.ai && 'ai-canary.yml' || 'core-canary.yml' }}
+
   kind-canary:
+    needs: reuse
+    # PRs and manual runs skip the lookup. Only an explicit empty plan skips kind.
+    if: ${{ !cancelled() && (needs.reuse.result != 'success' || needs.reuse.outputs.selected != '[]') }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -70,8 +97,10 @@ jobs:
           tar -xzf helm-v4.3.0-linux-amd64.tar.gz
           echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
       - id: lab
-        name: Run isolated ${{ matrix.mode }} checks
-        run: bash infrastructure/gitops/scripts/smoke/core_canary/run.sh "${{ matrix.mode }}"
+        name: Run isolated ${{ matrix.mode }} checks for ${{ github.ref }} @ ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash infrastructure/gitops/scripts/smoke/core_canary/run.sh "${{ matrix.mode }}"
       - name: Save only non-secret test evidence
         if: always() && steps.lab.outputs.results != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

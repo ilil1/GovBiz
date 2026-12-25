@@ -94,6 +94,62 @@ class PullRequestReuseTests(unittest.TestCase):
         self.assertEqual(result["selected"], list(policy.WORKFLOW_JOBS[FILE]))
         self.assertEqual(result["validation"], "full")
 
+    def canary_run(self, ai=False):
+        filename = "ai-canary.yml" if ai else "core-canary.yml"
+        rid = 16 if ai else 15
+        self.runs[rid] = {**self.runs[10], "path": ".github/workflows/" + filename,
+                          "id": rid, "run_attempt": 2}
+        prefix = "ai-canary / " if ai else ""
+        row = {"run_id": rid, "run_attempt": 2, "head_sha": HEAD, "status": "completed"}
+        jobs = [{**row, "name": prefix + "Canary PR evidence", "conclusion": "skipped"}]
+        for mode in (["ai-canary"] if ai else ["canary", "recovery"]):
+            jobs.append({**row, "name": prefix + f"kind-canary ({mode})", "conclusion": "success",
+                         "steps": [self.step(f"Run isolated {mode} checks for refs/pull/2/merge @ {TESTED}")]})
+        self.jobs[rid] = {"jobs": jobs, "total_count": len(jobs)}
+        return jobs
+
+    def test_canary_uses_its_own_latest_pr_run_without_expanding_release_requirements(self):
+        self.canary_run()
+        self.assertEqual(self.push("core-canary.yml")["validation"], f"PR #2 {HEAD} run 15.2")
+        self.assertEqual(self.push("core-canary.yml")["selected"], [])
+        self.assertEqual(self.push("ai-canary.yml")["selected"], ["ai-canary"])
+        self.canary_run(ai=True)
+        with patch.dict(self.runs[15], {"conclusion": "failure"}):
+            self.assertEqual(self.push("ai-canary.yml")["validation"], f"PR #2 {HEAD} run 16.2")
+            self.assertIsNone(self.gate())
+
+    def test_canary_unproven_merge_selects_all_modes_of_the_triggered_workflow(self):
+        self.canary_run()
+        self.canary_run(ai=True)
+        for filename, modes in (("core-canary.yml", ["canary", "recovery"]), ("ai-canary.yml", ["ai-canary"])):
+            with self.subTest(filename=filename):
+                for obj, change in ((self.commits[MAIN], {"tree": {"sha": BASE}}),
+                                    (self.commits[TESTED], {"parents": [{"sha": HEAD}, {"sha": BASE}]}),
+                                    (self.pr, {"head": {**self.pr["head"], "repo": {"full_name": "other/fork"}}}),
+                                    (self.pr, {"merged_at": None})):
+                    with patch.dict(obj, change):
+                        self.assertEqual(self.push(filename)["selected"], modes)
+                self.assertEqual(self.push(filename, get=lambda _: (_ for _ in ()).throw(OSError()))["selected"], modes)
+
+    def test_core_cannot_reuse_partial_recovery_or_different_checkout(self):
+        planner, canary, recovery = self.canary_run()
+        for obj, change in (
+                (self.jobs[15], {"total_count": 2, "jobs": [planner, canary]}),
+                (self.jobs[15], {"total_count": 4}),
+                (recovery, {"name": canary["name"]}), (recovery, {"conclusion": "skipped"}),
+                (recovery, {"run_attempt": 1}), (recovery, {"head_sha": MAIN}),
+                (canary, {"status": "in_progress"}), (canary, {"run_id": 14}),
+                (canary, {"steps": []}), (recovery, {"steps": canary["steps"]}),
+                (recovery, {"steps": [self.step(f"Run isolated recovery checks for refs/pull/3/merge @ {TESTED}")]}),
+                (recovery, {"steps": [self.step(f"Run isolated recovery checks for refs/pull/2/merge @ {MAIN}")]}),
+                (recovery["steps"][0], {"conclusion": "failure"}),
+                (self.runs, {17: {**self.runs[15], "id": 17, "conclusion": "cancelled"}}),
+                (self.confirmed, {15: {"run_attempt": 3}})):
+            with self.subTest(change=change), patch.dict(obj, change):
+                result = self.push("core-canary.yml")
+                self.assertEqual(result["selected"], ["canary", "recovery"])
+                self.assertEqual(result["validation"], "full")
+
     def test_same_tree_different_commit_reuses_exact_runs_and_keeps_main_receipts(self):
         for i, filename in enumerate(policy.WORKFLOWS):
             result = self.push(filename)
@@ -221,6 +277,15 @@ class PullRequestReuseTests(unittest.TestCase):
                         policy.check_results(FILE, needs, main_push=True)
 
     def test_cli_uses_push_proof_only_for_main_and_keeps_pr_and_manual_checks(self):
+        self.canary_run()
+        self.canary_run(ai=True)
+        for filename, modes, run in ((FILE, list(policy.WORKFLOW_JOBS[FILE]), "10.1"),
+                                     ("core-canary.yml", ["canary", "recovery"], "15.2"),
+                                     ("ai-canary.yml", ["ai-canary"], "16.2")):
+            with self.subTest(filename=filename):
+                self.check_cli_events(filename, modes, run)
+
+    def check_cli_events(self, filename, modes, run):
         def command(args, **kwargs):
             if args == ["git", "rev-parse", "HEAD"]:
                 return MAIN + "\n"
@@ -239,12 +304,12 @@ class PullRequestReuseTests(unittest.TestCase):
                        "GITHUB_SHA": MAIN, "GITHUB_RUN_ID": "20", "GITHUB_EVENT_PATH": str(root / "event"),
                        "GITHUB_OUTPUT": str(root / event), "GITHUB_STEP_SUMMARY": str(root / "summary")}
                 with patch.dict(os.environ, env), patch.object(subprocess, "check_output", command), \
-                        patch.object(sys, "argv", [policy.__file__, "--plan", FILE]), patch("builtins.print"):
+                        patch.object(sys, "argv", [policy.__file__, "--plan", filename]), patch("builtins.print"):
                     runpy.run_path(policy.__file__, run_name="__main__")
                 output = (root / event).read_text()
                 if event == "push":
-                    self.assertEqual(output, f"selected=[]\nvalidation=PR #2 {HEAD} run 10.1\n")
+                    self.assertEqual(output, f"selected=[]\nvalidation=PR #2 {HEAD} run {run}\n")
                 else:
                     self.assertNotIn("validation=PR", output)
-                    self.assertIn("selected=" + json.dumps(list(policy.WORKFLOW_JOBS[FILE])), output)
+                    self.assertIn("selected=" + json.dumps(modes), output)
                     self.assertFalse(any(path.endswith("/pulls") for path in self.calls))
