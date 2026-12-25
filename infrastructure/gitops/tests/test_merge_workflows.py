@@ -13,6 +13,36 @@ from ci_policy import SUMMARY_NAMES, WORKFLOW_JOBS, WORKFLOWS
 
 
 class WorkflowPolicyTests(unittest.TestCase):
+    def test_codex_ship_uses_the_reviewed_pr_path_and_ci_exercises_it(self):
+        skill = ROOT / ".agents/skills/gstack-ship"
+        _, metadata, instructions = (skill / "SKILL.md").read_text(encoding="utf-8").split("---", 2)
+        self.assertEqual(yaml.safe_load(metadata)["name"], "gstack-ship")
+        agent = yaml.safe_load((skill / "agents/openai.yaml").read_text(encoding="utf-8"))
+        self.assertIn("$gstack-ship", agent["interface"]["default_prompt"])
+        for path in ("AGENTS.md", "infrastructure/release/ship.py", ".github/pull_request_template.md"):
+            self.assertTrue((ROOT / path).is_file())
+            self.assertIn(path, instructions)
+        self.assertNotIn("git push origin main", instructions)
+        self.assertNotIn("gh pr merge", instructions)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("unittest discover -s ../../infrastructure/release -p 'test_*.py'", ci)
+        self.assertTrue((ROOT / "infrastructure/release/test_ship.py").is_file())
+
+    def test_pr_validates_the_change_and_only_main_push_validates_the_release(self):
+        for filename in WORKFLOWS:
+            with self.subTest(filename=filename):
+                workflow = yaml.load(
+                    (ROOT / ".github/workflows" / filename).read_text(),
+                    Loader=yaml.BaseLoader,
+                )
+                # No feature pushes, deployment branches or tags. No PR path filters
+                # that could leave a required check permanently pending.
+                self.assertEqual(workflow["on"], {
+                    "push": {"branches": ["main"]},
+                    "pull_request": "",
+                    "workflow_dispatch": "",
+                })
+
     def test_required_ci_cancels_only_the_same_workflow_and_ref(self):
         groups = set()
         for filename in WORKFLOWS:
@@ -187,12 +217,6 @@ class WorkflowPolicyTests(unittest.TestCase):
                 workflow = yaml.load(
                     (ROOT / ".github/workflows" / filename).read_text(),
                     Loader=yaml.BaseLoader,
-                )
-                self.assertEqual(
-                    set(workflow["on"]), {"push", "pull_request", "workflow_dispatch"}
-                )
-                self.assertTrue(
-                    all(value in (None, "", {}) for value in workflow["on"].values())
                 )
                 jobs = workflow["jobs"]
                 self.assertEqual(set(jobs), {*expected, "changes", "merge-readiness"})

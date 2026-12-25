@@ -119,8 +119,10 @@ class ProtectionTests(unittest.TestCase):
 
     def test_plan_keeps_zero_reviews_and_binds_all_checks_to_github_actions(self):
         checks = self.rule["rules"][1]["parameters"]["required_status_checks"]
-        self.assertEqual(len(checks), 23)
-        self.assertEqual(len({item["context"] for item in checks}), 23)
+        expected = [name for names in ci_policy.WORKFLOWS.values() for name in names]
+        self.assertIn("Fresh Kubernetes evaluation", expected)
+        self.assertEqual(len(set(expected)), len(expected))
+        self.assertCountEqual([item["context"] for item in checks], expected)
         self.assertEqual({item["integration_id"] for item in checks}, {15368})
         self.assertEqual(self.rule["bypass_actors"], [])
         self.assertEqual(

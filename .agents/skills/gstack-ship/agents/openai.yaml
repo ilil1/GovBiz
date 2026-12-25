@@ -1,0 +1,6 @@
+interface:
+  display_name: "gstack · GovBiz PR 제출"
+  short_description: "변경 검증 후 한국어 커밋과 main 대상 PR을 준비합니다."
+  default_prompt: "$gstack-ship 현재 변경 범위를 검증하고 한국어 커밋 후 작업 브랜치에 푸시해서 main 대상 PR을 만들어 줘. 병합은 하지 마."
+policy:
+  allow_implicit_invocation: true

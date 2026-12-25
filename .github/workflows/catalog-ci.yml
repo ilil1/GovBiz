@@ -2,8 +2,7 @@ name: Catalog separation CI
 
 on:
   push:
-    # Validate every submitted branch, including commits that only change release
-    # policy or documentation. Publication separately checks upstream merge and fork opt-in.
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
