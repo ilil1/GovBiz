@@ -31,8 +31,15 @@ extraEnv:
 replicaCount: 1
 revisionHistoryLimit: 2
 priorityClassName: system-cluster-critical
-nodeSelector:
-  govbiz.io/workload-pool: observability
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: govbiz.io/workload-pool
+              operator: In
+              values: [observability]
 podAnnotations:
   cluster-autoscaler.kubernetes.io/safe-to-evict: 'false'
 securityContext:

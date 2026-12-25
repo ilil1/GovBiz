@@ -67,8 +67,8 @@ test "$(kubectl config current-context)" = "kind-$LAB_NAME"
 kubectl create namespace govbiz-msa
 if [[ "$mode" == ai-canary ]]; then
   kubectl create namespace govbiz-observability
-  # Only this disposable drill runs the EKS Prometheus chart.
-  kubectl label node "${LAB_NAME}-control-plane" govbiz.io/workload-pool=observability
+  # Prove that Prometheus starts without the preferred observability pool.
+  kubectl label node "${LAB_NAME}-control-plane" govbiz.io/workload-pool=application
 fi
 if [[ "$mode" != recovery ]]; then
   kubectl create namespace govbiz-gitops

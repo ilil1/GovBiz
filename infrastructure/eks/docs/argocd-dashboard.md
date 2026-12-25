@@ -13,7 +13,7 @@
 
 ## 구성과 관리 범위
 
-- `argocd-server`는 observability 노드에 1개 실행한다. CPU 요청 50m·제한 500m,
+- `argocd-server`는 1개 실행하며 [관측 노드 우선 배치](autoscaling.md#관측-노드-우선-배치)를 사용한다. CPU 요청 50m·제한 500m,
   메모리 요청 128Mi·제한 384Mi다. 좁은 예약 공간에서 대시보드 교체가 멈추지 않도록
   `maxSurge: 0`, `maxUnavailable: 1`을 사용한다. 교체 중에는 대시보드만 잠시 중단된다.
 - controller·repo-server·Redis·ApplicationSet controller와 서버를 함께 관리한다.
@@ -38,7 +38,7 @@
 
 ## 최초 설치 확인
 
-[최초 설치](bootstrap.md) 전에 observability 노드의 예약 여유를 확인한다.
+[최초 설치](bootstrap.md) 전에 두 노드 그룹의 여유 자원을 확인한다.
 설치 후 전용 kubeconfig로 릴리스와 서버 상태를 확인한다. 별도 서버 설치 명령은 없다.
 
 ```powershell

@@ -9,6 +9,8 @@ from urllib.parse import unquote
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 ROOT = Path(__file__).resolve().parents[3]
 with patch.object(sys, "path", [str(ROOT), *sys.path]):
     from infrastructure.gitops.scripts.smoke.core_canary import ai_lab, lab
@@ -27,7 +29,7 @@ class AiCanaryTests(unittest.TestCase):
 
         ai_lab.setup(capture, kube)
         server, = [r["spec"]["template"]["spec"] for r in resources if r["kind"] == "Deployment"]
-        self.assertEqual(server["nodeSelector"], {"govbiz.io/workload-pool": "observability"})
+        assert_observability_preferred(self, server)
         policy, = [r["spec"] for r in resources if r["kind"] == "NetworkPolicy"]
         api, = [rule for rule in policy["egress"] if "ipBlock" in rule["to"][0]]
         self.assertEqual(api, {"to": [{"ipBlock": {"cidr": "172.18.0.2/32"}}],
@@ -105,5 +107,6 @@ class AiCanaryTests(unittest.TestCase):
         self.assertIn('["ai-canary"]', shared["jobs"]["kind-canary"]["strategy"]["matrix"]["mode"])
         for path in ("backend/ai-service/app/**", "packages/govbiz-ai-runtime/**",
                      "infrastructure/gitops/applications/overlays/eks/ai-service/**",
+                     "infrastructure/gitops/tests/observability_placement.py",
                      "infrastructure/gitops/official-charts/prometheus/**"):
             self.assertIn(path, workflow["on"]["pull_request"]["paths"])

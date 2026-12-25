@@ -47,6 +47,10 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/eks/scripts/bootstrap.py",
+            "infrastructure/gitops/tests/observability_placement.py",
+            "infrastructure/gitops/official-charts/prometheus/eks/values.yaml",
+            "infrastructure/gitops/official-charts/grafana/eks/values.yaml",
+            "infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/eks/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/local/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/common.yaml",
@@ -86,6 +90,7 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
+            ("kubernetes-manifests", "tests/observability_placement.py tests/test_{prometheus,grafana,argocd_helm,cluster_autoscaler,ai_canary}.py"),
             ("kubernetes-manifests", "for target in eks local; do"),
             ("kubernetes-manifests", "scripts/local/fork_cluster.py --help"),
             ("kubernetes-manifests", "helm lint official-charts/argo-rollouts/*.tgz --strict -n govbiz-gitops"),

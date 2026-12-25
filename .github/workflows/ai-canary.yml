@@ -23,6 +23,7 @@ on:
       - infrastructure/gitops/kind/local.yaml
       - infrastructure/eks/scripts/gitops.py
       - infrastructure/gitops/tests/test_ai_canary.py
+      - infrastructure/gitops/tests/observability_placement.py
   pull_request:
     paths: *ai-paths
 

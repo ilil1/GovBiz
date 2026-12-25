@@ -248,8 +248,10 @@ jobs:
           git ls-files --error-unmatch tests/test_rollouts_chart.py official-charts/argo-rollouts/{chart.lock.yaml,argo-rollouts-2.40.5.tgz,eks/values.yaml} >/dev/null
           helm lint official-charts/argo-rollouts/*.tgz --strict -n govbiz-gitops -f official-charts/argo-rollouts/eks/values.yaml
           kubectl kustomize argocd/applications/eks/platform/argo-rollouts >/dev/null
-      - name: Validate pinned Prometheus chart, discovery and Argo CD registration
+      - name: Validate Prometheus chart and EKS preferred placement test inputs
         run: |
+          # Reuse rendered Pod specs from the chart tests in unittest discovery below.
+          git ls-files --error-unmatch tests/observability_placement.py tests/test_{prometheus,grafana,argocd_helm,cluster_autoscaler,ai_canary}.py >/dev/null
           helm lint official-charts/prometheus/*.tgz --strict -n govbiz-observability -f official-charts/prometheus/eks/values.yaml
           kubectl kustomize argocd/applications/eks/platform/prometheus >/dev/null
       - name: Validate Core and AI Prometheus configuration and Canary metrics

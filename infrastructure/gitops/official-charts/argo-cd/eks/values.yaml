@@ -2,12 +2,18 @@ server:
   image:
     imagePullPolicy: Always
   extraArgs: ["--insecure=false", "--disable-auth=false", "--rootpath=/argocd"]
-  nodeSelector:
-    govbiz.io/workload-pool: observability
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {cpu: 500m, memory: 384Mi}
   affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: govbiz.io/workload-pool
+                operator: In
+                values: [observability]
     podAntiAffinity:
       preferredDuringSchedulingIgnoredDuringExecution:
       - podAffinityTerm:

@@ -18,8 +18,15 @@ ingress:
   enabled: false
 persistence:
   enabled: false
-nodeSelector:
-  govbiz.io/workload-pool: observability
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: govbiz.io/workload-pool
+              operator: In
+              values: [observability]
 resources:
   requests: {cpu: 100m, memory: 256Mi}
   limits: {cpu: 500m, memory: 512Mi}

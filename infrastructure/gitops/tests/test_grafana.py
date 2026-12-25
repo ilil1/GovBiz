@@ -7,6 +7,8 @@ import unittest
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 from infrastructure.gitops.scripts.helm import prometheus_chart
 from infrastructure.gitops.scripts.release.platform_release import GRAFANA_BRANCH, GRAFANA_PATH
 
@@ -64,10 +66,8 @@ class GrafanaTests(unittest.TestCase):
                          {("govbiz-grafana-admin", "admin-user"), ("govbiz-grafana-admin", "admin-password")})
         self.assertIn(self.dashboard["metadata"]["name"], [v.get("configMap", {}).get("name")
                                                            for v in pod["spec"]["volumes"]])
-        monitoring = {o["kind"]: o for o in prometheus_chart.render()}
-        server = monitoring["Deployment"]["spec"]["template"]["spec"]
-        self.assertEqual(pod["spec"]["nodeSelector"], server["nodeSelector"])
-        prom = monitoring["Service"]
+        assert_observability_preferred(self, pod["spec"])
+        prom = next(o for o in prometheus_chart.render() if o["kind"] == "Service")
         dest, = self.policy["spec"]["egress"][0]["to"]
         self.assertEqual(dest, {"podSelector": {"matchLabels": prom["spec"]["selector"]}})
         source, = yaml.safe_load(self.config["data"]["datasources.yaml"])["datasources"]

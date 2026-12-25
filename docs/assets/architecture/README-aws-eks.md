@@ -76,7 +76,7 @@ Kubernetes나 Argo CD의 필수 배치 조건이 아닙니다.
 
 [EKS Argo 설치·배치 구성](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치)은
 Argo CD Core 3.5.3의 4개 구성 요소에 상시 `argocd-server` 대시보드 1개를 더해
-**`govbiz-gitops` Namespace**에 Argo CD Pod 5개와 Argo Rollouts 컨트롤러 1개를 배치합니다. Argo CD만 `observability` 노드에 고정합니다.
+**`govbiz-gitops` Namespace**에 Argo CD Pod 5개와 Argo Rollouts 컨트롤러 1개를 배치합니다. Argo CD 서버만 `observability` 노드를 우선하고 나머지 Pod는 노드 그룹을 지정하지 않습니다.
 `govbiz-gitops`와 `govbiz-observability`는 별도 Namespace이며 물리적으로 같은 EC2를 사용할 수 있습니다.
 
 | Argo 구성 요소 | 역할 |

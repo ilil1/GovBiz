@@ -5,6 +5,8 @@ import unittest
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 from infrastructure.gitops.scripts.helm import prometheus_chart
 from infrastructure.gitops.scripts.release.platform_release import PROMETHEUS_BRANCH, PROMETHEUS_PATH
 
@@ -22,12 +24,12 @@ class PrometheusTests(unittest.TestCase):
             ["kubectl", "kustomize", ROOT / "argocd/applications/eks/platform/prometheus"]))
         cls.objects = {row["kind"]: row for row in cls.rows}
 
-    def test_server_targets_only_the_observability_pool(self):
-        selector = self.objects["Deployment"]["spec"]["template"]["spec"].get("nodeSelector")
-        self.assertEqual(selector, {"govbiz.io/workload-pool": "observability"})
+    def test_server_prefers_observability_but_allows_application_nodes(self):
+        pod = self.objects["Deployment"]["spec"]["template"]["spec"]
+        assert_observability_preferred(self, pod)
         cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
-        self.assertEqual([group["name"] for group in cluster["managedNodeGroups"]
-                          if selector.items() <= group.get("labels", {}).items()], ["observability"])
+        pools = {g["labels"]["govbiz.io/workload-pool"] for g in cluster["managedNodeGroups"]}
+        self.assertTrue({"observability", "application"} <= pools)
 
     def test_official_chart_and_restricted_project(self):
         spec = self.app["spec"]

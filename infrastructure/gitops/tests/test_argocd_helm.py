@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eks/scripts"))
 import bootstrap
 from infrastructure.gitops.scripts.helm import argocd
@@ -90,6 +92,7 @@ class ArgoChartTests(unittest.TestCase):
             for name, spec in specs(rows, kind).items():
                 pod = spec["template"]["spec"]
                 self.assertNotIn("govbiz.io/workload-pool", pod.get("nodeSelector", {}))
+                self.assertNotIn("nodeAffinity", pod.get("affinity", {}))
                 self.assertFalse(pod.get("hostNetwork"))
                 self.assertEqual(pod["containers"][0]["image"],
                                  self.rows[kind, name]["spec"]["template"]["spec"]["containers"][0]["image"])
@@ -181,7 +184,7 @@ class ArgoChartTests(unittest.TestCase):
         self.assertEqual(spec["strategy"]["rollingUpdate"], {"maxSurge": 0, "maxUnavailable": 1})
         pod = spec["template"]["spec"]
         self.assertFalse(pod.get("initContainers"))
-        self.assertEqual(pod["nodeSelector"]["govbiz.io/workload-pool"], "observability")
+        assert_observability_preferred(self, pod)
         terms = pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
         self.assertEqual([item["weight"] for item in terms], [100, 5])
         server, = pod["containers"]

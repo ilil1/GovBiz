@@ -11,16 +11,16 @@ EKS의 [govbiz-prometheus Application](../argocd/applications/eks/platform/prome
 
 ## 노드 배치
 
-Prometheus와 Grafana는 모두 `govbiz.io/workload-pool=observability` 라벨이 붙은 노드에서만 실행한다. 현재 EKS 설정은 이 그룹을 노드 1대로 고정하므로 두 서비스가 같은 노드에서 실행된다. 이 노드에 장애가 발생하면 지표 수집과 대시보드 조회가 함께 중단될 수 있다. 해당 라벨이 있는 노드에 여유가 없으면 새 Pod는 다른 그룹으로 이동하지 않고 대기한다.
+Prometheus와 Grafana는 `observability` 노드 그룹을 우선한다. 이 그룹이 없어도 여유 자원이 있는 `application` 노드에서 실행할 수 있다. [EKS 배치 정책](../../eks/docs/autoscaling.md#관측-노드-우선-배치)은 두 Pod가 같은 노드에서 실행될 것을 요구하지 않는다.
 
-배포 전에는 노드의 Ready 상태와 여유 자원을 확인한다. 배포 후에는 새 Pod의 배치와 Core·AI 지표 수집을 확인한 뒤 Canary 배포를 진행한다.
+배포 전에는 두 그룹의 Ready 상태와 여유 자원을 확인한다. 배포 후에는 새 Pod의 배치와 Core·AI 지표 수집을 확인한 뒤 Canary 배포를 진행한다.
 
 ```sh
-kubectl get nodes -l govbiz.io/workload-pool=observability
-kubectl -n govbiz-observability get pods -l app=govbiz-prometheus -o wide
+kubectl get nodes -L govbiz.io/workload-pool
+kubectl -n govbiz-observability get pods -o wide
 ```
 
-CI에서는 공식 차트의 배치 조건을 [EKS 노드 그룹](../../eks/cluster/cluster.yaml) 및 Grafana와 대조한다. AI Canary 실험에서는 일회용 kind 노드에만 같은 라벨을 붙여 EKS 차트로 서버가 준비되는지 확인한다. 개인 개발용 kind 설정은 변경하지 않는다.
+CI는 공식 차트의 최종 Pod 설정에서 강제 배치 조건이 없는지 확인한다. AI Canary 실험에서는 단일 kind 노드에 `application` 라벨만 부여해 Prometheus가 관측 노드 없이도 시작하고 지표를 제공하는지 검증한다. 개인 개발용 kind 설정은 유지한다.
 
 ## 신규 설치와 설정 변경
 
