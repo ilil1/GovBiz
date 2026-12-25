@@ -61,7 +61,7 @@ Windows의 로컬 소스 빌드·기동·웹 연결 확인은 [WSL2 수동 설�
 |---|---|
 | [GitOps 검수·후속 전략](gitops-strategy-review-20260929.md) | 당시 배포·CI 검수 기록. deploy/fork 도입 제안은 현재 미사용이며 최신 LLMOps 전략과 구분 |
 | [Compose와 Kubernetes 선택 이유](README-kubernetes-vs-compose.md) | 컨테이너 복구·EC2 장애·서비스별 확장·배치·무중단 배포 비교, GovBiz의 실제 설정과 한계 |
-| [리뷰 0명·필수 CI 병합 조건](merge-protection.md) | 필수 21개 check·활성 ruleset·우회 권한 점검·실제 병합 차단 검증 |
+| [PR 제출과 병합 조건](merge-protection.md) | Codex gstack-ship·승인 0명·필수 검사 24개·브랜치 보호 확인 |
 | [개인 Ops 갱신·복구](ops-upgrade-runbook.md) | 진행 중 평가·백업 복원·migration·이미지 교체·실패 단계 기록과 접수 재개 조건 |
 | [Windows Kubernetes 수동 설치](windows-kubernetes-setup.md) | Ubuntu 연동, 도구 설치, GHCR 없는 소스 빌드·kind 배포, Windows 웹 연결, 재시작·문제 해결 |
 | [LLMOps Kubernetes 통합 구성도](assets/architecture/README-local.md) | 업무·평가·관측 namespace와 내부 Service·PVC, 로컬 화면 접근·자동 동기화 |

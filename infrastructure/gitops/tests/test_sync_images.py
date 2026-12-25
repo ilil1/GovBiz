@@ -274,7 +274,7 @@ class WorkflowContractTests(unittest.TestCase):
         for filename in gate.WORKFLOWS:
             workflow = self.workflow(filename)
             self.assertIn("push", workflow["on"])
-            self.assertEqual(workflow["on"]["push"], "")
+            self.assertEqual(workflow["on"]["push"], {"branches": ["main"]})
             names.append(workflow["name"])
         publisher = self.workflow("msa-images.yml")
         self.assertCountEqual(publisher["on"]["workflow_run"]["workflows"], names)

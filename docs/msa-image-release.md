@@ -55,15 +55,17 @@ push해 다섯 push CI를 시작할 수 있습니다. 비공개 패키지 초기
 미병합 코드가 섞인 커밋은 계속 차단합니다. 이 포크 전용 예외는 upstream에 포함된 커밋 자체를
 고정하는 방식과 다릅니다. 이후 upstream과 갈라지면 원본에 병합된 커밋을 다시 선택해야 합니다.
 
-아래는 기본 브랜치가 `main`인 경우의 Mac·Windows/WSL2 명령입니다. `origin`이 **본인 포크**인지
-먼저 `git remote -v`로 확인하세요. 다른 브랜치에서 실행하거나 추적·미추적 변경이 있으면
-첫 두 검사가 중단하므로 커밋하지 않습니다. PR 필수 보호를 이미 적용한 저장소는 직접 push 대신 같은 내용을 PR로 제출합니다. 다른 기본 브랜치를 쓰면 두 `main`을 해당 이름으로 맞춥니다.
+이 절차는 개인 포크의 초기 동기화에 한해 사용합니다. `origin`이 본인 포크인지 확인하고
+작업 브랜치에서 아래 명령으로 PR을 엽니다. GovBiz 소스 변경은 [일반 PR 절차](merge-protection.md)를 따릅니다.
 
 ```bash
 test "$(git branch --show-current)" = "main" &&
 test -z "$(git status --porcelain)" &&
+git switch -c chore/initial-ci &&
 git commit --allow-empty -m "설정: 개인 포크 CI 최초 실행" &&
-git push origin main
+git push -u origin chore/initial-ci &&
+gh pr create --repo '<본인 계정>/<포크 이름>' --base main --head chore/initial-ci \
+  --title '개인 포크의 최초 CI 실행 준비' --body '파일 변경 없이 최초 검증 이력을 만듭니다.'
 ```
 
 이는 파일이나 권한을 바꾸는 커밋이 아닙니다. 이미 같은 소스 SHA의 다섯 CI 실행 기록이 있다면
@@ -160,11 +162,11 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
   종합 판정이 성공하고, 선택된 job이
   모두 실제 성공해야 합니다. 정책이 명시적으로 비대상으로 판정한 job의 건너뛰기만 허용합니다.
   선택된 job의 건너뛰기·실패·취소, 불완전한 job 목록, 다른 SHA·실행의 결과는 차단합니다.
-  job 조회 중 재실행이 시작되어도 이전 성공을 사용하지 않습니다. 필수 check 21개 이름은 유지하며,
+  job 조회 중 재실행이 시작되어도 이전 성공을 사용하지 않습니다. 필수 검사 24개와
   추가된 `changes` 다섯 개도 발행 가드가 검사합니다. 이름·matrix 변경은 공통 정책
   `infrastructure/release/ci_policy.py`와 발행 가드의 검증에 함께 반영해야 합니다.
 - 발행 시작·업로드 전과 로컬 배포 입력 검증 후에 같은 CI 조건을 다시 확인합니다. 원격 브랜치 보호/Ruleset 설정과는 별개입니다.
-- 다섯 필수 CI는 경로 필터 없이 모든 push와 PR에서 실행합니다. 각 workflow의 `changes`와
+- 다섯 필수 CI는 경로 필터 없이 `main` push와 PR에서 실행합니다. 각 workflow의 `changes`와
   `always()` 종합 판정은 유지하면서 영향받는 작업을 선택합니다. 마지막 성공한 조상 실행부터
   현재 SHA까지 누적 변경을 비교하므로, 직전 커밋이 문서 변경이어도 이전 실패의 변경을 숨기지 않습니다.
   성공 기준 없음·API 오류·비교 파일 300개 상한 등으로 완전한 비교를 확인할 수 없거나

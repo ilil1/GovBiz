@@ -1,14 +1,46 @@
-# 리뷰 승인 0명과 필수 CI 병합 조건
+# GovBiz PR 제출과 병합 조건
 
-PR 리뷰 승인 수는 **0명**으로 유지한다. 필수 CI 성공과 리뷰 승인은 서로 다른 조건이다.
-이미지 발행 가드는 병합을 차단하지 않으므로 GitHub의 실제 활성 ruleset이 필요하다.
-이 코드 변경만으로 원격 보호가 설정됐다고 판단하지 않는다.
+`ilil1/GovBiz`의 `main`에는 PR로 변경을 반영한다. [GitHub 보호 규칙](https://github.com/ilil1/GovBiz/rules/30497946)은 관리자에게도 적용된다. 리뷰 승인 수는 **0명**이며 최신 `main`을 반영하고 필수 검사를 충족하면 본인이 병합할 수 있다.
+
+## Codex에서 제출하기
+
+> $gstack-ship 이번 변경을 검증한 뒤 한국어로 커밋하고 작업 브랜치에 푸시해서 main 대상 PR을 만들어 줘. 병합은 하지 마.
+
+[프로젝트 스킬](../.agents/skills/gstack-ship/SKILL.md)은 [개발 규칙](../AGENTS.md)에 따라 변경 범위와 테스트를 확인한다. `main`에서 시작했다면 작업 브랜치로 옮긴다. 커밋만 요청한 경우에는 게시하지 않는다.
+
+| 시점 | 다섯 필수 CI의 동작 |
+| --- | --- |
+| 작업 브랜치에 첫 푸시 | PR이 열리기 전에는 실행하지 않는다. |
+| PR 생성·재개·새 커밋 푸시 | `pull_request`로 병합 후보를 검사한다. 같은 작업 브랜치의 `push`로 중복 실행하지 않는다. |
+| `main` 병합 | `push`로 최종 SHA를 검증한다. [운영 배포](../infrastructure/eks/docs/continuous-deployment.md)는 이 SHA의 필수 CI 결과를 사용한다. |
+| 배포 전용 브랜치·태그 발행 | 필수 CI를 다시 시작하지 않는다. |
+| 수동 CI 실행 | 전체 검증을 실행한다. 병합 후의 배포용 결과를 대체할 수 없다. |
+
+## 직접 제출하기
+
+GitHub CLI 인증을 준비한다. 아래 예시는 작업 브랜치에서 변경 범위를 검증하고 커밋한 뒤 실행한다. 제목과 [PR 본문](../.github/pull_request_template.md)은 실제 작업에 맞춰 작성한다.
+
+```bash
+git fetch --no-tags origin main
+python3 -B infrastructure/release/ship.py check
+mkdir -p work
+cp .github/pull_request_template.md work/pr.md
+```
+
+`check`는 로컬 상태만 읽는다. 출력된 브랜치와 전체 커밋 SHA를 검토한 뒤 `work/pr.md`를 채우고 아래 명령을 실행한다.
+
+```bash
+python3 -B infrastructure/release/ship.py publish \
+  --sha '<확인한 40자리 SHA>' --title '공고 검색 조건 검증 개선' --body-file work/pr.md
+```
+
+[`ship.py`](../infrastructure/release/ship.py)는 원격 대상과 최신 `main`, 작업 브랜치의 커밋을 대조한다. `main`, `deploy/` 및 분리된 HEAD에서는 게시할 수 없다. 검증한 커밋만 푸시하고 같은 브랜치의 열린 PR이 있으면 제목과 본문을 보존한다. 원격 푸시 후 PR 생성에 실패하면 같은 명령으로 다시 확인한다. 출력된 PR 주소는 제출 결과이며 CI 성공, 병합 또는 배포 완료를 의미하지 않는다.
 
 ## 필수 검증
 
-[ci_policy.py](../infrastructure/release/ci_policy.py)가 다섯 workflow의 18개 작업과
+[ci_policy.py](../infrastructure/release/ci_policy.py)가 다섯 workflow의 19개 작업과
 다음 다섯 종합 판정의 이름을 관리한다. 이미지 발행의 [gate.py](../infrastructure/release/gate.py)도
-같은 목록을 사용한다. 필수 check 이름은 총 **23개**다. 각 workflow의 영향 범위를
+같은 목록을 사용한다. 필수 check 이름은 총 **24개**다. 각 workflow의 영향 범위를
 계산하는 job ID는 `changes`, 표시명은 `CI scope / ...`다. 이 다섯 job은 별도로 실행하며
 필수 check 목록에 추가하지 않는다.
 
@@ -20,15 +52,14 @@ PR 리뷰 승인 수는 **0명**으로 유지한다. 필수 CI 성공과 리뷰 
 | `infra-ci.yml` | `Required CI / Infra` |
 | `llmops-ci.yml` | `Required CI / LLMOps` |
 
-LLMOps는 파이프라인·취소/예산·Kubernetes 복구를 독립 job으로 병렬 실행한다. 세 결과를
-모두 종합 판정에 포함하며, 원격 ruleset 갱신 전에도 종합 판정과 이미지 발행 가드가 실패를 차단한다.
+LLMOps는 파이프라인, 취소·예산, Kubernetes 백업·복원, 새 Kubernetes 평가를 독립 job으로 검증한다. 네 작업 모두 종합 판정에 포함한다.
 
-다섯 workflow는 경로 필터 없이 push와 PR마다 실행한다. 각 `changes` job이 영향받는 작업을
+다섯 workflow는 경로 필터 없이 `main` push와 PR에서 실행한다. 각 `changes` job이 영향받는 작업을
 선택하고, `always()`로 실행하는 종합 job은 선택된 작업이 모두 `success`일 때만 성공한다.
 정책이 명시적으로 비대상으로 판정한 작업의 `skipped`만 허용하며, 선택된 작업의 실패·취소·
 건너뛰기나 작업 누락은 실패다. 발행 가드도 `changes`와 실제 job 결과를 함께 확인한다.
 GitHub가 개별 skipped check를 병합 허용으로 취급할 수 있으므로 종합 판정이 필요하다.
-18개 작업 이름도 필수로 유지해 재실행 중인 작업을 이전 종합 판정 성공만으로
+19개 작업 이름도 필수로 유지해 재실행 중인 작업을 이전 종합 판정 성공만으로
 통과시키지 않는다. workflow 전체가 시작되지 않으면 새 SHA의 필수 check가 없으므로 병합은
 대기한다. 작업 이름·matrix·의존관계 변경은 정책 테스트로 확인한다.
 
@@ -67,22 +98,22 @@ GitHub가 개별 skipped check를 병합 허용으로 취급할 수 있으므로
 
 ```bash
 python3 -B infrastructure/release/merge_protection.py check \
-  --repository ilil1/SKN34-4th-1Team --branch main
+  --repository ilil1/GovBiz --branch main
 
 mkdir -p work/merge-protection
 python3 -B infrastructure/release/merge_protection.py ruleset \
-  --repository ilil1/SKN34-4th-1Team --branch main \
+  --repository ilil1/GovBiz --branch main \
   > work/merge-protection/ruleset.json
 ```
 
 JSON은 `main`에만 적용하는 전용 ruleset이다. PR 경로·리뷰 0명·최신 base 반영·GitHub Actions 앱에
-묶인 23개 check·빈 bypass 목록을 포함한다. 별도 배포 브랜치를 만들지 않는다.
+묶인 24개 check·빈 bypass 목록을 포함한다. 별도 배포 브랜치를 만들지 않는다.
 기존 deletion/non-fast-forward 규칙이나 조직 규칙은 삭제·교체하지 않는다.
 
 1. 이 정책을 처음 도입하는 PR에서 전체 작업과 다섯 종합 판정이 실제 성공하는지 먼저 확인한다.
 2. **Settings → Rules → Rulesets**에서 JSON을 가져오거나 같은 전용 ruleset을 설정한다.
    동명 ruleset이 있으면 수정하며 중복 생성하지 않는다. 대상 `main`, `Active`, 승인 0명,
-   필수 check 23개, strict, bypass 없음이 검토 대상이다.
+   필수 check 24개, strict, bypass 없음이 검토 대상이다.
 3. 위 `check`를 다시 실행한다. 활성 branch rules와 원본 ruleset, 기존 branch protection까지 조회한다.
    다른 조직·저장소 규칙이 리뷰를 요구하거나 우회를 허용하면 보고하며 자동으로 약화하지 않는다.
 4. 시험 PR에서 선택된 작업의 실패/실행 중에는 병합할 수 없고, 최신 SHA에서 선택된 작업과
@@ -105,8 +136,4 @@ JSON은 `main`에만 적용하는 전용 ruleset이다. PR 경로·리뷰 0명·
 [branch rules API](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch),
 [job 의존성](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds).
 
-2026-10-01 클라우드 조회에서 `main`의 유효 ruleset `govbiz-source-main`(24174638)은
-삭제·non-fast-forward 방지 두 규칙과 빈 bypass 목록을 반환했다. 필수 CI 규칙은 없었다.
-별도 classic branch protection은 `Resource not accessible by integration`(403)으로 조회하지 못해
-전체 정책 판정은 `UNKNOWN`이다. 이 관찰은 원격 설정 적용이나 실제 병합 차단 검증이 아니다.
-과거 결과를 현재 상태로 재사용하지 않으며 원격 적용과 시험 PR 검증은 남아 있다.
+저장소에 남은 과거 조회 기록으로 현재 설정을 판단하지 않는다. 작업 이름 또는 행렬이 달라지면 `ci_policy.py`의 목록과 GitHub의 활성 규칙을 함께 점검한다.

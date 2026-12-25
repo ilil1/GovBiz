@@ -143,10 +143,16 @@ PC의 읽기 인증과 CI의 임시 `GITHUB_TOKEN`은 별개입니다. **기존 
 별도 발행용 PAT나 다른 저장소 쓰기 토큰을 등록하지 않습니다. 최초 빈 패키지를 만드는 일회용
 `write:packages` PAT는 초기 준비 후 폐기합니다. `read:packages` 토큰으로는 패키지를 생성할 수 없습니다.
 
-## 발행되는 시점
+## GovBiz 변경 제출과 운영 배포
+
+[`$gstack-ship`](../../.agents/skills/gstack-ship/SKILL.md)으로 변경을 검토하고 작업 브랜치에서 한국어 커밋과 PR을 준비합니다. [`ship.py check`](ship.py)는 로컬 커밋과 기준 브랜치를 확인합니다. `publish`는 지정한 SHA만 푸시하고 PR을 만들거나 기존 PR의 대상과 SHA를 확인합니다. 자동 병합·배포는 수행하지 않습니다.
+
+다섯 필수 CI는 PR에서 병합 후보를, `main` push에서 최종 배포 커밋을 검증합니다. 작업 브랜치 push는 별도 검증을 시작하지 않습니다. [PR 제출과 필수 CI](../../docs/merge-protection.md) 및 [EKS 운영 배포](../eks/docs/continuous-deployment.md)를 참고하세요.
+
+## 개인 포크의 GHCR 이미지 발행 시점
 
 병합 보호는 [리뷰 0명·필수 CI 규칙](../../docs/merge-protection.md)을 따른다.
-발행 가드와 병합 규칙은 `ci_policy.py`의 기존 16개 작업·종합 판정 5개를 공유한다.
+발행 가드와 병합 규칙은 `ci_policy.py`의 19개 작업·종합 판정 5개를 공유한다.
 원격 ruleset 적용과 우회 권한 확인은 코드 변경이나 발행 성공으로 대신하지 않는다.
 
 **작업 브랜치에 push하는 것만으로는 발행하지 않습니다.**
@@ -175,11 +181,11 @@ A의 원본 포함 관계와 동일 SHA의 필수 CI·receipt 검증을 계속 �
 포크를 만든 것만으로 기존 커밋의 push CI가 생기지는 않습니다. 이 기능을 포함한 코드가 먼저
 원본에 병합되고 포크에 동기화돼야 하며, 필요한 다섯 CI 실행이 없는 경우 발행을 건너뜁니다.
 수동 `MSA image candidates` 실행도 이 검증을 우회하지 않습니다.
-다섯 CI workflow는 문서 변경·빈 커밋을 포함한 모든 push와 PR에서 실행합니다. 각 `changes`
+다섯 CI workflow는 문서 변경·빈 커밋을 포함한 `main` push와 PR에서 실행합니다. 각 `changes`
 job(표시명 `CI scope / ...`)이 영향받는 작업을 선택하고, `always()` 종합 판정은 선택된 작업의
 실제 성공을 요구합니다. 발행 가드도 최신 실행·재실행의 `changes`와 job 결과를 확인합니다. 정책이 명시적으로 비대상으로
 판정한 작업의 건너뛰기만 허용하며, 선택된 작업의 건너뛰기·실패·취소나 job 누락은 차단합니다.
-기존 필수 check 21개 이름에 취소·예산 및 Kubernetes 복구 check 2개를 더해 총 23개를 검사합니다.
+GitHub Actions의 필수 검사 24개를 확인합니다.
 `changes` 다섯 개는 필수 목록과 별도로 검사합니다.
 
 범위는 각 workflow의 마지막 성공한 조상 실행부터 현재 SHA까지의 누적 변경으로 계산해
@@ -191,7 +197,7 @@ job(표시명 `CI scope / ...`)이 영향받는 작업을 선택하고, `always(
 확인되어야 건너뛸 수 있습니다. 발행과 배포 입력 검증 시에도 같은 조건을 다시 검사합니다.
 수동 CI의 성공은 발행에 필요한 동일 SHA의 push CI 검증을 대체하지 않습니다.
 
-LLMOps의 긴 통합 검증은 별도 GitHub-hosted runner 세 개에서 동시에 실행합니다.
+LLMOps의 긴 통합 검증은 네 작업으로 나눠 병렬로 실행합니다.
 Core 캡처 생성 → 등록 → Ops 재생처럼 데이터를 이어받는 단계만 같은 job에 둡니다.
 
 | Job | 검증 범위 | 준비 및 격리 |
@@ -199,6 +205,7 @@ Core 캡처 생성 → 등록 → Ops 재생처럼 데이터를 이어받는 단
 | `integration` | 추적·실제 Core 캡처·MySQL 예산 정산·Ops 로그인/재생·암호화 백업 | 자체 MySQL·Compose와 캡처 사용 |
 | `cancellation` | 고정 문맥 13개·RAG 6개 취소/예산/복구 시나리오 | 자체 Compose 프로젝트·자격 증명·볼륨 생성 |
 | `kubernetes` | PVC·Ops DB 복구·평가 실행기 재시작 | 새 checkout에서 이미지 빌드, 웹 의존성/Chromium 설치, 일회용 kind 클러스터 사용 |
+| `evaluation` | 새 Kubernetes 환경에서 평가 실행 | 복원 작업과 독립된 일회용 kind 클러스터 사용 |
 
 Core/AI/Web 컨테이너 통합, Catalog 통합, Ops 컨테이너 검증도 다른 job의 산출물을
 읽지 않으므로 단위 테스트 완료를 기다리지 않습니다. 각 workflow의 `Required CI / ...`가

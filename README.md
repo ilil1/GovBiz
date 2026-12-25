@@ -103,7 +103,9 @@ flowchart LR
 
 ## CI/CD · Kubernetes 배포 구성 관리
 
-GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 검증한 배포 설정을 Git에 발행합니다. Argo CD는 각 Application이 추적하는 태그 또는 브랜치에서 설정을 읽어 Kubernetes에 동기화합니다.
+작업 브랜치에서 [PR을 열거나 갱신](docs/merge-protection.md)하면 GitHub Actions가 변경 범위에 맞게 테스트와 빌드를 실행합니다. Codex에서는 [`$gstack-ship`](.agents/skills/gstack-ship/SKILL.md)으로 변경 검토부터 한국어 커밋과 PR 제출까지 진행할 수 있습니다.
+
+`main`에 병합하면 최종 커밋을 다시 검증합니다. 배포 조건을 충족하면 GitHub Actions가 배포 설정을 Git에 발행하고 Argo CD가 각 Application의 태그 또는 브랜치에서 설정을 읽어 Kubernetes에 동기화합니다.
 
 | 배포 대상 | 구성 방식 | 관리 단위 |
 |---|---|---|
