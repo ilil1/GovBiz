@@ -27,6 +27,9 @@ class RepositoryBoundaryTests(unittest.TestCase):
             root = Path(tmp)
             self.make_repository(root)
             for path in ("argocd/argocd-config.yaml",
+                         "official-charts/argo-cd/eks/values.yaml",
+                         "official-charts/argo-rollouts/eks/values.yaml",
+                         "tests/observability_placement.py",
                          "argocd/applications/local-evaluation/Kustomization",
                          "argocd/projects/local/Kustomization",
                          "argocd/applications/eks/Kustomization",

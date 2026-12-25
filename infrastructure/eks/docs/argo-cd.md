@@ -101,7 +101,13 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 ### 현재 Argo 자원 배치
 
-`govbiz-gitops`에서 Argo CD의 대시보드 서버 1개만 [관측 노드를 우선](autoscaling.md#관측-노드-우선-배치)합니다. 나머지 Argo CD Pod 4개와 Argo Rollouts 컨트롤러 1개에는 특정 노드 그룹을 지정하지 않습니다.
+`govbiz-gitops`의 Argo CD Pod 5개와 Argo Rollouts 컨트롤러 1개는 모두 [관측 노드를 우선](autoscaling.md#관측-노드-우선-배치)합니다. 관측 노드에 장애가 생기면 여유 자원이 있는 application 노드에도 배치할 수 있습니다.
+
+```sh
+kubectl get nodes -L govbiz.io/workload-pool
+kubectl -n govbiz-gitops get pods -o wide
+```
+
 새 노드나 외부 LoadBalancer는 만들지 않았습니다. 설치 manifest의 기본값에는 자원 제한이 없어
 아래 값을 적용했습니다. 재설치할 때도 같은 배치·자원 설정을 유지합니다.
 

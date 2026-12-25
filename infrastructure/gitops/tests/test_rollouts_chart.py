@@ -8,6 +8,8 @@ import unittest
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 from infrastructure.gitops.scripts.release.platform_release import ROLLOUTS_BRANCH, ROLLOUTS_PATH, ROOT
 
 CHART = ROOT / ROLLOUTS_PATH
@@ -112,6 +114,7 @@ class RolloutsChartTests(unittest.TestCase):
         deployment = self.rows["Deployment", NAME]["spec"]
         self.assertEqual(deployment["replicas"], 1)
         pod = deployment["template"]["spec"]
+        assert_observability_preferred(self, pod)
         self.assertEqual(pod["serviceAccountName"], NAME)
         policy = yaml.safe_load((CHART.parent / "prometheus/eks/networkpolicy.yaml").read_text())
         peer, = [peer for peer in policy["spec"]["ingress"][0]["from"] if "namespaceSelector" in peer]

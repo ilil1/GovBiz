@@ -151,6 +151,16 @@ class ArgoChartTests(unittest.TestCase):
             self.assertEqual(spec["replicas"], 1)
             pod = spec["template"]["spec"]
             pods[name] = pod
+            with self.subTest(workload=name):
+                # The official soft preset uses 1. The server overrides the chart affinity.
+                assert_observability_preferred(self, pod, weight=100 if name == "argocd-server" else 1)
+                anti = pod["affinity"]["podAntiAffinity"]
+                self.assertNotIn("requiredDuringSchedulingIgnoredDuringExecution", anti)
+                first = anti["preferredDuringSchedulingIgnoredDuringExecution"][0]
+                self.assertEqual(first["weight"], 100)
+                self.assertEqual(first["podAffinityTerm"]["topologyKey"], "kubernetes.io/hostname")
+                self.assertEqual(first["podAffinityTerm"]["labelSelector"]["matchLabels"],
+                                 {"app.kubernetes.io/name": name})
             self.assertEqual(spec["template"]["metadata"]["labels"]["app.kubernetes.io/name"], name)
             self.assertEqual(pod["serviceAccountName"], name)
             self.assertEqual(pod["automountServiceAccountToken"], name != "argocd-repo-server")
@@ -184,7 +194,6 @@ class ArgoChartTests(unittest.TestCase):
         self.assertEqual(spec["strategy"]["rollingUpdate"], {"maxSurge": 0, "maxUnavailable": 1})
         pod = spec["template"]["spec"]
         self.assertFalse(pod.get("initContainers"))
-        assert_observability_preferred(self, pod)
         terms = pod["affinity"]["podAntiAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
         self.assertEqual([item["weight"] for item in terms], [100, 5])
         server, = pod["containers"]
