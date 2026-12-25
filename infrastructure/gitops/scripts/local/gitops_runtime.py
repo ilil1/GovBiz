@@ -36,7 +36,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
     if (
         project.get("kind") != "AppProject"
         or meta.get("name") != "govbiz-fork"
-        or meta.get("namespace") != "argocd"
+        or meta.get("namespace") != "govbiz-gitops"
         or not meta.get("uid")
         or meta.get("deletionTimestamp")
         or encoded(project.get("spec")) != encoded(desired["spec"])
@@ -54,7 +54,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
         for app in applications
         if not (
             app.get("metadata", {}).get("name") in evaluation_names
-            and app.get("metadata", {}).get("namespace") == "argocd"
+            and app.get("metadata", {}).get("namespace") == "govbiz-gitops"
             and app.get("spec", {}).get("project") == "govbiz-evaluation"
             and app.get("spec", {}).get("destination")
             == {
@@ -125,7 +125,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
                 )
         if (
             app.get("kind") != "Application"
-            or meta.get("namespace") != "argocd"
+            or meta.get("namespace") != "govbiz-gitops"
             or not meta.get("uid")
             or meta.get("deletionTimestamp")
             or spec.get("project") != "govbiz-fork"

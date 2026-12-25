@@ -3,7 +3,7 @@
 [자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/official-charts/argo-cd/eks/values.yaml)
 
 [EKS 설치 도구](bootstrap.md)가 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
-동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
+`govbiz-gitops`에는 Argo CD Pod 5개(동기화 엔진 4개와 대시보드 1개)와 Argo Rollouts 컨트롤러 1개가 있다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
 [개인 kind](../../gitops/docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 같은 차트에 로컬 설정을 적용하고 루프백 포트 포워딩으로 접속한다.
 
@@ -13,7 +13,7 @@
 
 ## 구성과 관리 범위
 
-- `argocd-server`는 observability 노드에 1개 실행한다. CPU 요청 50m·제한 500m,
+- `argocd-server`는 1개 실행하며 [관측 노드 우선 배치](autoscaling.md#관측-노드-우선-배치)를 사용한다. CPU 요청 50m·제한 500m,
   메모리 요청 128Mi·제한 384Mi다. 좁은 예약 공간에서 대시보드 교체가 멈추지 않도록
   `maxSurge: 0`, `maxUnavailable: 1`을 사용한다. 교체 중에는 대시보드만 잠시 중단된다.
 - controller·repo-server·Redis·ApplicationSet controller와 서버를 함께 관리한다.
@@ -38,15 +38,15 @@
 
 ## 최초 설치 확인
 
-[최초 설치](bootstrap.md) 전에 observability 노드의 예약 여유를 확인한다.
+[최초 설치](bootstrap.md) 전에 두 노드 그룹의 여유 자원을 확인한다.
 설치 후 전용 kubeconfig로 릴리스와 서버 상태를 확인한다. 별도 서버 설치 명령은 없다.
 
 ```powershell
 $targetKube = '<운영 EKS kubeconfig 경로>'
 kubectl --kubeconfig $targetKube config current-context
-helm --kubeconfig $targetKube -n argocd status argocd
-kubectl --kubeconfig $targetKube -n argocd get applications,pods,services
-kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-server --timeout=180s
+helm --kubeconfig $targetKube -n govbiz-gitops status argocd
+kubectl --kubeconfig $targetKube -n govbiz-gitops get applications,pods,services
+kubectl --kubeconfig $targetKube -n govbiz-gitops rollout status deployment/argocd-server --timeout=180s
 ```
 
 `argocd-cm`의 `users.anonymous.enabled`가 없거나 `false`여야 하고, `admin.enabled`는 없거나 `true`여야 한다.
@@ -69,7 +69,7 @@ kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-serv
 터미널이나 파일에 출력하지 않고 Windows 클립보드로 복사한다.
 
 ```powershell
-$encodedPassword = kubectl --kubeconfig $targetKube -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'
+$encodedPassword = kubectl --kubeconfig $targetKube -n govbiz-gitops get secret argocd-initial-admin-secret -o jsonpath='{.data.password}'
 if ($LASTEXITCODE -ne 0) { throw '초기 암호 조회 실패: 기존 관리자 암호를 확인하세요.' }
 [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encodedPassword)) | Set-Clipboard
 Remove-Variable encodedPassword
@@ -108,7 +108,7 @@ WebSocket을 사용하는 기능은 이번 접속 검증 범위에 포함하지 
 Kubernetes 접근 권한이 있는 관리자는 네트워크 경로를 분리해 진단할 때만 아래 터널을 사용할 수 있다.
 
 ```powershell
-kubectl --kubeconfig $targetKube -n argocd port-forward --address 127.0.0.1 service/argocd-server 18443:8080
+kubectl --kubeconfig $targetKube -n govbiz-gitops port-forward --address 127.0.0.1 service/argocd-server 18443:8080
 ```
 
 진단 주소는 `https://localhost:18443/argocd/`이며 서버는 AWS EKS에 있다.

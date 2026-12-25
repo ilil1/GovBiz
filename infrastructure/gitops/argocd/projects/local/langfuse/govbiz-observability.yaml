@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-observability
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
   - https://langfuse.github.io/langfuse-k8s

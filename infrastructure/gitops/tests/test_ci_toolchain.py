@@ -47,6 +47,12 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/eks/scripts/bootstrap.py",
+            "infrastructure/gitops/tests/observability_placement.py",
+            "infrastructure/gitops/official-charts/argo-rollouts/eks/values.yaml",
+            "infrastructure/gitops/tests/test_rollouts_chart.py",
+            "infrastructure/gitops/official-charts/prometheus/eks/values.yaml",
+            "infrastructure/gitops/official-charts/grafana/eks/values.yaml",
+            "infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/eks/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/local/values.yaml",
             "infrastructure/gitops/official-charts/argo-cd/common.yaml",
@@ -86,9 +92,11 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
+            ("kubernetes-manifests", "tests/observability_placement.py tests/test_{prometheus,grafana,argocd_helm,rollouts_chart,cluster_autoscaler,ai_canary}.py"),
             ("kubernetes-manifests", "for target in eks local; do"),
             ("kubernetes-manifests", "scripts/local/fork_cluster.py --help"),
-            ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n argocd"),
+            ("kubernetes-manifests", "helm lint official-charts/argo-rollouts/*.tgz --strict -n govbiz-gitops"),
+            ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n govbiz-gitops"),
             ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd/{plugin.yaml,render.py} tests/test_argocd_helm.py"),
             ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
             ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),

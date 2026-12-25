@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: govbiz-ops
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   project: govbiz-ops
   destination:

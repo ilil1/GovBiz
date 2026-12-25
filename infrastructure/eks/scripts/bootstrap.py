@@ -83,17 +83,17 @@ def secret_objects(config, settings):
         REDIS_AUTH=values["REDIS_PASSWORD"], LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY=values["MINIO_PASSWORD"],
         LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY=values["MINIO_PASSWORD"])
     if config.get("repositoryToken"):
-        grouped["argocd", "govbiz-repository"] = {
+        grouped["govbiz-gitops", "govbiz-repository"] = {
             "type": "git", "url": REPO, "username": "x-access-token", "password": config["repositoryToken"]}
     for (ns, name), fields in grouped.items():
         meta = {"name": name, "namespace": ns}
-        if ns == "argocd":
+        if ns == "govbiz-gitops":
             meta["labels"] = {"argocd.argoproj.io/secret-type": "repository"}
         yield {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "stringData": fields}
 
 
 def registration_names(names):
-    return [{"kind": kind, "metadata": {"name": name, "namespace": "argocd"}}
+    return [{"kind": kind, "metadata": {"name": name, "namespace": "govbiz-gitops"}}
             for name in names for kind in ("AppProject", "Application")]
 
 
@@ -180,7 +180,7 @@ REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac"
 def registration_state(row, installation):
     """Only resume an interrupted create from this installation, never adopt by name."""
     resource = row["kind"].lower() + "/" + row["metadata"]["name"]
-    raw = kube("-n", "argocd", "get", resource, "--ignore-not-found", "--show-managed-fields", "-o", "json")
+    raw = kube("-n", "govbiz-gitops", "get", resource, "--ignore-not-found", "--show-managed-fields", "-o", "json")
     if not raw:
         return None
     current = json.loads(raw)
@@ -210,7 +210,7 @@ def finish_registration(row, current, installation):
     update = {"metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"],
                            "labels": {"govbiz.io/bootstrap": installation}}}
     resource = row["kind"].lower() + "/" + row["metadata"]["name"]
-    kube("-n", "argocd", "patch", resource, "--type=merge", "-p", json.dumps(update))
+    kube("-n", "govbiz-gitops", "patch", resource, "--type=merge", "-p", json.dumps(update))
 
 
 def create_registrations(stage, rows, installation):
@@ -218,7 +218,7 @@ def create_registrations(stage, rows, installation):
     states = [registration_state(row, installation) for row in rows]
     path = ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
     if all(state is None for state in states):
-        kube("-n", "argocd", "create", "-k", str(path), "--field-manager=govbiz-bootstrap-" + installation)
+        kube("-n", "govbiz-gitops", "create", "-k", str(path), "--field-manager=govbiz-bootstrap-" + installation)
         states = [registration_state(row, installation) for row in rows]
         if None in states:
             raise ValueError("Incomplete registration: " + stage)
@@ -230,7 +230,7 @@ def create_registrations(stage, rows, installation):
     for row, state in zip(rows, states, strict=True):
         if state is None:
             # A partial retry must not submit the whole directory again.
-            create_once(retry[row["kind"], "argocd", row["metadata"]["name"]], installation)
+            create_once(retry[row["kind"], "govbiz-gitops", row["metadata"]["name"]], installation)
         elif state != "registered":
             finish_registration(row, state, installation)
 
@@ -240,7 +240,7 @@ def ready(rows, revision=None, *, pending_claims=False):
         if row["kind"] != "Application":
             continue
         name = row["metadata"]["name"]
-        app = json.loads(kube("-n", "argocd", "get", "application", name, "-o", "json"))
+        app = json.loads(kube("-n", "govbiz-gitops", "get", "application", name, "-o", "json"))
         if app.get("operation"):
             return False
         status = app.get("status", {})
@@ -591,7 +591,7 @@ def install_rollouts(installation, sha):
     if states[1] is None:
         # The raw upstream Deployment uses a different immutable selector. Never replace it.
         for scope, resources in (
-            (("-n", "argo-rollouts"), ("deployment/argo-rollouts", "serviceaccount/argo-rollouts",
+            (("-n", "govbiz-gitops"), ("deployment/argo-rollouts", "serviceaccount/argo-rollouts",
                                       "service/argo-rollouts-metrics", "configmap/argo-rollouts-config",
                                       "secret/argo-rollouts-notification-secret")),
             ((), (*ROLLOUTS_CRDS, "clusterrolebinding/argo-rollouts", "clusterrole/argo-rollouts",
@@ -601,7 +601,6 @@ def install_rollouts(installation, sha):
                 if kube(*scope, "get", resource, "--ignore-not-found", "-o", "name"):
                     raise ValueError("Unmanaged Argo Rollouts resource: " + resource)
     check_source(sha)
-    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argo-rollouts"}}, installation)
     revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
                                   ROLLOUTS_BRANCH, ROLLOUTS_PATH)
     if states != ["registered", "registered"]:
@@ -609,7 +608,7 @@ def install_rollouts(installation, sha):
     version = yaml.safe_load((ROOT / ROLLOUTS_PATH / "chart.lock.yaml").read_text())["version"]
     wait_for(lambda: ready(rows, [version, revision]), "Check Argo Rollouts sync")
     kube("wait", "--for=condition=Established", *ROLLOUTS_CRDS, "--timeout=120s", timeout=140)
-    kube("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts", "--timeout=300s", timeout=320)
+    kube("-n", "govbiz-gitops", "rollout", "status", "deployment/argo-rollouts", "--timeout=300s", timeout=320)
 
 
 def install_prometheus(installation, sha):
@@ -655,9 +654,9 @@ def install_argocd(installation):
     env = argocd.helm_env()
     if command("helm", "version", "--template", "{{.Version}}", env=env) != HELM_VERSION:
         raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
-    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
+    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "govbiz-gitops"}}, installation)
     owner = "govbiz.io/bootstrap=" + installation
-    lookup = ("helm", "list", "-n", "argocd", "--filter", "^argocd$", "--short")
+    lookup = ("helm", "list", "-n", "govbiz-gitops", "--filter", "^argocd$", "--short")
     if command(*lookup, env=env) and command(*lookup, "--selector", owner, env=env) != "argocd":
         raise ValueError("Refusing to replace a foreign Argo CD Helm release")
     # No --take-ownership or force replacement of a non-Helm Core installation.
@@ -667,18 +666,18 @@ def install_argocd(installation):
          "crd/applicationsets.argoproj.io", "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server",
                      "deployment/argocd-server"):
-        kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
+        kube("-n", "govbiz-gitops", "rollout", "status", resource, "--timeout=300s", timeout=320)
 
 
 def install(stages, installation, sha, account):
     install_argocd(installation)
     # Private repositories must be accessible before the first Argo sync.
     for row in stages["secrets"]:
-        if row["metadata"]["namespace"] == "argocd":
+        if row["metadata"]["namespace"] == "govbiz-gitops":
             create_once(row, installation)
     sync_foundation(stages, installation, sha)
     for row in stages["secrets"]:
-        if row["metadata"]["namespace"] != "argocd":
+        if row["metadata"]["namespace"] != "govbiz-gitops":
             create_once(row, installation)
     check_source(sha)
     sync_release_rbac(installation, sha)

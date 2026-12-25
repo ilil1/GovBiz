@@ -13,7 +13,7 @@ def _render(environment):
         kind, meta = row["kind"], row["metadata"]
         name = meta["name"]
         group = {"AppProject": projects, "Application": apps}[kind]
-        if meta["namespace"] != "argocd" or name in group:
+        if meta["namespace"] != "govbiz-gitops" or name in group:
             raise ValueError("Unexpected registration identity: " + name)
         group[name] = row
     if projects.keys() != apps.keys() or any(app["spec"]["project"] != name for name, app in apps.items()):

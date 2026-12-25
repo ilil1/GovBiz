@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-eks-release
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
   - https://github.com/ilil1/GovBiz.git
@@ -12,7 +12,7 @@ spec:
   - server: https://kubernetes.default.svc
     namespace: govbiz-evaluation
   - server: https://kubernetes.default.svc
-    namespace: argocd
+    namespace: govbiz-gitops
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
   - group: rbac.authorization.k8s.io

@@ -13,7 +13,7 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: grafana, app.kubernetes.io/instance: govbiz-grafana}
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
+            matchLabels: {kubernetes.io/metadata.name: govbiz-gitops}
           podSelector:
             matchLabels: {app.kubernetes.io/name: argo-rollouts}
       ports: [{protocol: TCP, port: 9090}]

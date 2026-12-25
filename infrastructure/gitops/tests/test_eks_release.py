@@ -753,7 +753,7 @@ class EksReleaseTests(unittest.TestCase):
         expected = {
             "govbiz-msa": ("apps", "deployments", ["core-service", "catalog-service", "ai-service", "ops-service"]),
             "govbiz-evaluation": ("apps", "deployments", ["evaluation-runner"]),
-            "argocd": ("argoproj.io", "applications", ["govbiz-ops", "govbiz-catalog", "govbiz-ai", "govbiz-core", "govbiz-evaluation-runner", "govbiz-api-gateway",
+            "govbiz-gitops": ("argoproj.io", "applications", ["govbiz-ops", "govbiz-catalog", "govbiz-ai", "govbiz-core", "govbiz-evaluation-runner", "govbiz-api-gateway",
                 "govbiz-data-core-mysql", "govbiz-data-catalog-mysql", "govbiz-data-ops-mysql",
                 "govbiz-data-redis", "govbiz-data-elasticsearch", "govbiz-data-rabbitmq",
                 "govbiz-data-qdrant", "govbiz-evaluation-prefect", "govbiz-observability", "govbiz-cluster-autoscaler"]),

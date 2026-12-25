@@ -164,7 +164,7 @@ class DormantStatusTests(unittest.TestCase):
             patch.object(
                 release.fork_cluster,
                 "commands",
-                return_value=(["kubectl"], [], ["kubectl", "-n", "argocd"]),
+                return_value=(["kubectl"], [], ["kubectl", "-n", "govbiz-gitops"]),
             )
         )
         self.context = self.enterContext(
@@ -215,7 +215,7 @@ class DormantStatusTests(unittest.TestCase):
     def observe(self):
         return dormant.observe(
             ["kubectl"],
-            ["kubectl", "-n", "argocd"],
+            ["kubectl", "-n", "govbiz-gitops"],
             self.bound,
             self.report,
             self.rendered,

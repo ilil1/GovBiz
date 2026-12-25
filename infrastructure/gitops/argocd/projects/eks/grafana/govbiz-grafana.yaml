@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-grafana
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
     - https://grafana-community.github.io/helm-charts

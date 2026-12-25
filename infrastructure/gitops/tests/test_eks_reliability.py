@@ -79,11 +79,12 @@ class EksReliability(unittest.TestCase):
         for states in ([None, None], ["registered", None], ["registered", "registered"]):
             with (self.subTest(states=states), patch.object(bootstrap, "registration_state", side_effect=states),
                   patch.object(bootstrap, "kube", return_value="") as kube,
-                  patch.object(bootstrap, "check_source"), patch.object(bootstrap, "create_once"),
+                  patch.object(bootstrap, "check_source"), patch.object(bootstrap, "create_once") as create,
                   patch.object(bootstrap, "create_registrations") as register,
                   patch.object(bootstrap, "publish_eks_source", return_value="approved") as publish,
                   patch.object(bootstrap, "ready", return_value=True) as ready):
                 bootstrap.install_rollouts("ours", "sha")
+                create.assert_not_called()  # Argo CD already owns the shared namespace.
                 self.assertEqual(publish.call_args.args[-2:], (bootstrap.ROLLOUTS_BRANCH, bootstrap.ROLLOUTS_PATH))
                 ready.assert_called_once_with(rows, ["2.40.5", "approved"])
                 if states[1] is None:
@@ -94,7 +95,7 @@ class EksReliability(unittest.TestCase):
                 self.assertEqual(wait.args[:2], ("wait", "--for=condition=Established"))
                 self.assertEqual(len(bootstrap.ROLLOUTS_CRDS), 5)
                 self.assertEqual(wait.args[2:-1], bootstrap.ROLLOUTS_CRDS)
-                self.assertEqual(controller.args[:5], ("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts"))
+                self.assertEqual(controller.args[:5], ("-n", "govbiz-gitops", "rollout", "status", "deployment/argo-rollouts"))
 
     def test_unmanaged_rollouts_resources_block_publication(self):
         for conflict in ("deployment/argo-rollouts", "clusterrole/argo-rollouts", "crd/rollouts.argoproj.io"):

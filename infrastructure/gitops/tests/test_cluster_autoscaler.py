@@ -8,6 +8,8 @@ from pathlib import Path
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 CHART = Path(__file__).resolve().parents[1] / "official-charts/cluster-autoscaler"
 NAME = "cluster-autoscaler"
 
@@ -59,7 +61,7 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertEqual(spec["template"]["metadata"]["labels"]["app.kubernetes.io/name"], NAME)
         self.assertEqual(spec["replicas"], 1)
         self.assertEqual(self.pod["serviceAccountName"], NAME)
-        self.assertEqual(self.pod["nodeSelector"], {"govbiz.io/workload-pool": "observability"})
+        assert_observability_preferred(self, self.pod)
         self.assertEqual(self.pod["priorityClassName"], "system-cluster-critical")
 
     def test_original_asg_scope_image_and_drain_budget(self):

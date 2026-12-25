@@ -5,6 +5,23 @@
 **최소 2 / 최대 3대**다. [node-pool.yaml](../cloudformation/node-pool.yaml)은 기존 풀에 대한 Cluster Autoscaler의
 Pod Identity 역할만 만든다. 노드·VPC·업무 데이터 볼륨은 생성하지 않는다.
 
+## 관측 노드 우선 배치
+
+EKS에서는 `nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution`으로 `govbiz.io/workload-pool=observability` 노드를 우선한다. 스케줄러는 자원 여유와 다른 배치 조건도 고려하므로 평상시에도 다른 노드를 선택할 수 있다.
+
+| 대상 | 설정 | 우선순위 가중치 |
+| --- | --- | --- |
+| Argo CD Application 컨트롤러, ApplicationSet 컨트롤러, repo-server, Redis | 공식 차트의 `global.affinity.nodeAffinity.type: soft` | 1 |
+| Argo CD 서버 | `server.affinity`에서 기존 Pod 분산 조건과 함께 지정 | 100 |
+| Argo Rollouts 컨트롤러 | `controller.affinity` | 100 |
+| Prometheus, Grafana, Cluster Autoscaler | 각 차트의 EKS values | 100 |
+
+가중치는 각 Pod의 배치 후보를 평가할 때 쓰인다. 가중치가 높은 Pod가 먼저 실행된다는 뜻은 아니다. Argo CD 차트에서는 구성 요소별 affinity가 공통 설정을 대체하므로 서버의 기존 규칙도 유지한다.
+
+- 관측 노드 장애로 기존 Pod가 퇴거되면 Kubernetes가 대체 Pod를 배치한다. 다른 노드에도 CPU·메모리·Pod 슬롯이 부족하면 대기한다. 단일 복제본은 재시작 중 일시 중단될 수 있으며, 관측 노드가 복구돼도 실행 중인 Pod가 자동으로 복귀하지 않는다.
+- Autoscaler의 확장 대상은 계속 `application` 그룹뿐이다. 기존 `safe-to-evict: "false"` 정책 때문에 Autoscaler가 옮겨 간 노드는 축소가 지연될 수 있다. Autoscaler 자체가 대기 중이면 직접 노드를 늘릴 수 없다.
+- 이 정책은 실행 위치에만 적용한다. 신규 설치 시에는 기존대로 두 그룹의 라벨과 준비 상태를 점검한다. Argo CD 5개 구성 요소는 Helm 설치 설정으로, Argo Rollouts와 나머지 세 서비스는 각각의 Argo CD Application으로 반영한다.
+
 ## PDB와 Autoscaler 적용
 
 | 보호 대상 | 관리 위치 | PDB 수 |
@@ -90,7 +107,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
   각 서비스의 기존 CPU 요청 100m와 메모리·사용 상한을 유지한다. Application controller
   50m, repo-server 25m, Cluster Autoscaler 25m로 제어 도구의 CPU 요청을 조정하며,
   메모리·CPU 상한은 유지한다. 서비스별 Application을 등록한 뒤 실제 부하를 측정해 요청량을 다시 산정한다.
-- 변경 후 Core·AI 각 하나와 Gateway 최대 두 개를 포함한 정상 CPU 요청은
+- Core·AI 각 하나와 Gateway 최대 두 개를 포함한 기존 배치 예시의 CPU 요청은
   application **1690m / 1930m**, observability **1790m / 1930m**다. 관측 노드의 여유 140m는
   repo-server·Autoscaler 각각의 25m 롤링 교체를 수용한다. 동시에 교체하면 한쪽이 잠시
   대기할 수 있다. 종료 중 Pod와 신규 시스템 애드온은 추가 자원을 사용하므로 따로 확인한다.
@@ -109,7 +126,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
   배포에서 수행하며, 중복 writer 생성이나 PDB 완화를 사용하지 않는다.
 - 기존 Metrics Server와 Cluster Autoscaler 1.36.0을 사용하며 EKS Auto Mode를 켜지 않는다.
   클러스터 minor 버전 변경 시 Autoscaler도 함께 검토한다.
-- Autoscaler는 고정된 observability 노드에서 실행한다. `pdb.yaml`의 `minAvailable: 1`은
+- Autoscaler는 observability 노드를 우선하며 application 노드에서도 실행할 수 있다. `pdb.yaml`의 `minAvailable: 1`은
   application 풀의 영속·단일 실행 Pod 12개의 자발적 퇴거를 차단한다. DB를 재시작하지 않고
   보호하며, 직접 Pod 삭제나 노드 장애를 막는 기능은 아니다.
 - HPA는 5분 안정화 후 한 번에 Pod 1개씩 줄인다. 노드는 10분의 축소 대기 시간을 둔다.
@@ -175,7 +192,7 @@ kubectl top nodes
 kubectl -n govbiz-msa get hpa
 kubectl -n kube-system get configmap cluster-autoscaler-status -o yaml
 kubectl get pvc -A
-kubectl -n argocd get application govbiz-core govbiz-ai govbiz-catalog govbiz-ops govbiz-evaluation-runner
+kubectl -n govbiz-gitops get application govbiz-core govbiz-ai govbiz-catalog govbiz-ops govbiz-evaluation-runner
 ```
 
 [AWS 노드 자동 확장](https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html) ·

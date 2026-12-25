@@ -8,7 +8,10 @@ import subprocess
 from pathlib import Path
 from urllib.parse import quote
 
-from ci_policy import SCOPE_NAMES, WORKFLOW_JOBS, WORKFLOWS, plan
+from ci_policy import (
+    LOOKUP_ERRORS, PR_PROOF, SCOPE_NAMES, SUMMARY_NAMES, WORKFLOW_JOBS, WORKFLOWS,
+    commit_tree, expected_names, latest_pr_runs, plan, successful_step, verify_pr_jobs,
+)
 from repository import from_ci, validate_branch
 
 # Merge protection and publication share the mandatory names, including summaries.
@@ -108,10 +111,19 @@ def blocked_reason(sha, fork, get=api, *, evidence=None):
     return ci_blocked_reason(sha, fork, get, evidence=evidence)
 
 
+def previous_scope_steps(filename, rows):
+    """Recognize existing push receipts only by their two original successful steps."""
+    return all(any(step.get("name") == label and step.get("conclusion") == "success"
+                   for step in rows.get(name, {}).get("steps", []))
+               for name, label in ((SCOPE_NAMES[filename], "Select required validation from verified changes"),
+                                   (SUMMARY_NAMES[filename], "Require every dependency to succeed")))
+
+
 def ci_blocked_reason(sha, fork, get=api, *, evidence=None):
     """Check exact push jobs; callers separately enforce source/branch authority."""
     if not valid_sha(sha):
         raise ValueError("A full source SHA is required")
+    pr_source = None
     for filename, required_jobs in WORKFLOWS.items():
         response = get(f"repos/{fork.repository}/actions/workflows/{filename}/runs"
                        f"?head_sha={sha}&branch={quote(fork.branch, safe='')}&event=push&per_page=100")
@@ -132,24 +144,48 @@ def ci_blocked_reason(sha, fork, get=api, *, evidence=None):
         jobs = jobs_response.get("jobs", [])
         # Keep existing check names, but require scope evidence before allowing an
         # unaffected job to be skipped. Legacy all-success runs remain valid.
-        scoped = isinstance(jobs, list) and any(
-            isinstance(job, dict) and job.get("name") == SCOPE_NAMES[filename] for job in jobs)
-        expected_names = set(required_jobs) | ({SCOPE_NAMES[filename]} if scoped else set())
+        if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+            return "ci_jobs_not_successful_or_incomplete:" + filename
+        rows = {job.get("name"): job for job in jobs}
+        scoped = SCOPE_NAMES[filename] in rows
+        expected = set(required_jobs) | ({SCOPE_NAMES[filename]} if scoped else set())
         selected_names = set(required_jobs)
-        if scoped and any(isinstance(job, dict) and job.get("conclusion") == "skipped" for job in jobs):
-            scope = plan(filename, fork.repository, fork.branch, sha, run["id"], get)
-            selected_names = {name for identity in scope["selected"]
-                              for name in WORKFLOW_JOBS[filename][identity]}
+        if scoped and any(job.get("conclusion") == "skipped" for job in jobs):
+            if fork.branch == "main" and not previous_scope_steps(filename, rows):
+                # Only the trusted main job resolves the merged PR. Recheck its pinned
+                # run, actual jobs and Git tree without granting release jobs PR access.
+                try:
+                    if any(job.get("run_attempt") != run["run_attempt"] for job in jobs):
+                        return "ci_run_changed:" + filename
+                    successful_step(rows[SCOPE_NAMES[filename]], f"Select CI scope for refs/heads/main @ {sha}")
+                    proof = successful_step(rows[SUMMARY_NAMES[filename]],
+                                            "Verify required CI / " + PR_PROOF.pattern)
+                    number, head, source_id, attempt = proof.groups()
+                    if pr_source is None:
+                        tree, _ = commit_tree(fork.repository, sha, get)
+                        pr_runs = latest_pr_runs(fork.repository, head, get)
+                        pr_source = (number, head)
+                    source = pr_runs[filename]
+                    if (pr_source != (number, head) or source["id"] >= run["id"]
+                            or (source["id"], source["run_attempt"]) != (int(source_id), int(attempt))):
+                        return "ci_run_changed:" + filename
+                    verify_pr_jobs(filename, fork.repository, number, source, tree, get)
+                except LOOKUP_ERRORS:
+                    return "ci_jobs_not_successful_or_incomplete:" + filename
+                expected = expected_names(filename, run, jobs) | {SCOPE_NAMES[filename]}
+                selected_names = set()
+            else:
+                scope = plan(filename, fork.repository, fork.branch, sha, run["id"], get)
+                selected_names = {name for identity in scope["selected"]
+                                  for name in WORKFLOW_JOBS[filename][identity]}
             selected_names.add(required_jobs[-1])  # the always-running summary
         selected_names.add(SCOPE_NAMES[filename])
         # Reject missing/extra jobs and incomplete pagination. A successful summary
         # alone never excuses a skipped job selected by the independent release check.
-        if (not isinstance(jobs, list)
-                or type(jobs_response.get("total_count")) is not int
+        if (type(jobs_response.get("total_count")) is not int
                 or jobs_response["total_count"] != len(jobs)
-                or len(jobs) != len(expected_names)
-                or any(not isinstance(job, dict) for job in jobs)
-                or {job.get("name") for job in jobs} != expected_names
+                or len(jobs) != len(expected)
+                or set(rows) != expected
                 or any(job.get("status") != "completed"
                        or not (job.get("conclusion") == "success"
                                or scoped and job.get("conclusion") == "skipped" and job.get("name") not in selected_names)

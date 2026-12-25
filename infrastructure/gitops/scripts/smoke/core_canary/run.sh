@@ -53,7 +53,7 @@ cleanup() {
     # Capture only status fields, never Pod specs, logs or Secret values.
     {
       kubectl --request-timeout=10s get pods -A || true
-      kubectl --request-timeout=10s -n argocd get applications -o 'custom-columns=APP:.metadata.name,SYNC:.status.sync.status,REVISION:.status.sync.revision,HEALTH:.status.health.status,OPERATION:.status.operationState.phase,CONDITION:.status.conditions[*].type' || true
+      kubectl --request-timeout=10s -n govbiz-gitops get applications -o 'custom-columns=APP:.metadata.name,SYNC:.status.sync.status,REVISION:.status.sync.revision,HEALTH:.status.health.status,OPERATION:.status.operationState.phase,CONDITION:.status.conditions[*].type' || true
       kubectl --request-timeout=10s -n govbiz-msa get rollouts,analysisruns || true
       kubectl --request-timeout=10s get events -A --field-selector type=Warning -o 'custom-columns=RESOURCE:.involvedObject.name,REASON:.reason,COUNT:.count' || true
     } | tee "$LAB_ROOT/status.txt" || true
@@ -65,11 +65,18 @@ kind create cluster --name "$LAB_NAME" --config ../../../kind/local.yaml --kubec
 trap cleanup EXIT
 test "$(kubectl config current-context)" = "kind-$LAB_NAME"
 kubectl create namespace govbiz-msa
-if [[ "$mode" == ai-canary ]]; then kubectl create namespace govbiz-observability; fi
+if [[ "$mode" == ai-canary ]]; then
+  kubectl create namespace govbiz-observability
+  # Prove that Prometheus starts without the preferred observability pool.
+  kubectl label node "${LAB_NAME}-control-plane" govbiz.io/workload-pool=application
+fi
 if [[ "$mode" != recovery ]]; then
-  for ns in argocd argo-rollouts; do kubectl create namespace "$ns"; done
-  kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"
-  kubectl apply -n argo-rollouts --server-side -f "$LAB_ROOT/rollout.yaml"
+  kubectl create namespace govbiz-gitops
+  # Pinned upstream ClusterRoleBindings hard-code the ServiceAccount namespace.
+  for manifest in argo rollout; do
+    sed -E 's/^  namespace: (argocd|argo-rollouts)$/  namespace: govbiz-gitops/' "$LAB_ROOT/$manifest.yaml" |
+      kubectl apply -n govbiz-gitops --server-side -f -
+  done
   printf 'FROM %s\nLABEL govbiz.kind.scenario="candidate"\n' "$LAB_IMAGE" | docker build -t "$LAB_NAME:candidate" -
   images+=("$LAB_NAME:candidate")
 fi
@@ -80,6 +87,6 @@ if [[ "$mode" == recovery ]]; then
   python3 -Bu recovery.py
   exit 0
 fi
-kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
-kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=300s
+kubectl -n govbiz-gitops rollout status statefulset/argocd-application-controller --timeout=300s
+kubectl -n govbiz-gitops rollout status deployment/argo-rollouts --timeout=300s
 python3 -Bu lab.py

@@ -12,7 +12,7 @@
 | --- | --- |
 | 작업 브랜치에 첫 푸시 | PR이 열리기 전에는 실행하지 않는다. |
 | PR 생성·재개·새 커밋 푸시 | `pull_request`로 병합 후보를 검사한다. 같은 작업 브랜치의 `push`로 중복 실행하지 않는다. |
-| `main` 병합 | `push`로 최종 SHA를 검증한다. [운영 배포](../infrastructure/eks/docs/continuous-deployment.md)는 이 SHA의 필수 CI 결과를 사용한다. |
+| `main` 병합 | `push`에서 PR 검증 결과를 재사용하거나 전체 검사를 실행한다. [운영 배포](../infrastructure/eks/docs/continuous-deployment.md)는 최종 SHA에 기록된 결과를 확인한다. |
 | 배포 전용 브랜치·태그 발행 | 필수 CI를 다시 시작하지 않는다. |
 | 수동 CI 실행 | 전체 검증을 실행한다. 병합 후의 배포용 결과를 대체할 수 없다. |
 
@@ -54,7 +54,7 @@ python3 -B infrastructure/release/ship.py publish \
 
 LLMOps는 파이프라인, 취소·예산, Kubernetes 백업·복원, 새 Kubernetes 평가를 독립 job으로 검증한다. 네 작업 모두 종합 판정에 포함한다.
 
-다섯 workflow는 경로 필터 없이 `main` push와 PR에서 실행한다. 각 `changes` job이 영향받는 작업을
+다섯 workflow는 경로 필터 없이 `main` push와 PR에서 실행한다. PR에서는 각 `changes` job이 영향받는 작업을
 선택하고, `always()`로 실행하는 종합 job은 선택된 작업이 모두 `success`일 때만 성공한다.
 정책이 명시적으로 비대상으로 판정한 작업의 `skipped`만 허용하며, 선택된 작업의 실패·취소·
 건너뛰기나 작업 누락은 실패다. 발행 가드도 `changes`와 실제 job 결과를 함께 확인한다.
@@ -63,7 +63,7 @@ GitHub가 개별 skipped check를 병합 허용으로 취급할 수 있으므로
 통과시키지 않는다. workflow 전체가 시작되지 않으면 새 SHA의 필수 check가 없으므로 병합은
 대기한다. 작업 이름·matrix·의존관계 변경은 정책 테스트로 확인한다.
 
-영향 범위는 해당 workflow의 마지막 성공한 조상 실행부터 현재 SHA까지의 누적 변경으로
+PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부터 현재 SHA까지의 누적 변경으로
 계산한다. 직전 커밋만 비교해 이전 실패의 변경을 숨기지 않는다. 성공 기준이 없거나 API 오류,
 비교 파일 300개 상한 등으로 비교의 완전성을 확인할 수 없으면 전체 작업을 선택한다.
 최근 조상 실행이 실패·취소·진행 중이거나 조회 도중 재실행으로 바뀐 경우도 전체 작업을 선택한다.
@@ -71,6 +71,16 @@ GitHub가 개별 skipped check를 병합 허용으로 취급할 수 있으므로
 이 정책을 처음 도입하는 커밋 역시 전체 검증이 필요하다. 문서 변경이나 빈 커밋에서도
 `changes`와 종합 판정은 실행하지만, 완전한 비교에서 비대상으로 확인된 무거운 작업은 건너뛸 수 있다.
 수동 CI의 성공은 이미지 발행에 필요한 동일 SHA의 push CI 검증을 대체하지 않는다.
+
+## 병합 후 같은 코드를 다시 검사하지 않는 조건
+
+1. **PR 검사**에서 [GitHub가 준비한 임시 병합 커밋](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)을 체크아웃한다. 작업 브랜치 끝의 SHA와 실제 테스트한 SHA는 다를 수 있다. `changes`는 체크아웃한 커밋을 확인하고 단계 이름에 `refs/pull/<번호>/merge`와 실제 SHA를 남긴다.
+2. **main 병합** 시 각 워크플로의 `changes`가 최종 커밋을 도입한 동일 저장소의 PR 한 건을 찾는다. 다섯 워크플로의 최신 PR 실행이 모두 성공해야 한다. 각 워크플로는 자신의 실행 기록에서 PR 번호와 임시 병합 커밋의 두 부모를 확인하고, 임시 커밋과 최종 커밋의 Git 트리 ID를 비교한다. 이 값은 저장소 전체의 경로·파일 내용·실행 권한 등을 반영한다.
+3. **결과 재사용** 시 실제 job 목록, 실행 ID와 재시도 차수, 성공 여부를 확인한다. PR에서 생략한 검사는 당시 커밋으로 영향 범위를 다시 확인한다. 조건을 충족하면 해당 워크플로의 테스트와 빌드는 생략하고 `changes`와 종합 판정만 실행한다. 종합 판정 단계의 `PR #번호 … run 실행ID.차수`로 근거를 찾을 수 있다. 별도 결과 파일을 보관할 필요가 없다.
+4. **전체 검사**는 트리가 다르거나, PR을 특정할 수 없거나, 다른 저장소에서 보낸 PR이거나, API 오류·누락·재실행 등으로 재사용을 입증할 수 없을 때 수행한다. 해당 워크플로는 문서 변경이어도 모든 작업을 실행한다. 수동 전체 검사는 기존대로 유지한다.
+5. **배포 전**에는 [발행 가드](../infrastructure/release/gate.py)가 최신 `main`의 다섯 push 실행과 재사용한 PR 근거를 다시 대조한다. 그사이 PR 검사를 다시 실행했거나 기록이 사라졌으면 배포를 중단한다. 최신 PR 검사 상태를 확인한 뒤 해당 `main` push 워크플로의 모든 작업을 다시 실행해 근거를 갱신한다.
+
+[커밋에 연결된 PR 조회](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)에 필요한 `pull-requests: read`는 다섯 CI의 `changes`에만 추가한다. 배포 작업은 기존 권한으로 Git과 Actions 기록을 조회한다.
 
 ## 같은 ref의 중복 CI 실행
 

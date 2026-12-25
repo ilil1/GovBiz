@@ -42,6 +42,12 @@ class WorkflowPolicyTests(unittest.TestCase):
                     "pull_request": "",
                     "workflow_dispatch": "",
                 })
+                # The recorded github.sha must be the checkout used for each test.
+                for name, job in workflow["jobs"].items():
+                    checkouts = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@")]
+                    self.assertEqual(len(checkouts), 1, name)
+                    for key in ("ref", "repository"):
+                        self.assertNotIn(key, checkouts[0].get("with", {}), name)
 
     def test_required_ci_cancels_only_the_same_workflow_and_ref(self):
         groups = set()
@@ -227,6 +233,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", summary)
                 self.assertEqual(summary["defaults"]["run"]["working-directory"], ".")
                 step = summary["steps"][-1]
+                self.assertEqual(step["name"], "Verify required CI / ${{ needs.changes.outputs.validation }}")
                 self.assertEqual(step["env"]["NEEDS_JSON"], "${{ toJSON(needs) }}")
                 self.assertEqual(
                     step["run"],
@@ -307,7 +314,11 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertEqual(planner["timeout-minutes"], "5")
                 self.assertEqual(planner["defaults"]["run"]["working-directory"], ".")
                 self.assertEqual(
-                    planner["outputs"], {"selected": "${{ steps.scope.outputs.selected }}"}
+                    planner["permissions"], {"contents": "read", "actions": "read", "pull-requests": "read"}
+                )
+                self.assertEqual(
+                    planner["outputs"], {"selected": "${{ steps.scope.outputs.selected }}",
+                                         "validation": "${{ steps.scope.outputs.validation }}"}
                 )
                 self.assertNotIn("if", planner)
                 self.assertNotIn("needs", planner)
@@ -319,6 +330,7 @@ class WorkflowPolicyTests(unittest.TestCase):
                 )
                 self.assertEqual(checkout["with"], {"persist-credentials": "false"})
                 self.assertEqual(plan["id"], "scope")
+                self.assertEqual(plan["name"], "Select CI scope for ${{ github.ref }} @ ${{ github.sha }}")
                 self.assertEqual(plan["env"], {"GH_TOKEN": "${{ github.token }}"})
                 self.assertEqual(
                     plan["run"],

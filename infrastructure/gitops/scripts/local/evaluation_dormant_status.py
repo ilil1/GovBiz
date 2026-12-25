@@ -124,11 +124,11 @@ def observe(kube, ak, plan, report, rendered, *, started_resources=None):
         if not (
             spec.get("project") == release.PROJECT
             or spec.get("destination", {}).get("namespace") == release.NAMESPACE
-            or (meta.get("namespace") == "argocd" and name in expected_apps)
+            or (meta.get("namespace") == "govbiz-gitops" and name in expected_apps)
         ):
             continue
         if (
-            meta.get("namespace") != "argocd"
+            meta.get("namespace") != "govbiz-gitops"
             or name not in expected_apps
             or name in observed_apps
         ):

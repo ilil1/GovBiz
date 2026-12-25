@@ -5,6 +5,8 @@ import unittest
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 from infrastructure.gitops.scripts.helm import prometheus_chart
 from infrastructure.gitops.scripts.release.platform_release import PROMETHEUS_BRANCH, PROMETHEUS_PATH
 
@@ -21,6 +23,13 @@ class PrometheusTests(unittest.TestCase):
         cls.project, cls.app = yaml.safe_load_all(subprocess.check_output(
             ["kubectl", "kustomize", ROOT / "argocd/applications/eks/platform/prometheus"]))
         cls.objects = {row["kind"]: row for row in cls.rows}
+
+    def test_server_prefers_observability_but_allows_application_nodes(self):
+        pod = self.objects["Deployment"]["spec"]["template"]["spec"]
+        assert_observability_preferred(self, pod)
+        cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
+        pools = {g["labels"]["govbiz.io/workload-pool"] for g in cluster["managedNodeGroups"]}
+        self.assertTrue({"observability", "application"} <= pools)
 
     def test_official_chart_and_restricted_project(self):
         spec = self.app["spec"]
@@ -87,7 +96,7 @@ class PrometheusTests(unittest.TestCase):
         grafana, controller = ingress["from"]
         self.assertEqual(grafana, {"podSelector": {"matchLabels": {
             "app.kubernetes.io/name": "grafana", "app.kubernetes.io/instance": "govbiz-grafana"}}})
-        self.assertEqual(controller["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "argo-rollouts"})
+        self.assertEqual(controller["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "govbiz-gitops"})
         self.assertEqual(controller["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "argo-rollouts"})
         core, ai, dns, api = policy["egress"]
         for rule, service, port in ((core, "core-service", 8080), (ai, "ai-service", 8000)):

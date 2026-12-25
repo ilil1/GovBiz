@@ -6,6 +6,15 @@ clusterInstall: true
 createClusterAggregateRoles: true
 controller:
   replicas: 1
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: govbiz.io/workload-pool
+                operator: In
+                values: [observability]
   readinessProbe:
     initialDelaySeconds: 10
   image:

@@ -2,6 +2,8 @@
 
 EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [Prometheus](prometheus.md)가 10초마다 수집한다. Grafana와 Prometheus는 모두 `govbiz-observability`에서 실행한다. Grafana는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다. Grafana가 중지돼도 Argo Rollouts의 PromQL 판정과 Git 복구 태그 발행에는 영향을 주지 않는다.
 
+Grafana는 Prometheus와 같은 [관측 노드 우선 배치 정책](../../eks/docs/autoscaling.md#관측-노드-우선-배치)을 사용한다. 두 Pod가 서로 다른 노드에 배치돼도 데이터 소스의 Service 주소는 동일하다.
+
 ## 설치와 동기화
 
 [공식 Grafana Helm 저장소](https://grafana.com/docs/grafana/latest/setup-grafana/installation/helm/)의 차트 15.5.0과 Grafana 13.4.0을 사용한다. [원본 차트와 체크섬](../official-charts/grafana/chart.lock.yaml)은 오프라인 검증용이다. [Argo CD Application](../argocd/applications/eks/platform/grafana/govbiz-grafana.yaml)은 공식 차트와 Git의 [환경 설정](../official-charts/grafana/eks/values.yaml)을 직접 연결한다. 같은 Git 소스에서 Kustomize가 [대시보드](../official-charts/grafana/eks/canary.json) ConfigMap과 [NetworkPolicy](../official-charts/grafana/eks/networkpolicy.yaml)를 구성한다.
@@ -16,7 +18,7 @@ EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [P
 
 ```sh
 kubectl config current-context
-kubectl -n argocd get application govbiz-grafana
+kubectl -n govbiz-gitops get application govbiz-grafana
 kubectl -n govbiz-observability get secret govbiz-grafana-admin -o jsonpath='{.data.admin-password}' | openssl base64 -d -A
 echo
 kubectl -n govbiz-observability port-forward --address 127.0.0.1 service/govbiz-grafana 3000:80

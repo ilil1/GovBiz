@@ -1,5 +1,7 @@
 # GovBiz 로컬 시스템 아키텍처 — LLMOps Kubernetes 통합
 
+> 기존 그림의 `argocd` 네임스페이스는 현재 [설치 설정](../../../infrastructure/gitops/argocd/README.md)에서 `govbiz-gitops`로 통합했습니다. EKS는 Argo CD와 Rollouts를 함께 설치하고 개인 kind는 Argo CD와 대시보드만 선택 설치합니다.
+
 [Docker Compose 로컬 구성](README-compose.md) · [아키텍처 이미지 목록](README.md)
 
 **현재 저장소 기준, LLMOps Kubernetes 통합과 GitOps 전환 후의 자동 배포 구성**입니다.
@@ -23,7 +25,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 | `govbiz-msa` | Core·Catalog·AI·Ops API와 같은 Pod의 `ops-sync` | Core·Catalog·Ops MySQL, 업무용 Redis·Elasticsearch·Qdrant·RabbitMQ의 PVC |
 | `govbiz-evaluation` | Prefect·`evaluation-runner` | Prefect SQLite 전용 PVC, 평가 실행기 작업용 PVC |
 | `govbiz-observability` | Langfuse web·worker | PostgreSQL·ClickHouse·Redis·MinIO의 전용 StatefulSet·PVC 4개 |
-| `argocd` (GitOps 전환 시) | Argo CD Core의 application-controller·repo-server·ApplicationSet controller·Redis, 각각 Pod 1개 | 현재 Core 설치는 Argo용 PVC를 사용하지 않습니다. Git의 배포 설정과 Kubernetes의 Application·AppProject 리소스로 관리합니다. |
+| `govbiz-gitops` (GitOps 전환 시) | Argo CD Core의 application-controller·repo-server·ApplicationSet controller·Redis와 대시보드, 각각 Pod 1개 | 현재 Core 설치는 Argo용 PVC를 사용하지 않습니다. Git의 배포 설정과 Kubernetes의 Application·AppProject 리소스로 관리합니다. |
 
 - Core는 Catalog의 인증된 snapshot을 조회해 자기 DB의 공고 복제본을 갱신합니다.
 - Core·Catalog는 MyBatis Mapper·XML을 통해 각자의 MySQL에 접근합니다.
@@ -41,13 +43,13 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 ### Argo CD도 kind 안에서 실행
 
 로컬은 [단일 control-plane 노드의 kind 설정](../../../infrastructure/gitops/kind/local.yaml)을 사용합니다.
-Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·observability EC2 구분은 적용하지 않습니다.
-`argocd`는 `govbiz-observability`와 별도 Namespace입니다. 상단 배포 5단계의 Argo와
-클러스터 내부 `argocd` 상자는 같은 구성 요소를 표현합니다.
+Argo CD를 설치하면 대시보드를 포함한 5개 Pod가 같은 노드에서 실행하며 EKS의 application·observability EC2 구분은 적용하지 않습니다.
+`govbiz-gitops`는 `govbiz-observability`와 별도 Namespace입니다. 상단 배포 5단계의 Argo와
+클러스터 내부 `govbiz-gitops` 상자는 같은 구성 요소를 표현합니다.
 
 고정 설치 버전은 **Argo CD Core 3.5.3**입니다. `application-controller`는 StatefulSet,
 `repo-server`·`applicationset-controller`·Redis는 각각 Deployment입니다.
-현재 Core 설치에는 Argo용 PVC와 상시 `argocd-server` 웹 서버 Pod가 없습니다.
+`argocd-server` 대시보드는 HTTPS로 포트 포워딩해 사용합니다. Argo CD는 PVC를 사용하지 않습니다.
 
 `Git 배포 태그 → Argo → 로컬 Kubernetes API → 앱 Deployment 6개`가 배포 제어 경로입니다.
 자동 Application은 `govbiz-local` 하나이며 웹·Core·Catalog·AI·Ops·평가 실행기를 관리합니다.

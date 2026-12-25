@@ -75,7 +75,7 @@ class EvaluationSyncTests(unittest.TestCase):
             patch.object(
                 release.fork_cluster,
                 "commands",
-                return_value=(["kubectl"], [], ["kubectl", "-n", "argocd"]),
+                return_value=(["kubectl"], [], ["kubectl", "-n", "govbiz-gitops"]),
             )
         )
         self.context = self.enterContext(

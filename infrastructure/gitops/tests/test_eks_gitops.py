@@ -141,7 +141,7 @@ class PlatformPromotionTests(unittest.TestCase):
         gitops.final_health_check(self.sha)
         self.assertEqual(self.autoscaler.call_count, 2)
         for call in self.autoscaler.call_args_list:
-            self.assertEqual(call.args[2:7], ("-n", "argocd", "get", "application", "govbiz-cluster-autoscaler"))
+            self.assertEqual(call.args[2:7], ("-n", "govbiz-gitops", "get", "application", "govbiz-cluster-autoscaler"))
             self.assertIn("--ignore-not-found", call.args)
             self.assertEqual(call.kwargs["timeout"], 10)
         self.assertNotIn("::warning", self.log.getvalue())
@@ -189,7 +189,7 @@ class PlatformPromotionTests(unittest.TestCase):
         barrier = Barrier(15, timeout=5)
 
         def read(ns, kind, name):
-            self.assertEqual((ns, kind), ("argocd", "application"))
+            self.assertEqual((ns, kind), ("govbiz-gitops", "application"))
             self.assertIn(name, required)
             barrier.wait()
             return self.apps[name]
@@ -470,7 +470,7 @@ class PlatformPromotionTests(unittest.TestCase):
         barrier = Barrier(15, timeout=5)
 
         def read(ns, kind, name):
-            self.assertEqual((ns, kind), ("argocd", "application"))
+            self.assertEqual((ns, kind), ("govbiz-gitops", "application"))
             barrier.wait()
             return self.apps[name]
 
@@ -1115,7 +1115,7 @@ class EksGitOpsTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "overrides"),
         ):
             gitops.preflight()
-        kube.assert_called_once_with("argocd", "application", "govbiz-ops")
+        kube.assert_called_once_with("govbiz-gitops", "application", "govbiz-ops")
         run.assert_not_called()
 
     def test_kustomize_rejects_missing_claim_missing_values_and_unsafe_parameters(self):
@@ -1218,7 +1218,7 @@ class EksGitOpsTests(unittest.TestCase):
         next(item for item in env if item["name"] == "OPS_WEB_URL")["value"] = "stale"
         env.append({"name": "EXTRA_PUBLIC_FLAG", "value": "old"})
         with (
-            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
+            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "govbiz-gitops" else deployments[args[1]]),
             patch.object(gitops, "release_settings", side_effect=AssertionError("unexpected source lookup")),
         ):
             gitops.check_installation()
@@ -1268,7 +1268,7 @@ class EksGitOpsTests(unittest.TestCase):
         self.assertFalse(gitops.synced(app, record, deployments))
         with (
             patch.object(gitops, "connect"),
-            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
+            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "govbiz-gitops" else deployments[args[1]]),
             patch.object(gitops.subprocess, "run") as run,
         ):
             with self.assertRaisesRegex(ValueError, "document jobs to be enabled"):
@@ -1439,7 +1439,7 @@ class EksGitOpsTests(unittest.TestCase):
                     return_value="sha256:" + ("c" if failure == "ecr" else "a") * 64,
                 ),
                 patch.object(gitops, "kube", side_effect=lambda ns, *args: (
-                    self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]
+                    self.live_app(app, args[1]) if ns == "govbiz-gitops" else deployments[args[1]]
                 )),
                 patch.object(gitops, "selection", return_value=self.record["selection"]),
                 patch.object(gitops, "bundle", return_value=dict(self.files)),
@@ -1553,7 +1553,7 @@ class EksGitOpsTests(unittest.TestCase):
                     gitops,
                     "kube",
                     side_effect=lambda ns, *args: (
-                        self.live_app(app, args[1]) if ns == "argocd" else self.success()[2][args[1]]
+                        self.live_app(app, args[1]) if ns == "govbiz-gitops" else self.success()[2][args[1]]
                     ),
                 ),
                 patch.object(gitops.subprocess, "run", return_value=result),
@@ -1573,7 +1573,7 @@ class EksGitOpsTests(unittest.TestCase):
                 gitops,
                 "kube",
                 side_effect=lambda namespace, *args: (
-                    self.live_app(app, args[1]) if namespace == "argocd" else deployments[args[1]]
+                    self.live_app(app, args[1]) if namespace == "govbiz-gitops" else deployments[args[1]]
                 ),
             ),
             patch.object(gitops.subprocess, "run", return_value=Mock(returncode=1, stdout="no\n")),
@@ -1619,7 +1619,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.release.gate, "api", side_effect=source,
                          return_value={"object": {"sha": self.sha}}),
             patch.object(gitops, "kube", side_effect=kube or (
-                lambda namespace, *args: self.live_app(app or ready_app, args[1]) if namespace == "argocd" else deployments[args[1]]
+                lambda namespace, *args: self.live_app(app or ready_app, args[1]) if namespace == "govbiz-gitops" else deployments[args[1]]
             )),
             patch.object(gitops, "time", Mock(monotonic=gitops.time.monotonic, sleep=Mock())) as clock,
             redirect_stdout(stdout), redirect_stderr(stderr),
@@ -1680,7 +1680,7 @@ class EksGitOpsTests(unittest.TestCase):
             def kube(namespace, *args):
                 if args[1] == target:
                     raise error
-                return self.live_app(app, args[1]) if namespace == "argocd" else deployments[args[1]]
+                return self.live_app(app, args[1]) if namespace == "govbiz-gitops" else deployments[args[1]]
 
             with self.subTest(resource=target):
                 result, stdout, stderr, calls = self.wait_cli(kube=kube)

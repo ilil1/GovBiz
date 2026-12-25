@@ -9,6 +9,19 @@ EKS의 [govbiz-prometheus Application](../argocd/applications/eks/platform/prome
 
 차트의 기본 앱 버전은 v3.17.0이다. 실제 실행 이미지는 기존 `prom/prometheus:v3.5.0`으로 고정한다. 차트의 기본 수집 대상, ClusterRole, Alertmanager, node-exporter, kube-state-metrics, Pushgateway와 설정 갱신용 사이드카는 끈다. 서버 한 개에 기존 CPU·메모리 설정과 1Gi emptyDir, 6시간 보관 상한을 유지한다. Pod 교체 시 지표 이력은 이전되지 않는다.
 
+## 노드 배치
+
+Prometheus와 Grafana는 `observability` 노드 그룹을 우선한다. 이 그룹이 없어도 여유 자원이 있는 `application` 노드에서 실행할 수 있다. [EKS 배치 정책](../../eks/docs/autoscaling.md#관측-노드-우선-배치)은 두 Pod가 같은 노드에서 실행될 것을 요구하지 않는다.
+
+배포 전에는 두 그룹의 Ready 상태와 여유 자원을 확인한다. 배포 후에는 새 Pod의 배치와 Core·AI 지표 수집을 확인한 뒤 Canary 배포를 진행한다.
+
+```sh
+kubectl get nodes -L govbiz.io/workload-pool
+kubectl -n govbiz-observability get pods -o wide
+```
+
+CI는 공식 차트의 최종 Pod 설정에서 강제 배치 조건이 없는지 확인한다. AI Canary 실험에서는 단일 kind 노드에 `application` 라벨만 부여해 Prometheus가 관측 노드 없이도 시작하고 지표를 제공하는지 검증한다. 개인 개발용 kind 설정은 유지한다.
+
 ## 신규 설치와 설정 변경
 
 1. [EKS 설치 도구](../../eks/scripts/bootstrap.py)는 플랫폼과 Gateway 정상화 및 최초 배포 리비전 확인 후 AppProject와 Application을 등록한다. 설치 도구가 직접 Prometheus 리소스를 생성하거나 패치하지 않는다.
@@ -20,7 +33,7 @@ EKS의 [govbiz-prometheus Application](../argocd/applications/eks/platform/prome
 
 ## 통신 경로
 
-Langfuse의 기본 차단 정책은 유지한다. [Prometheus 정책](../official-charts/prometheus/eks/networkpolicy.yaml)은 같은 네임스페이스의 Grafana와 `argo-rollouts`의 컨트롤러에서 들어오는 TCP 9090 요청을 허용한다. 두 클라이언트는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다.
+Langfuse의 기본 차단 정책은 유지한다. [Prometheus 정책](../official-charts/prometheus/eks/networkpolicy.yaml)은 같은 네임스페이스의 Grafana와 `govbiz-gitops`의 Argo Rollouts 컨트롤러에서 들어오는 TCP 9090 요청을 허용한다. 두 클라이언트는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다.
 
 - Core(8080)와 AI(8000) 수집 대상은 계속 `govbiz-msa`의 준비된 Pod다. 두 서비스의 Rollout과 AnalysisTemplate도 그대로 둔다.
 - DNS는 kube-system의 CoreDNS로 보낸다. Pod 탐색을 위한 Kubernetes API 통신은 [EKS VPC](../../eks/cluster/cluster.yaml) 내부 대역 `10.80.0.0/16`의 TCP 443을 허용한다. 이는 API 서버 단일 IP 제한보다 넓다. 네트워크 정책을 적용하는 환경에서는 Service 주소 변환 후 실제 API 엔드포인트까지 연결되는지 점검한다.
@@ -38,7 +51,7 @@ Langfuse의 기본 차단 정책은 유지한다. [Prometheus 정책](../officia
 ## 반영 확인
 
 ```sh
-kubectl -n argocd get application govbiz-prometheus
+kubectl -n govbiz-gitops get application govbiz-prometheus
 kubectl auth can-i list pods -n govbiz-msa --as=system:serviceaccount:govbiz-observability:core-prometheus
 kubectl -n govbiz-observability get deployment govbiz-prometheus
 kubectl -n govbiz-observability get endpointslice -l kubernetes.io/service-name=core-prometheus

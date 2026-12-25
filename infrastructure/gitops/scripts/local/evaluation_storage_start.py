@@ -264,7 +264,7 @@ def request(
             ):
                 continue
             if (
-                meta.get("namespace") != "argocd"
+                meta.get("namespace") != "govbiz-gitops"
                 or name not in originals
                 or name in found
             ):

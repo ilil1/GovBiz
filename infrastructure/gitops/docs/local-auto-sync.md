@@ -77,12 +77,12 @@ Helm이 Redis 인증 초기화 Job을 실행하고 Argo CD 3.5.3의 컨트롤러
 ```bash
 export KUBECONFIG="$PWD/infrastructure/gitops/.local/fork/kubeconfig"
 kubectl config current-context
-helm status argocd -n argocd
-kubectl -n argocd port-forward --address 127.0.0.1 service/argocd-server 18443:8080
+helm status argocd -n govbiz-gitops
+kubectl -n govbiz-gitops port-forward --address 127.0.0.1 service/argocd-server 18443:8080
 ```
 
 브라우저에서 [https://localhost:18443/](https://localhost:18443/)를 열고 `admin`으로 로그인합니다.
-최초 암호는 개인 터미널에서만 `argocd` 네임스페이스의 `argocd-initial-admin-secret`에 있는 `password` 값을 확인하고 변경합니다.
+최초 암호는 개인 터미널에서만 `govbiz-gitops` 네임스페이스의 `argocd-initial-admin-secret`에 있는 `password` 값을 확인하고 변경합니다.
 로컬 자체 서명 인증서를 사용하므로 접속 대상과 인증서를 확인합니다. 포트 포워딩은 Ctrl+C로 종료합니다.
 
 Service는 HTTPS 8080 단일 ClusterIP 포트를 사용합니다. EKS의 Gateway, CloudFront, 노드 풀 라벨과 `/argocd` 경로는 사용하지 않습니다.

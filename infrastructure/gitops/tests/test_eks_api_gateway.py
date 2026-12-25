@@ -163,11 +163,11 @@ class EksApiGatewayTests(unittest.TestCase):
         self.assertEqual(langfuse_rule["ports"], [{"protocol": "TCP", "port": 3000}])
         argo_rule = policy["egress"][-1]
         self.assertEqual(argo_rule["to"][0]["namespaceSelector"], {
-            "matchLabels": {"kubernetes.io/metadata.name": "argocd"},
+            "matchLabels": {"kubernetes.io/metadata.name": "govbiz-gitops"},
         })
         self.assertEqual(argo_rule["ports"], [{"protocol": "TCP", "port": 8080}])
         self.assertEqual(argo_rule["to"], [{
-            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "argocd"}},
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "govbiz-gitops"}},
             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "argocd-server"}},
         }])
         self.assertNotIn("0.0.0.0/0", str(policy))
@@ -204,7 +204,7 @@ class EksApiGatewayTests(unittest.TestCase):
         self.assertIn("absolute_redirect off;", exact)
         self.assertIn("return 308 /argocd/;", exact)
         self.assertIn("proxy_ssl_verify on;", config)
-        self.assertIn("set $govbiz_argocd argocd-server.argocd.svc.cluster.local:8080;", config)
+        self.assertIn("set $govbiz_argocd argocd-server.govbiz-gitops.svc.cluster.local:8080;", config)
         self.assertIn("proxy_ssl_trusted_certificate /etc/govbiz-argocd/tls.crt;", config)
         self.assertIn("proxy_ssl_name argocd-server;", config)
         self.assertIn("proxy_ssl_server_name on;", config)

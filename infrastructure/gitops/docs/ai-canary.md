@@ -2,6 +2,8 @@
 
 [실행 스크립트](../scripts/smoke/core_canary/run.sh)는 임시 단일 노드 kind에 Argo CD Core, Argo Rollouts, Prometheus, Git 서버와 AI Service를 설치한다. AI는 `govbiz-msa`, Prometheus는 `govbiz-observability`에서 실행한다. [수집 정책](prometheus.md)은 해당 kind의 API 주소와 포트에 맞춘다. 기존 kubeconfig를 사용하지 않는다. 테스트가 끝나면 해당 클러스터와 실험용 이미지 태그를 정리한다.
 
+단일 노드에는 `govbiz.io/workload-pool=application`을 설정한다. 관측 노드가 없는 상태에서 EKS용 Prometheus Deployment가 준비돼야 실험을 진행한다. 이 검증으로 실제 노드 장애 시 복구 시간까지 측정하지는 않는다.
+
 ## 실행
 
 Docker Engine 28 이상, kind v0.33.0, kubectl, Helm v4.3.0, Python 3.12 이상, Git, curl과 공개 이미지·패키지 저장소 접근이 필요하다. 저장소 루트에서 실행한다.

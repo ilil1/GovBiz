@@ -37,6 +37,18 @@ def validate_data_source(source, profile, environment):
 
 
 class ArgoDeclarations(unittest.TestCase):
+    def test_only_admin_projects_can_target_the_controller_namespace(self):
+        allowed = set()
+        for path in (ARGO / "projects").rglob("*.yaml"):
+            project = yaml.safe_load(path.read_text())
+            self.assertEqual(project["metadata"]["namespace"], "govbiz-gitops", path)
+            for dest in project["spec"]["destinations"]:
+                namespace = dest["namespace"]
+                self.assertNotIn("*", namespace, path)
+                if namespace == "govbiz-gitops":
+                    allowed.add(project["metadata"]["name"])
+        self.assertEqual(allowed, {"govbiz-argo-rollouts", "govbiz-eks-release"})
+
     def test_all_units_and_sync_contracts(self):
         expected = {
             "applications/eks/foundation/govbiz-eks-foundation.yaml",
@@ -149,7 +161,7 @@ class ArgoDeclarations(unittest.TestCase):
 
     def test_cluster_tracking(self):
         config = yaml.safe_load((ARGO / "argocd-config.yaml").read_text())
-        self.assertEqual(config["metadata"], {"name": "argocd-cm", "namespace": "argocd"})
+        self.assertEqual(config["metadata"], {"name": "argocd-cm", "namespace": "govbiz-gitops"})
         self.assertEqual(config["data"]["application.resourceTrackingMethod"], "annotation")
         self.assertEqual(config["data"]["application.instanceLabelKey"], "argocd.argoproj.io/instance")
 

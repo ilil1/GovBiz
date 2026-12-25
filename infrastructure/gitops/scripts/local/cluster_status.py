@@ -161,7 +161,7 @@ def evaluation_applications(applications, repository):
         overlay = source.get("kustomize")
         replicas = overlay.get("replicas") if isinstance(overlay, dict) else None
         identity_matches = (
-            app["metadata"].get("namespace") == "argocd"
+            app["metadata"].get("namespace") == "govbiz-gitops"
             and spec.get("project") == "govbiz-evaluation"
             and destination
             == {

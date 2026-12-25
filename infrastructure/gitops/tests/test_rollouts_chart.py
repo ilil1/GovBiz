@@ -8,10 +8,13 @@ import unittest
 
 import yaml
 
+from observability_placement import assert_observability_preferred
+
 from infrastructure.gitops.scripts.release.platform_release import ROLLOUTS_BRANCH, ROLLOUTS_PATH, ROOT
 
 CHART = ROOT / ROLLOUTS_PATH
 NAME = "argo-rollouts"
+NS = "govbiz-gitops"
 APP = "govbiz-argo-rollouts"
 
 
@@ -49,7 +52,7 @@ class RolloutsChartTests(unittest.TestCase):
             raise ValueError("Unexpected chart archive")
         cls.lock = lock
         cls.metadata = yaml.safe_load(subprocess.check_output(["helm", "show", "chart", archive]))
-        rendered = subprocess.check_output(["helm", "template", NAME, archive, "-n", NAME,
+        rendered = subprocess.check_output(["helm", "template", NAME, archive, "-n", NS,
                                             "-f", CHART / "eks/values.yaml"])
         cls.rows = {}
         for r in yaml.load_all(rendered, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
@@ -63,7 +66,12 @@ class RolloutsChartTests(unittest.TestCase):
         spec = self.app["spec"]
         self.assertEqual(self.project["metadata"]["name"], APP)
         self.assertEqual((self.app["metadata"]["name"], spec["project"]), (APP, APP))
-        self.assertEqual(spec["destination"]["namespace"], NAME)
+        self.assertEqual(spec["destination"]["namespace"], NS)
+        self.assertEqual(self.project["metadata"]["namespace"], NS)
+        self.assertEqual(self.app["metadata"]["namespace"], NS)
+        for row in self.rows.values():
+            if "namespace" in row["metadata"]:
+                self.assertEqual(row["metadata"]["namespace"], NS)
         for key in ("name", "version", "appVersion"):
             self.assertEqual(self.metadata[key], self.lock[key])
         self.assertEqual(self.lock["repository"], "https://argoproj.github.io/argo-helm")
@@ -96,7 +104,7 @@ class RolloutsChartTests(unittest.TestCase):
         self.assertEqual(len(bindings), 1)
         self.assertEqual(bindings[0]["roleRef"], {"apiGroup": "rbac.authorization.k8s.io",
                                                  "kind": "ClusterRole", "name": NAME})
-        self.assertEqual(bindings[0]["subjects"], [{"kind": "ServiceAccount", "name": NAME, "namespace": NAME}])
+        self.assertEqual(bindings[0]["subjects"], [{"kind": "ServiceAccount", "name": NAME, "namespace": NS}])
         for name in schemas(self.rows):
             annotations = self.rows["CustomResourceDefinition", name]["metadata"]["annotations"]
             self.assertEqual(annotations["helm.sh/resource-policy"], "keep")
@@ -106,6 +114,7 @@ class RolloutsChartTests(unittest.TestCase):
         deployment = self.rows["Deployment", NAME]["spec"]
         self.assertEqual(deployment["replicas"], 1)
         pod = deployment["template"]["spec"]
+        assert_observability_preferred(self, pod)
         self.assertEqual(pod["serviceAccountName"], NAME)
         policy = yaml.safe_load((CHART.parent / "prometheus/eks/networkpolicy.yaml").read_text())
         peer, = [peer for peer in policy["spec"]["ingress"][0]["from"] if "namespaceSelector" in peer]

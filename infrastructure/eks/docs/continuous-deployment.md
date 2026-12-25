@@ -124,10 +124,10 @@ flowchart LR
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
-한 CI만 성공해도 배포되는 구조가 아니다. 기존 [`ci_blocked_reason`](../../release/gate.py)이
-동일 SHA의 필수 job·최신 재실행·변경 범위 증거를 모두 확인한다. PR 검사, 다른 브랜치,
-학교 저장소나 다른 포크, main의 이전 SHA, 필수 검증 누락·실패·취소는 발행·배포를 허용하지 않는다.
-정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
+[`ci_blocked_reason`](../../release/gate.py)은 최신 `main` SHA의 push 실행 다섯 개를 모두 확인한다.
+[PR 결과 재사용](../../../docs/merge-protection.md#병합-후-같은-코드를-다시-검사하지-않는-조건) 시에는 해당 PR의 실제 검증 트리, 실행 ID와 재시도 차수, 작업별 결과까지 대조한다.
+재사용을 입증하지 못하면 병합 시 전체 검사를 실행한다. 이후 배포 시점에 검증 기록이 바뀌거나 누락되면 배포를 차단한다.
+PR 이벤트 자체는 배포를 시작할 수 없다. 배포 기록·이미지·태그·자동 복구는 계속 최종 `main` SHA를 기준으로 처리한다.
 
 `platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
 
@@ -228,7 +228,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### Cluster Autoscaler 경고
 
-`release-check`와 `final-health-check`는 각각 첫 조회 때만 필수 15개와 병렬로 `argocd/govbiz-cluster-autoscaler` Application을 조회한다. 등록 여부는 이 Application의 존재로 판단한다. AWS 준비가 끝나지 않아 아직 등록되지 않았다면 조용히 건너뛴다.
+`release-check`와 `final-health-check`는 각각 첫 조회 때만 필수 15개와 병렬로 `govbiz-gitops/govbiz-cluster-autoscaler` Application을 조회한다. 등록 여부는 이 Application의 존재로 판단한다. AWS 준비가 끝나지 않아 아직 등록되지 않았다면 조용히 건너뛴다.
 
 - 등록된 경우 `Healthy`와 `Synced` 상태이고 마지막 동기화가 실패하지 않았으면 경고를 표시하지 않는다.
 - 비정상 상태, 동기화 실패, 조회 권한 부족, 시간 초과 또는 잘못된 응답은 GitHub Actions에 경고로 표시한다. 이 조회의 프로세스 제한 시간은 10초다.

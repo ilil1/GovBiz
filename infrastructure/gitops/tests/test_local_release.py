@@ -204,7 +204,7 @@ class LocalRegistrationTests(unittest.TestCase):
     def test_register_uses_live_references_and_server_preview_only(self):
         preview = subprocess.check_output(["kubectl", "kustomize", str(release.LOCAL_SERVICES)])
         base = ["kubectl", "--context", "kind-local"]
-        create = base + ["-n", "argocd", "create", "-k", str(release.LOCAL_SERVICES)]
+        create = base + ["-n", "govbiz-gitops", "create", "-k", str(release.LOCAL_SERVICES)]
         with (patch("sys.argv", ["local_release", "register", "--context", "kind-local"]),
               patch.object(release, "from_origin", return_value=FORK),
               patch.object(release, "application", side_effect=AssertionError("Unexpected YAML scan")),

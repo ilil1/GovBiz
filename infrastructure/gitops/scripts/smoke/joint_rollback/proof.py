@@ -129,8 +129,8 @@ def register(name, url):
                   retry=dict(limit=5, backoff=dict(duration="3s", factor=1, maxDuration="3s")))
     for kind, spec in [("AppProject", dict(sourceRepos=[url], destinations=[dest])),
                        ("Application", dict(project=app, destination=dest, source=source, syncPolicy=policy))]:
-        kubectl("-n", "argocd", "apply", "-f", "-", body=dict(apiVersion="argoproj.io/v1alpha1", kind=kind,
-                metadata=dict(name=app, namespace="argocd"), spec=spec))
+        kubectl("-n", "govbiz-gitops", "apply", "-f", "-", body=dict(apiVersion="argoproj.io/v1alpha1", kind=kind,
+                metadata=dict(name=app, namespace="govbiz-gitops"), spec=spec))
 
 
 def admission():
@@ -149,7 +149,7 @@ def publish(record, names, before_push=None):
     for repo in ("origin", str(MIRROR)):
         git("push", repo, record["gitopsRevision"] + ":" + ref)
     register(name, os.environ["LAB_GIT"])
-    kubectl("-n", "argocd", "annotate", "application", g.APPS[name],
+    kubectl("-n", "govbiz-gitops", "annotate", "application", g.APPS[name],
             "argocd.argoproj.io/refresh=hard", "--overwrite")
     print("PUBLISHED", name, ref, flush=True)
 

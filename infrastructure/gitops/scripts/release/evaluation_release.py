@@ -193,13 +193,13 @@ def evaluation_units(expected_repo, *, revision):
     if not re.fullmatch("[0-9a-f]{40}", revision or ""):
         raise ValueError("A pinned Git commit is required")
     project = yaml.safe_load((ARGO / "projects/local-evaluation" / f"{PROJECT}.yaml").read_bytes())
-    if identity(project) != ("argocd", "AppProject", PROJECT):
+    if identity(project) != ("govbiz-gitops", "AppProject", PROJECT):
         raise ValueError("Unexpected evaluation project")
     units = {}
     for component in COMPONENTS:
         name = f"{PROJECT}-{component}"
         app = yaml.safe_load((ARGO / "applications/local-evaluation" / f"{name}.yaml").read_bytes())
-        if identity(app) != ("argocd", "Application", name) or app["spec"]["project"] != PROJECT:
+        if identity(app) != ("govbiz-gitops", "Application", name) or app["spec"]["project"] != PROJECT:
             raise ValueError("Unexpected evaluation application: " + name)
         source = git_source(project, app, expected_repo)
         if source["targetRevision"] != "REQUIRED_GIT_SHA":
@@ -543,9 +543,9 @@ def registered_resources(kube, ak, resources):
         if (
             spec.get("project") == PROJECT
             or spec.get("destination", {}).get("namespace") == NAMESPACE
-            or (metadata.get("namespace") == "argocd" and name in expected)
+            or (metadata.get("namespace") == "govbiz-gitops" and name in expected)
         ):
-            if metadata.get("namespace") != "argocd" or name not in expected:
+            if metadata.get("namespace") != "govbiz-gitops" or name not in expected:
                 raise ValueError("Evaluation namespace has another Argo owner")
             require_registered_resource(application, expected[name])
             found[("Application", name)] = application

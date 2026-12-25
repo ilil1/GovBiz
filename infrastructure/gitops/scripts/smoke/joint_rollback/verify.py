@@ -76,7 +76,7 @@ def main():
         "gh", "api", f"repos/{repo}/git/matching-refs/tags/govbiz-joint/{run}/"
     ]))
     verify_tags(result, attempts[0]["head_sha"], {item["ref"]: item["object"]["sha"] for item in refs})
-    apps = {key: json.loads(kubectl("-n", "argocd", "get", "application", app, "-o", "json"))
+    apps = {key: json.loads(kubectl("-n", "govbiz-gitops", "get", "application", app, "-o", "json"))
             for key, app in [("ops-service", "govbiz-ops"), ("evaluation-runner", "govbiz-evaluation-runner")]}
     verify(result, attempts, apps)
     completed = datetime.fromisoformat(jobs_by_attempt[1]["completed_at"].replace("Z", "+00:00"))

@@ -58,7 +58,7 @@ class EvaluationRegistrationTests(unittest.TestCase):
             patch.object(
                 release.fork_cluster,
                 "commands",
-                return_value=(["kubectl"], [], ["kubectl", "-n", "argocd"]),
+                return_value=(["kubectl"], [], ["kubectl", "-n", "govbiz-gitops"]),
             )
         )
         self.context = self.enterContext(
@@ -204,7 +204,7 @@ class EvaluationRegistrationTests(unittest.TestCase):
         ):
             self.objects = {
                 ("Application", "foreign"): {
-                    "metadata": {"name": "foreign", "namespace": "argocd"},
+                    "metadata": {"name": "foreign", "namespace": "govbiz-gitops"},
                     "spec": spec,
                 }
             }

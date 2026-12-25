@@ -34,7 +34,7 @@ spec:
       ports: [{protocol: TCP, port: 3000}]
     - to:
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: argocd}
+            matchLabels: {kubernetes.io/metadata.name: govbiz-gitops}
           podSelector:
             matchLabels: {app.kubernetes.io/name: argocd-server}
       ports: [{protocol: TCP, port: 8080}]

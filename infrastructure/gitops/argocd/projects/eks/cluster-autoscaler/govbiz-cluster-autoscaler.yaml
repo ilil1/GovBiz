@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-cluster-autoscaler
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
   - https://kubernetes.github.io/autoscaler
