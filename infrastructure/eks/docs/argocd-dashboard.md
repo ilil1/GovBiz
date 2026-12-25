@@ -2,7 +2,7 @@
 
 [자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/official-charts/argo-cd/eks/values.yaml)
 
-[EKS 설치 도구](bootstrap.md)가 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
+[EKS용 Terraform](../terraform/argocd/)이 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
 `govbiz-gitops`에는 Argo CD Pod 5개(동기화 엔진 4개와 대시보드 1개)와 Argo Rollouts 컨트롤러 1개가 있다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
 [개인 kind](../../gitops/docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 같은 차트에 로컬 설정을 적용하고 루프백 포트 포워딩으로 접속한다.

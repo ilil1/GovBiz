@@ -488,8 +488,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 ## 최초 연결 순서
 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
-`bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
-첫 설치는 Argo CD를 설치하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
+[Terraform으로 Argo CD와 대시보드](../terraform/argocd/)를 설치한다.
+`bootstrap.py --install`은 Argo CD 소유권과 준비 상태를 확인하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
 이 실행은 업무 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
@@ -646,7 +646,7 @@ Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.
 실제 MySQL 8.4 감사 이력·트랜잭션 검증은 Ops CI에서 실행한다.
 기존 Infra CI의 `test_*.py` 탐색에 포함되며, 공통 CI gate의 회귀 테스트는 기존 GovBiz CI에서도 수행한다.
-Infra CI는 [Terraform 검사](../scripts/check_terraform.sh)로 포맷, 스키마, [AWS 모의 계획](../terraform/tests/sydney.tftest.hcl)의 권한과 연결 조건을 확인한다.
+Infra CI는 [Terraform 검사](../scripts/check_terraform.sh)로 포맷, 스키마, [AWS 모의 계획](../terraform/tests/sydney.tftest.hcl)의 권한과 연결 조건, [Argo CD 소유권 보호](../terraform/argocd/tests/argocd.tftest.hcl)와 Helm 후처리 결과를 확인한다.
 모의 계획과 단위 테스트는 실제 AWS 역할 인수, ECR push, 사설망 접속, MySQL migration,
 Vercel 프로젝트 배포를 대신하지 않는다. 최초 실배포 후 정확한 SHA의 배포 이력을 별도로 확인해야 한다.
 

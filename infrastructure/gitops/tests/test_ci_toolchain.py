@@ -43,6 +43,13 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/eks/scripts/rollback_watch.py",
             "infrastructure/gitops/tests/test_eks_rollback_watch.py",
             "infrastructure/eks/terraform/release.tf",
+            "infrastructure/eks/terraform/argocd/providers.tf",
+            "infrastructure/eks/terraform/argocd/argocd.tf",
+            "infrastructure/eks/terraform/argocd/.terraform.lock.hcl",
+            "infrastructure/eks/terraform/argocd/tests/argocd.tftest.hcl",
+            "infrastructure/eks/terraform/argocd/tests/render.tf",
+            "infrastructure/eks/terraform/argocd/tests/compare.py",
+            "infrastructure/gitops/argocd/argocd-config.yaml",
             "infrastructure/eks/terraform/.terraform.lock.hcl",
             "infrastructure/eks/terraform/tests/sydney.tftest.hcl",
             "infrastructure/eks/terraform/viewer/api.js.tftpl",
@@ -96,12 +103,15 @@ class InfraToolchainTests(unittest.TestCase):
                 self.assertIn("kubernetes-manifests", affected_jobs([path])["infra-ci.yml"])
 
     def test_terraform_check_required_without_deployment_credentials(self):
-        checks = [s for s in self.workflow["jobs"]["kubernetes-manifests"]["steps"]
-                  if "../eks/scripts/check_terraform.sh" in s.get("run", "")]
+        steps = self.workflow["jobs"]["kubernetes-manifests"]["steps"]
+        checks = [s for s in steps if "../eks/scripts/check_terraform.sh" in s.get("run", "")]
         self.assertEqual(len(checks), 1)
         self.assertFalse(checks[0].get("continue-on-error"))
         self.assertNotIn("if", checks[0])
         self.assertNotIn("secrets.", checks[0]["run"])
+        guard = next(step for step in steps if step.get("name") == "Verify pinned Helm version")
+        self.assertLess(steps.index(guard), steps.index(checks[0]))
+        subprocess.run(["bash", "-n"], input=checks[0]["run"], text=True, check=True)
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (

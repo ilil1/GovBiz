@@ -157,6 +157,8 @@ kubectl -n govbiz-gitops get pods -o wide
 
 ## 최초 설치와 배포 검증
 
+[전용 Terraform 구성](../terraform/argocd/)으로 Argo CD와 대시보드를 설치합니다. 설치 후 Namespace와 서버 Service의 소유권, CRD와 서버 준비 상태를 확인합니다.
+
 [bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼과 Gateway 병렬 등록, 업무 서비스 순서로 등록합니다.
 최초 태그는 대상 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 클러스터에 하나도 없을 때만 발행합니다.
 다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.

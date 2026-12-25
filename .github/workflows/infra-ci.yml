@@ -110,17 +110,6 @@ jobs:
           cache-dependency-path: infrastructure/gitops/scripts/requirements.txt
       - name: Install manifest parser
         run: python -m pip install --requirement scripts/requirements.txt
-      - name: Validate Sydney AWS resources with a mock provider and no state backend
-        env:
-          TF_VERSION: "1.14.7"
-          TF_SHA256: "e8bbcefea8015156e04e2a325cde37a0b2fb761728bda548e2fe3b8ad7c18c96"
-        run: |
-          set -euo pipefail
-          tf_bin="$(mktemp -d)"
-          curl -fsSL "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip" -o "$tf_bin/terraform.zip"
-          echo "$TF_SHA256  $tf_bin/terraform.zip" | sha256sum --check
-          unzip -q "$tf_bin/terraform.zip" terraform -d "$tf_bin"
-          PATH="$tf_bin:$PATH" bash ../eks/scripts/check_terraform.sh
       - name: Set up Node.js for offline Langfuse authentication probe tests
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -155,6 +144,18 @@ jobs:
         run: |
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
+      - name: Validate Terraform and compare the EKS Argo CD release with Helm 4 offline
+        env:
+          TF_VERSION: "1.14.7"
+          TF_SHA256: "e8bbcefea8015156e04e2a325cde37a0b2fb761728bda548e2fe3b8ad7c18c96"
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch ../eks/terraform/argocd/{.terraform.lock.hcl,providers.tf,argocd.tf,tests/argocd.tftest.hcl,tests/render.tf,tests/compare.py} >/dev/null
+          tf_bin="$(mktemp -d)"
+          curl -fsSL "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip" -o "$tf_bin/terraform.zip"
+          echo "$TF_SHA256  $tf_bin/terraform.zip" | sha256sum --check
+          unzip -q "$tf_bin/terraform.zip" terraform -d "$tf_bin"
+          PATH="$tf_bin:$PATH" bash ../eks/scripts/check_terraform.sh
       - name: Validate pinned Argo CD chart with integrated dashboard
         run: |
           git ls-files --error-unmatch official-charts/argo-cd/{chart.lock.yaml,argo-cd-10.9.6.tgz,common.yaml,eks/values.yaml,local/values.yaml} scripts/helm/argocd.py scripts/helm/plugins/govbiz-argocd/{plugin.yaml,render.py} tests/test_argocd_helm.py >/dev/null

@@ -1,4 +1,4 @@
-"""Pinned Helm inputs shared by the EKS and dedicated kind installers."""
+"""Helm 4 inputs for kind installation and the EKS Terraform rendering comparison."""
 
 import hashlib
 import os

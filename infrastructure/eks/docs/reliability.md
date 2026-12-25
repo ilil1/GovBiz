@@ -17,7 +17,7 @@ aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_I
 
 ## Argo Rollouts 설치와 보존 정책
 
-- [전용 Application](../../gitops/argocd/applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml)은 [Argo 공식 차트](https://github.com/argoproj/argo-helm/tree/argo-rollouts-2.40.5/charts/argo-rollouts) 2.40.5와 `deploy/eks/argo-rollouts/2.40.5` 브랜치의 [EKS values](../../gitops/official-charts/argo-rollouts/eks/values.yaml)를 함께 읽는다. 설치 도구가 Argo CD 설치 시 만든 `govbiz-gitops`에 AppProject·Application을 등록하고 Argo CD가 서버 측 적용으로 리소스를 관리한다.
+- [전용 Application](../../gitops/argocd/applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml)은 [Argo 공식 차트](https://github.com/argoproj/argo-helm/tree/argo-rollouts-2.40.5/charts/argo-rollouts) 2.40.5와 `deploy/eks/argo-rollouts/2.40.5` 브랜치의 [EKS values](../../gitops/official-charts/argo-rollouts/eks/values.yaml)를 함께 읽는다. 설치 도구가 [Terraform](../terraform/argocd/)으로 준비한 `govbiz-gitops`에 AppProject·Application을 등록하고 Argo CD가 서버 측 적용으로 리소스를 관리한다.
 - 설치 도구는 배포 검증용 RBAC 동기화 이후, 최초 배포 워크플로 호출 전에 차트 버전과 Git 리비전, Succeeded·Synced·Healthy, CRD 5개의 Established 상태와 컨트롤러 준비를 확인한다. 등록이 중단되면 같은 설치 입력으로 재시도한다.
 - 컨트롤러 1개는 Argo CD와 함께 [관측 노드를 우선](autoscaling.md#관측-노드-우선-배치)한다. 재배치 중에는 Canary 분석과 배포 제어가 잠시 지연될 수 있다. 기존 계정과 메트릭 서비스 `argo-rollouts-metrics:8090`을 유지한다. 기존 권한과 일치하도록 Contour·Gloo Platform·Gateway API 권한을 끈다. 자동 동기화는 최대 5회 재시도하고 prune과 selfHeal은 끈다. CRD에는 Helm의 keep과 Argo CD의 Prune=false,Delete=false를 설정한다. 직접 삭제까지 차단하는 정책은 아니다.
 - 기존 직접 설치본은 Deployment의 변경 불가능한 selector가 다르다. 최초 등록 전에 아래 명령으로 기존 소유자를 확인한다. 동일 이름의 관리 밖 리소스가 있으면 설치를 중단한다. 실행 중인 컨트롤러나 CRD를 자동으로 삭제하거나 인수하지 않는다. 기존 직접 설치본의 전환은 별도 작업으로 취급한다.
