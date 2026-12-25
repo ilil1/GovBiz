@@ -206,8 +206,8 @@ class PlatformArgoTests(unittest.TestCase):
                                  and row["metadata"]["name"] in official.LANGFUSE_STORES]
                     project, app = build(argo.ARGO / "applications" / environment / "platform" / profile)
                     name = project["metadata"]["name"]
-                    self.assertEqual(argo.identity(project), ("argocd", "AppProject", name))
-                    self.assertEqual(argo.identity(app), ("argocd", "Application", name))
+                    self.assertEqual(argo.identity(project), ("govbiz-gitops", "AppProject", name))
+                    self.assertEqual(argo.identity(app), ("govbiz-gitops", "Application", name))
                     self.assertEqual(app["spec"]["project"], name)
                     self.assertEqual(app["spec"]["destination"]["namespace"], ns)
                     self.assertIn("FailOnSharedResource=true", app["spec"]["syncPolicy"]["syncOptions"])

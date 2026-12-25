@@ -394,13 +394,13 @@ def register_local(fork, context):
     kubectl = ["kubectl", "--context", context]
     runtime = subprocess.check_output([*kubectl, "get", "deployments", "-A", "-o", "json"])
     validate_local_references(json.loads(runtime))
-    create = [*kubectl, "-n", "argocd", "create", "-k", str(LOCAL_SERVICES)]
+    create = [*kubectl, "-n", "govbiz-gitops", "create", "-k", str(LOCAL_SERVICES)]
     # Check the actual server preview, including name collisions, before writing either resource.
     preview = subprocess.check_output([*create, "--dry-run=server", "-o", "yaml"])
     project, app = yaml.safe_load_all(preview)
     for row, kind in ((project, "AppProject"), (app, "Application")):
         meta = row["metadata"]
-        if (row["kind"], meta["namespace"], meta["name"]) != (kind, "argocd", "govbiz-local"):
+        if (row["kind"], meta["namespace"], meta["name"]) != (kind, "govbiz-gitops", "govbiz-local"):
             raise ValueError("Unexpected local Argo CD registration")
     if app["spec"]["project"] != "govbiz-local" or "FailOnSharedResource=true" not in app["spec"]["syncPolicy"]["syncOptions"]:
         raise ValueError("Check the local Argo project and shared resource protection")

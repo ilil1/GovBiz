@@ -94,7 +94,7 @@ class PrometheusTests(unittest.TestCase):
         grafana, controller = ingress["from"]
         self.assertEqual(grafana, {"podSelector": {"matchLabels": {
             "app.kubernetes.io/name": "grafana", "app.kubernetes.io/instance": "govbiz-grafana"}}})
-        self.assertEqual(controller["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "argo-rollouts"})
+        self.assertEqual(controller["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "govbiz-gitops"})
         self.assertEqual(controller["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "argo-rollouts"})
         core, ai, dns, api = policy["egress"]
         for rule, service, port in ((core, "core-service", 8080), (ai, "ai-service", 8000)):

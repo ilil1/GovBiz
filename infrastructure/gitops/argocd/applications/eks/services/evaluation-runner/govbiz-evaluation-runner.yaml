@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: govbiz-evaluation-runner
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   project: govbiz-evaluation-runner
   destination:

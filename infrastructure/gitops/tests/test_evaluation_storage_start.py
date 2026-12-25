@@ -208,7 +208,7 @@ class StorageStartTests(unittest.TestCase):
             patch.object(
                 release.fork_cluster,
                 "commands",
-                return_value=(["kubectl"], [], ["kubectl", "-n", "argocd"]),
+                return_value=(["kubectl"], [], ["kubectl", "-n", "govbiz-gitops"]),
             )
         )
         self.context = self.enterContext(
@@ -483,7 +483,7 @@ class StorageStartTests(unittest.TestCase):
 
     def test_foreign_application_or_replaced_project_blocks_mutation(self):
         self.apps["foreign"] = {
-            "metadata": {"name": "foreign", "namespace": "argocd"},
+            "metadata": {"name": "foreign", "namespace": "govbiz-gitops"},
             "spec": {"project": release.PROJECT},
         }
         with self.assertRaisesRegex(ValueError, "another Argo owner"):

@@ -23,7 +23,7 @@
   kubectl, Helm 4.3.0, AWS CLI, GitHub CLI와 Git을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/observability/prometheus/31.3.1`, Grafana에는 `deploy/eks/observability/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/observability/prometheus/31.3.1`, Grafana에는 `deploy/eks/observability/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 `govbiz-gitops` 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
 - 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
@@ -95,7 +95,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 [bootstrap.py](../scripts/bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
 배포 워크플로를 요청하기 전에 업무 서비스와 평가 실행기의 AppProject·Application 5쌍을 모두 조회합니다. 다른 설치가 관리하는 항목이 하나라도 있으면 요청을 중단합니다.
-단계 전체가 비어 있으면 Git 디렉터리를 직접 지정해 `kubectl -n argocd create -k <경로> --field-manager=govbiz-bootstrap-<설치 ID>`를 실행합니다.
+단계 전체가 비어 있으면 Git 디렉터리를 직접 지정해 `kubectl -n govbiz-gitops create -k <경로> --field-manager=govbiz-bootstrap-<설치 ID>`를 실행합니다.
 임시 Kustomization을 만들거나 Git 파일을 수정하지 않습니다.
 
 | 순서 | Git 디렉터리 | 다음 단계로 넘어가는 조건 |

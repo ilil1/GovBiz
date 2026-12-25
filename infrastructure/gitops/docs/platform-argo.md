@@ -98,13 +98,13 @@ EKS에서는 PVC 이름과 Sync Wave 순서를 확인하고, 로컬에서는 기
 ```sh
 registration=infrastructure/gitops/argocd/applications/local/platform/prefect
 kubectl kustomize "$registration"
-kubectl --context "${context:?로컬 kind 컨텍스트 지정 필요}" -n argocd create --dry-run=server -k "$registration"
+kubectl --context "${context:?로컬 kind 컨텍스트 지정 필요}" -n govbiz-gitops create --dry-run=server -k "$registration"
 ```
 
 서버 사전 검사는 AppProject와 Application에만 적용됩니다. 차트가 생성할 워크로드와 PVC 충돌은 검사하지 않습니다.
 등록 전에 대상 네임스페이스가 활성 상태인지, 기존 앱·워크로드·PVC와 이름이 겹치지 않는지, 위 표의 설치 조건을 충족하는지 직접 확인합니다.
 Git 저장소와 권한을 검토하고 제품의 values 브랜치와 최신 발행 태그가 같은 커밋을 가리키는지도 확인합니다.
-모든 조건을 충족한 경우에만 같은 컨텍스트에서 `kubectl --context "$context" -n argocd create -k "$registration"`을 실행합니다. 등록 직후 자동 동기화가 시작됩니다.
+모든 조건을 충족한 경우에만 같은 컨텍스트에서 `kubectl --context "$context" -n govbiz-gitops create -k "$registration"`을 실행합니다. 등록 직후 자동 동기화가 시작됩니다.
 
 이미 등록한 Application은 Git에서 해당 배포 설정을 변경합니다. 생성 도구는 기존 Application을 수정하는 패치를 만들지 않습니다.
 

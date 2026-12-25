@@ -22,7 +22,7 @@ govbiz.vercel.app /api/*
 
 관리자 브라우저 → HTTPS CloudFront /argocd/ (실제 관리자 IPv4 확인)
   → 같은 내부 ALB → api-gateway (Argo 전용 origin 비밀값 + 접근 허용 표식 확인)
-  → HTTPS argocd-server.argocd:8080 (서버 인증서 pin 검증) → Argo 로그인
+  → HTTPS argocd-server.govbiz-gitops:8080 (서버 인증서 pin 검증) → Argo 로그인
 ```
 
 ## 구성과 경계

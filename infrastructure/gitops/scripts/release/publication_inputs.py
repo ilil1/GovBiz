@@ -113,7 +113,7 @@ def argo_project(fork):
     return {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "AppProject",
-        "metadata": {"name": "govbiz-fork", "namespace": "argocd"},
+        "metadata": {"name": "govbiz-fork", "namespace": "govbiz-gitops"},
         "spec": {
             "sourceRepos": [fork.url],
             "destinations": [destination],
@@ -137,7 +137,7 @@ def argo_resources(fork, revision):
         {
             "apiVersion": "argoproj.io/v1alpha1",
             "kind": "Application",
-            "metadata": {"name": "govbiz-fork-" + service, "namespace": "argocd"},
+            "metadata": {"name": "govbiz-fork-" + service, "namespace": "govbiz-gitops"},
             "spec": {
                 "project": "govbiz-fork",
                 "source": {

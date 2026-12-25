@@ -8,7 +8,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-server-ingress
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     podSelector:
       matchLabels:
@@ -19,7 +19,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-internal
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     podSelector:
       matchExpressions:
@@ -29,4 +29,6 @@ extraObjects:
     policyTypes: [Ingress]
     ingress:
     - from:
-      - podSelector: {}
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/instance: argocd

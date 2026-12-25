@@ -88,7 +88,8 @@ class InfraToolchainTests(unittest.TestCase):
         for job, command in (
             ("kubernetes-manifests", "for target in eks local; do"),
             ("kubernetes-manifests", "scripts/local/fork_cluster.py --help"),
-            ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n argocd"),
+            ("kubernetes-manifests", "helm lint official-charts/argo-rollouts/*.tgz --strict -n govbiz-gitops"),
+            ("kubernetes-manifests", "helm lint official-charts/argo-cd/*.tgz --strict -n govbiz-gitops"),
             ("kubernetes-manifests", "scripts/helm/plugins/govbiz-argocd/{plugin.yaml,render.py} tests/test_argocd_helm.py"),
             ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
             ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),

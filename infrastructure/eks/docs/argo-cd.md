@@ -102,7 +102,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ### 현재 Argo 자원 배치
 
 Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
-`govbiz.io/workload-pool=observability` 노드에 배치했습니다. 현재 `argocd`의 Pod는 총 5개입니다.
+`govbiz.io/workload-pool=observability` 노드에 배치했습니다. `govbiz-gitops`에는 Argo CD Pod 5개와 노드 그룹을 지정하지 않은 Argo Rollouts 컨트롤러 1개가 있습니다.
 새 노드나 외부 LoadBalancer는 만들지 않았습니다. 설치 manifest의 기본값에는 자원 제한이 없어
 아래 값을 적용했습니다. 재설치할 때도 같은 배치·자원 설정을 유지합니다.
 

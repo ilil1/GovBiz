@@ -49,7 +49,7 @@ gh run list -R "$R" --json databaseId,attempt,status,conclusion,name
 
 ```bash
 KUBECONFIG="$LAB_DIR/kubeconfig" python3 -B "$P/verify.py"
-KUBECONFIG="$LAB_DIR/kubeconfig" kubectl -n argocd get applications
+KUBECONFIG="$LAB_DIR/kubeconfig" kubectl -n govbiz-gitops get applications
 gh api "repos/$R/actions/runners" --jq .total_count
 ```
 

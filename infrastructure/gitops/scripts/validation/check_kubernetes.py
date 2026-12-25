@@ -129,7 +129,7 @@ def check_policy(workloads, profile):
 
 def check_local_argo(project, app, repo, workloads):
     """Compare the generated local project scope with the actual release resources."""
-    identity = {"name": "govbiz-local", "namespace": "argocd"}
+    identity = {"name": "govbiz-local", "namespace": "govbiz-gitops"}
     if (project["kind"], app["kind"]) != ("AppProject", "Application") or any(
         row["metadata"] != identity for row in (project, app)
     ):

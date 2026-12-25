@@ -156,22 +156,22 @@ def manifests(case, image):
 
 
 def app():
-    return json.loads(kube("get", "application", APP, "-ojson", ns="argocd"))
+    return json.loads(kube("get", "application", APP, "-ojson", ns="govbiz-gitops"))
 
 
 def register():
     apply({"apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject", "metadata": {"name": APP},
            "spec": {"sourceRepos": [URL], "destinations": [{"server": "https://kubernetes.default.svc",
-                                                             "namespace": NS}]}}, ns="argocd")
+                                                             "namespace": NS}]}}, ns="govbiz-gitops")
     apply({"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
-           "metadata": {"name": APP, "namespace": "argocd"},
+           "metadata": {"name": APP, "namespace": "govbiz-gitops"},
            "spec": {"project": APP, "destination": {"server": "https://kubernetes.default.svc", "namespace": NS},
                     "source": {"repoURL": URL, "path": "app", "tagPrefix": APP + "/",
                                "targetRevision": ">=1.0.0 <2.0.0"},
                     "ignoreDifferences": [{"group": "", "kind": "Service", "name": "preview",
                                            "jsonPointers": ["/spec/selector/rollouts-pod-template-hash"]}],
                     "syncPolicy": {"automated": {"enabled": True, "prune": False, "selfHeal": False}}}},
-          ns="argocd")
+          ns="govbiz-gitops")
 
 
 def git(*args):
@@ -211,7 +211,7 @@ def publish(record, services=(SERVICE,), before_push=None):
          "refs/heads/main:refs/heads/main; git --git-dir=/tmp/proof.git symbolic-ref HEAD refs/heads/main",
          data=bundle.read_bytes())
     if record["selection"]["baselines"][SERVICE]:
-        kube("annotate", "application", APP, "argocd.argoproj.io/refresh=hard", "--overwrite", ns="argocd")
+        kube("annotate", "application", APP, "argocd.argoproj.io/refresh=hard", "--overwrite", ns="govbiz-gitops")
     else:
         register()
     print(record["case"], record["tag"], record["gitopsRevision"], flush=True)

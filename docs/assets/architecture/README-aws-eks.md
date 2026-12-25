@@ -1,5 +1,7 @@
 # GovBiz AWS EKS 전체 구성도
 
+> 기존 그림의 `argocd` 네임스페이스는 현재 [설치 설정](../../../infrastructure/gitops/argocd/README.md)에서 `govbiz-gitops`로 통합했습니다. EKS는 Argo CD와 Rollouts를 함께 설치하고 개인 kind는 Argo CD와 대시보드만 선택 설치합니다.
+
 [문서 안내](../../README.md) · [아키텍처 이미지 목록](README.md) · [로컬 Kubernetes 구성](README-local.md)
 
 로컬 `govbiz-local-architecture`의 업무·평가·관측 연결에 **Vercel과 AWS EKS 인프라·자동 배포**를 반영한 별도 그림입니다.
@@ -74,8 +76,8 @@ Kubernetes나 Argo CD의 필수 배치 조건이 아닙니다.
 
 [EKS Argo 설치·배치 구성](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치)은
 Argo CD Core 3.5.3의 4개 구성 요소에 상시 `argocd-server` 대시보드 1개를 더해
-**`argocd` Namespace, `observability` 노드에 총 Pod 5개**를 배치합니다.
-`argocd`와 `govbiz-observability`는 별도 Namespace이며 물리적으로 같은 EC2를 사용할 수 있습니다.
+**`govbiz-gitops` Namespace**에 Argo CD Pod 5개와 Argo Rollouts 컨트롤러 1개를 배치합니다. Argo CD만 `observability` 노드에 고정합니다.
+`govbiz-gitops`와 `govbiz-observability`는 별도 Namespace이며 물리적으로 같은 EC2를 사용할 수 있습니다.
 
 | Argo 구성 요소 | 역할 |
 |---|---|
@@ -90,10 +92,10 @@ CloudFront가 관리자 IPv4를 확인하고, 기존 내부 ALB·Gateway가 전�
 Argo 서버 인증서를 검증해 ClusterIP `8080`으로 연결합니다. 별도 ALB·EC2·프록시 Pod·PVC는 만들지 않습니다.
 로컬 터널은 진단용이며 앱 내 브라우저는 자체 서명 인증서를 차단할 수 있습니다.
 [설치 리소스와 관리자 접속 절차](../../../infrastructure/eks/docs/argocd-dashboard.md)를 따릅니다.
-로컬 kind의 Argo CD Core는 상시 웹 서버 없이 Pod 4개를 유지합니다.
+개인 kind에서는 대시보드를 포함한 Argo CD Pod 5개를 선택 설치합니다.
 그림의 `govbiz-eks`는 EKS 클러스터 이름입니다. 대시보드에서 Core·Catalog·AI·Ops·평가 실행기의 [Application 5개](../../../infrastructure/gitops/argocd/applications/eks/services/)를 각각 조회합니다.
 각 Application은 해당 서비스의 Deployment와 PDB를 관리합니다. [제품별 Application 8개](../../../infrastructure/eks/docs/autoscaling.md#pdb와-autoscaler-적용)도 각각 담당 워크로드와 PDB를 동기화합니다.
-그림의 하단 자동 배포 흐름과 EKS 내부 `argocd` 영역은 **동일한 Argo를 서로 다른 관점에서 표시**합니다.
+그림의 하단 자동 배포 흐름과 EKS 내부 `govbiz-gitops` 영역은 **동일한 Argo를 서로 다른 관점에서 표시**합니다.
 Git을 조회한 Argo controller가 EKS 관리형 Kubernetes API를 통해 위 업무·평가 워크로드를 갱신합니다.
 Kubernetes API는 AWS 관리형 제어면이며 observability EC2의 Pod가 아닙니다.
 이 주황색 선은 배포 제어 경로이며, 업무 API 요청은 Argo를 거치지 않습니다. 보라색 ⑥ 연결은 관리자가 Argo 웹을 사용하는 HTTP 경로입니다.

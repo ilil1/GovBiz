@@ -16,7 +16,7 @@ EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [P
 
 ```sh
 kubectl config current-context
-kubectl -n argocd get application govbiz-grafana
+kubectl -n govbiz-gitops get application govbiz-grafana
 kubectl -n govbiz-observability get secret govbiz-grafana-admin -o jsonpath='{.data.admin-password}' | openssl base64 -d -A
 echo
 kubectl -n govbiz-observability port-forward --address 127.0.0.1 service/govbiz-grafana 3000:80

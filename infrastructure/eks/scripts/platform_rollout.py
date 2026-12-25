@@ -28,7 +28,7 @@ def application(profile):
 def observe(profile, expected):
     name = APPS[profile]
     if profile == AUTOSCALER:
-        output = release.run("kubectl", "--request-timeout=10s", "-n", "argocd", "get", "application",
+        output = release.run("kubectl", "--request-timeout=10s", "-n", "govbiz-gitops", "get", "application",
                              name, "--ignore-not-found", "-o", "json", capture_output=True, timeout=15).stdout
         if not output.strip():
             return None

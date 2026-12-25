@@ -59,7 +59,7 @@ extraObjects:
   kind: Role
   metadata:
     name: argocd-redis
-    namespace: argocd
+    namespace: govbiz-gitops
   rules:
   - apiGroups:
     - ''
@@ -79,7 +79,7 @@ extraObjects:
   kind: RoleBinding
   metadata:
     name: argocd-redis
-    namespace: argocd
+    namespace: govbiz-gitops
   roleRef:
     apiGroup: rbac.authorization.k8s.io
     kind: Role
@@ -91,7 +91,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-application-controller-network-policy
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     ingress:
     - from:
@@ -107,7 +107,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-applicationset-controller-network-policy
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     ingress:
     - from:
@@ -126,7 +126,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-redis-network-policy
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     ingress:
     - from:
@@ -151,7 +151,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-repo-server-network-policy
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     ingress:
     - from:
@@ -183,7 +183,7 @@ extraObjects:
   kind: NetworkPolicy
   metadata:
     name: argocd-server-ingress
-    namespace: argocd
+    namespace: govbiz-gitops
   spec:
     podSelector:
       matchLabels:

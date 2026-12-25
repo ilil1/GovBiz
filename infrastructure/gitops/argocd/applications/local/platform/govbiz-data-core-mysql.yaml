@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: govbiz-data-core-mysql
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   project: govbiz-data-core-mysql
   source:

@@ -920,7 +920,7 @@ Linux에서 `test_evaluation_network_probe`, `test_smoke_evaluation_runtime`, `t
 ## 평가 Argo 선언 등록
 
 복원 보고서 모드에 `--register-argo`를 추가하면 검증된 AppProject 한 개와 Application 두 개를
-기존 개인 GitOps 클러스터의 `argocd` namespace에 등록한다. 저장한 계획 JSON을 그대로 적용하지
+기존 개인 GitOps 클러스터의 `govbiz-gitops` namespace에 등록한다. 저장한 계획 JSON을 그대로 적용하지
 않고 같은 SHA의 필수 CI·공개 이미지 발행·Kustomize 정책·보존 PVC를 새로 검증한다.
 
 ```bash

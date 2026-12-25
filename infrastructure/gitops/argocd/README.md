@@ -91,15 +91,26 @@ EKS 업무 앱은 Git에 선언한 태그 범위를 사용합니다. Core·AI Ro
 [공통 Helm 입력](../scripts/helm/argocd.py)이 차트 체크섬을 검사하고 [공통 values](../official-charts/argo-cd/common.yaml)와 환경별 values를 적용합니다.
 [개인 kind 설치](../docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 `fork_cluster.py argocd`에서 실행합니다. HTTPS 포트 포워딩으로 접속하며 기존 `up`과 Application 등록은 별도 단계입니다.
 
+## 배포 제어 네임스페이스
+
+EKS에서는 `govbiz-gitops`를 한 번 생성합니다. Argo CD는 Helm으로 설치하고 Argo Rollouts는 [전용 Application](applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml)이 공식 차트를 동기화합니다. 두 차트의 릴리스 이름, ServiceAccount, 권한 규칙과 CRD 보존 정책은 독립적입니다. API Gateway는 Argo CD 서버로, Rollouts 컨트롤러는 Prometheus로 연결합니다. 네임스페이스를 공유해도 노드 배치 조건은 각 차트가 결정합니다.
+
+개인 kind에서는 기존 선택 설치 명령으로 Argo CD와 대시보드만 설치합니다. Core·AI Canary 실험은 별도의 일회용 클러스터에서 두 컨트롤러를 같은 네임스페이스에 설치합니다.
+
+### 권한과 기존 설치 주의사항
+
+- 같은 네임스페이스의 리소스에는 기존 Role 규칙도 적용됩니다. [Argo CD 보안 지침](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects)대로 Argo CD 설치 위치를 대상으로 허용하는 프로젝트는 관리자 수준으로 다룹니다. Rollouts와 배포 검증 RBAC의 AppProject, Application 및 소스 저장소 변경 권한을 배포 관리자로 제한합니다.
+- 새 경로는 신규 설치 기준입니다. 기존 `argocd`와 `argo-rollouts`의 Helm 소유권, Secret, Application이 자동 이전되지는 않습니다. 기존 설치에서는 중복 컨트롤러를 실행하거나 네임스페이스를 삭제하지 말고, 소유권과 인증서·저장소 자격 증명을 확인한 뒤 별도로 전환합니다.
+
 ## EKS 최초 설치
 
 [bootstrap.py](../../eks/scripts/bootstrap.py)가 Helm 4.3.0으로 [공식 차트 10.9.6](../official-charts/argo-cd/)을 설치합니다.
-릴리스와 네임스페이스 이름은 모두 `argocd`이며 Argo CD 버전은 3.5.3입니다. 최초 설치는 Argo CD가 실행되기 전에 진행하므로 별도 Application이 없습니다.
+Helm 릴리스 이름은 `govbiz-gitops`이며 Argo CD 버전은 3.5.3입니다. 최초 설치는 Argo CD가 실행되기 전에 진행하므로 별도 Application이 없습니다.
 
 1. 설치 도구가 차트의 SHA-256과 네임스페이스 소유권을 확인합니다. 기존 Helm 릴리스는 같은 설치 ID인 경우에만 재시도하며 기존 수동 설치본의 소유권을 강제로 가져오지 않습니다.
 2. [EKS values](../official-charts/argo-cd/eks/values.yaml)로 Redis 인증 초기화와 5개 워크로드의 네트워크 정책을 설정합니다. 차트의 서버에 관리자 인증과 TLS, /argocd 경로, 기존 ClusterRole 권한과 observability 노드 배치를 지정합니다.
 3. 차트 10.9.6은 서버 Service에 HTTP와 HTTPS를 모두 생성합니다. [Helm 후처리](../scripts/helm/plugins/govbiz-argocd/render.py)가 HTTP 포트를 제거하고 기존 Core 권한, Redis 인증 참조, 서비스 포트, 클러스터 설정을 유지합니다. 설치에는 이 후처리를 포함하는 `bootstrap.py`를 사용합니다.
-4. 설치가 끝나면 `helm status argocd -n argocd`로 릴리스 상태를 확인할 수 있습니다. 대시보드는 기존 관리자 인증과 API Gateway에서만 접근 가능한 HTTPS 8080 정책을 유지합니다.
+4. 설치가 끝나면 `helm status argocd -n govbiz-gitops`로 릴리스 상태를 확인할 수 있습니다. 대시보드는 기존 관리자 인증과 API Gateway에서만 접근 가능한 HTTPS 8080 정책을 유지합니다.
 
 저장소 루트에서 Helm 4.3.0과 PyYAML을 준비하고 다음 명령으로 클러스터 연결 없이 설치 결과와 대시보드 정책을 검증합니다.
 

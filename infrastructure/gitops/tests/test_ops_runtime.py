@@ -1084,7 +1084,7 @@ class GitOpsImageTests(unittest.TestCase):
         self.argo = self.enterContext(
             patch.object(gitops_runtime, "argo_observation", return_value=self.observation)
         )
-        self.enterContext(patch.object(runtime, "commands", return_value=([], [], ["kubectl", "-n", "argocd"])))
+        self.enterContext(patch.object(runtime, "commands", return_value=([], [], ["kubectl", "-n", "govbiz-gitops"])))
         self.read = self.enterContext(patch.object(runtime, "quiet", side_effect=lambda *a: json.dumps(self.app)))
 
     def check(self):
@@ -1116,7 +1116,7 @@ class GitOpsImageTests(unittest.TestCase):
         self.assertEqual(policy, "IfNotPresent")
         self.assertEqual(observed, self.observation)
         self.argo.assert_called_once_with("state", self.settings)
-        self.assertEqual(self.read.call_args.args[0], ["kubectl", "-n", "argocd", "get", "application", "govbiz-fork-ops-service", "-o", "json"])
+        self.assertEqual(self.read.call_args.args[0], ["kubectl", "-n", "govbiz-gitops", "get", "application", "govbiz-fork-ops-service", "-o", "json"])
 
     def test_argo_failure_or_replaced_application_is_not_a_local_baseline_fallback(self):
         self.argo.side_effect = ValueError("Unstable Argo")

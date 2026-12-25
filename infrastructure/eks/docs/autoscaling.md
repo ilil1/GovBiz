@@ -175,7 +175,7 @@ kubectl top nodes
 kubectl -n govbiz-msa get hpa
 kubectl -n kube-system get configmap cluster-autoscaler-status -o yaml
 kubectl get pvc -A
-kubectl -n argocd get application govbiz-core govbiz-ai govbiz-catalog govbiz-ops govbiz-evaluation-runner
+kubectl -n govbiz-gitops get application govbiz-core govbiz-ai govbiz-catalog govbiz-ops govbiz-evaluation-runner
 ```
 
 [AWS 노드 자동 확장](https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html) ·

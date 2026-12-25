@@ -83,7 +83,7 @@ def commands(state, settings):
     if config.is_symlink():
         raise ValueError("Dedicated kubeconfig must not be a symlink")
     kube = ["kubectl", "--kubeconfig", config, "--context", "kind-" + settings["cluster"]]
-    return kube, kube + ["-n", NAMESPACE], kube + ["-n", "argocd"]
+    return kube, kube + ["-n", NAMESPACE], kube + ["-n", "govbiz-gitops"]
 
 
 def verify_context(kube, settings, *, owner=True, timeout=600):
@@ -356,12 +356,12 @@ def install_argocd(helm, state, settings):
         raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
     label = "govbiz.io/local-state"
     owner = settings["stateId"]
-    namespace = run(kube + ["get", "namespace", "argocd", "--ignore-not-found", "-o", "json"],
+    namespace = run(kube + ["get", "namespace", "govbiz-gitops", "--ignore-not-found", "-o", "json"],
                     capture=True, timeout=15).strip()
     if namespace:
         metadata = json.loads(namespace)["metadata"]
         if metadata.get("labels", {}).get(label) != owner or metadata.get("deletionTimestamp"):
-            raise ValueError("Existing argocd namespace is not available for this local installation")
+            raise ValueError("Existing govbiz-gitops namespace is not available for this local installation")
     else:
         # An installation in another namespace may already own these cluster-scoped resources.
         for resource in ("crd/applications.argoproj.io", "crd/applicationsets.argoproj.io",
@@ -370,10 +370,10 @@ def install_argocd(helm, state, settings):
             if run(kube + ["get", resource, "--ignore-not-found", "-o", "name"], capture=True, timeout=15).strip():
                 raise ValueError("Existing Argo CD resources detected; refusing adoption")
         run(kube + ["create", "-f", "-"], data=json.dumps({
-            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd", "labels": {label: owner}},
+            "apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "govbiz-gitops", "labels": {label: owner}},
         }), timeout=30)
     selector = f"{label}={owner}"
-    lookup = ("list", "-n", "argocd", "--filter", "^argocd$", "--short")
+    lookup = ("list", "-n", "govbiz-gitops", "--filter", "^argocd$", "--short")
     if query(*lookup) and query(*lookup, "--selector", selector) != "argocd":
         raise ValueError("Refusing to replace a foreign Argo CD Helm release")
     subprocess.run([*context, "upgrade", "--install", *args, "--labels", selector,

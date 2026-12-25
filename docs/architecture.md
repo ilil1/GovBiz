@@ -225,7 +225,7 @@ Core 공개 API는 적용 완료된 복제본을 읽습니다. 인증·통신·�
 현재 EKS 업무 API 진입 경로는 `Vercel routing middleware → CloudFront VPC origin → 내부 ALB → Nginx Gateway → Core·Ops Service`입니다.
 GovBiz 사용자·Ops 화면은 Vercel에서 제공합니다. 미들웨어는 프록시 공유 비밀값·신뢰 IP를 추가하고,
 Gateway가 경로별 인증·전달을 담당하며 업무/AI 실행은 백엔드 서비스가 맡습니다.
-Argo 배포 관리 화면은 EKS의 `argocd` Namespace·observability 노드에 있는 `argocd-server` Pod에서 제공합니다.
+Argo 배포 관리 화면은 EKS의 `govbiz-gitops` Namespace·observability 노드에 있는 `argocd-server` Pod에서 제공합니다.
 관리자 브라우저는 `CloudFront HTTPS /argocd/ → 기존 내부 ALB → Gateway → argocd-server Service → Pod`로 접속합니다.
 관리자 IPv4·전용 origin 비밀값·Argo 로그인을 확인하며, Gateway에서 Argo의 ClusterIP `8080`으로 연결할 때 서버 인증서를 검증합니다.
 [현재 EKS 구성도](assets/architecture/README-aws-eks.md)와 [Argo 관리 웹 접속 안내](../infrastructure/eks/docs/argocd-dashboard.md)를 참고하세요.

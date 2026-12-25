@@ -89,7 +89,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(secrets[name]["LANGFUSE_SECRET_KEY"], secrets["langfuse-runtime"]["LANGFUSE_SECRET_KEY"])
 
     def test_initialization_is_create_only_and_stops_on_an_unmanaged_object(self):
-        for row in ({"kind": "Namespace", "metadata": {"name": "argocd"}}, self.rows["secrets"][0]):
+        for row in ({"kind": "Namespace", "metadata": {"name": "govbiz-gitops"}}, self.rows["secrets"][0]):
             with patch.object(fresh, "kube", return_value="uid:other") as kube:
                 with self.assertRaisesRegex(ValueError, "Unmanaged"):
                     fresh.create_once(row, "our-id")
@@ -121,7 +121,7 @@ class BootstrapTests(unittest.TestCase):
                     obj[key] = value
 
         def kube(*args):
-            self.assertEqual(args[:2], ("-n", "argocd"))
+            self.assertEqual(args[:2], ("-n", "govbiz-gitops"))
             action, target = args[2:4]
             if action == "get":
                 self.assertIn("--show-managed-fields", args)
@@ -474,7 +474,7 @@ class BootstrapTests(unittest.TestCase):
         checked = []
 
         def kube(*args, **kwargs):
-            if args[:3] == ("-n", "argocd", "get"):
+            if args[:3] == ("-n", "govbiz-gitops", "get"):
                 checked.append(args[3])
                 if args[3] == "application/govbiz-evaluation-runner":
                     return json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "other"}}})
@@ -915,7 +915,7 @@ class FoundationTests(unittest.TestCase):
 
     @patch.object(fresh, "install_argocd")
     def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self, core):
-        repo = {"kind": "Secret", "metadata": {"namespace": "argocd"}}
+        repo = {"kind": "Secret", "metadata": {"namespace": "govbiz-gitops"}}
         stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
         with (patch.object(fresh, "kube"), patch.object(fresh, "create_once") as create,
               patch.object(fresh, "sync_foundation", side_effect=TimeoutError),

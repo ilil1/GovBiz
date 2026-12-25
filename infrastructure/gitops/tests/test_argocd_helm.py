@@ -41,8 +41,14 @@ def permissions(rows):
                 for rule in row["rules"] for group in rule.get("apiGroups", ["nonResource"])
                 for resource in rule.get("resources", rule.get("nonResourceURLs", [])) for verb in rule["verbs"])
         if kind.endswith("RoleBinding"):
-            result[kind + "/" + name] = [row["roleRef"], [
-                {**subject, "namespace": subject.get("namespace", "argocd")} for subject in row["subjects"]]]
+            subjects = []
+            for subject in row["subjects"]:
+                namespace = subject.get("namespace", row["metadata"].get("namespace"))
+                if namespace != "govbiz-gitops":
+                    raise ValueError(f"Unexpected binding namespace for {name}: {namespace}")
+                # Compare with the original upstream RBAC baseline after checking the new namespace.
+                subjects.append({**subject, "namespace": "argocd"})
+            result[kind + "/" + name] = [row["roleRef"], subjects]
     return result
 
 
@@ -61,13 +67,21 @@ class ArgoChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         release = render("eks")
+        cls.namespace = release["namespace"]
         cls.metadata = release["chart"]["metadata"]
         cls.rows = objects(release["manifest"])
         cls.dashboard = {k: v for k, v in cls.rows.items() if k[1] in ("argocd-server", "argocd-server-ingress")}
         cls.core = {k: v for k, v in cls.rows.items() if k not in cls.dashboard}
 
+    def test_shared_namespace(self):
+        self.assertEqual(self.namespace, "govbiz-gitops")
+        for (kind, name), row in self.rows.items():
+            if not kind.startswith("Cluster") and kind != "CustomResourceDefinition":
+                self.assertEqual(row["metadata"]["namespace"], self.namespace, (kind, name))
+
     def test_kind_installs_authenticated_dashboard_without_eks_or_application_resources(self):
         release = render("local")
+        self.assertEqual(release["namespace"], "govbiz-gitops")
         rows = objects(release["manifest"])
         self.assertEqual(release["chart"]["metadata"]["version"], self.metadata["version"])
         for kind in ("Deployment", "StatefulSet", "Service"):
@@ -102,6 +116,11 @@ class ArgoChartTests(unittest.TestCase):
             "podSelector": {"matchLabels": {"app.kubernetes.io/name": "argocd-server"}},
             "policyTypes": ["Ingress"], "ingress": []})
         self.assertNotIn("argocd-server", policies["argocd-internal"]["podSelector"]["matchExpressions"][0]["values"])
+        source, = policies["argocd-internal"]["ingress"][0]["from"]
+        self.assertEqual(source, {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "argocd"}}})
+        for kind in ("Deployment", "StatefulSet"):
+            for spec in specs(rows, kind).values():
+                self.assertEqual(spec["template"]["metadata"]["labels"]["app.kubernetes.io/instance"], "argocd")
         hook, = [h for h in release["hooks"] if h["kind"] == "Job"]
         self.assertEqual(hook["name"], "argocd-redis-secret-init")
         self.assertIn("pre-install", hook["events"])
@@ -151,7 +170,7 @@ class ArgoChartTests(unittest.TestCase):
         self.assertEqual(set(self.dashboard), expected | {("NetworkPolicy", "argocd-server-ingress")})
         for (kind, _), row in self.dashboard.items():
             if not kind.startswith("Cluster"):
-                self.assertEqual(row["metadata"]["namespace"], "argocd")
+                self.assertEqual(row["metadata"]["namespace"], "govbiz-gitops")
         # Normalized rules and bindings of the previously deployed v3.5.3 dashboard.
         self.assertEqual(fingerprint(permissions(self.dashboard)),
                          "192355d0ca06d0fbd128d658fbf8cab1f89e44b4c30ea3cc6398b510a760da15")

@@ -228,7 +228,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### Cluster Autoscaler 경고
 
-`release-check`와 `final-health-check`는 각각 첫 조회 때만 필수 15개와 병렬로 `argocd/govbiz-cluster-autoscaler` Application을 조회한다. 등록 여부는 이 Application의 존재로 판단한다. AWS 준비가 끝나지 않아 아직 등록되지 않았다면 조용히 건너뛴다.
+`release-check`와 `final-health-check`는 각각 첫 조회 때만 필수 15개와 병렬로 `govbiz-gitops/govbiz-cluster-autoscaler` Application을 조회한다. 등록 여부는 이 Application의 존재로 판단한다. AWS 준비가 끝나지 않아 아직 등록되지 않았다면 조용히 건너뛴다.
 
 - 등록된 경우 `Healthy`와 `Synced` 상태이고 마지막 동기화가 실패하지 않았으면 경고를 표시하지 않는다.
 - 비정상 상태, 동기화 실패, 조회 권한 부족, 시간 초과 또는 잘못된 응답은 GitHub Actions에 경고로 표시한다. 이 조회의 프로세스 제한 시간은 10초다.

@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-evaluation-runner
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
   - https://github.com/ilil1/GovBiz.git

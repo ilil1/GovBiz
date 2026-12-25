@@ -200,7 +200,7 @@ class StorageRolloutTests(unittest.TestCase):
     def observe(self):
         return dormant.observe(
             ["kubectl"],
-            ["kubectl", "-n", "argocd"],
+            ["kubectl", "-n", "govbiz-gitops"],
             self.bound,
             self.report,
             self.active_render,
@@ -254,7 +254,7 @@ class StorageRolloutTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             dormant.observe(
                 ["kubectl"],
-                ["kubectl", "-n", "argocd"],
+                ["kubectl", "-n", "govbiz-gitops"],
                 self.bound,
                 self.report,
                 self.rendered,

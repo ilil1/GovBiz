@@ -249,6 +249,7 @@ class ForkBootstrapTests(unittest.TestCase):
                 cmd = helm.call_args.args[0]
                 self.assertEqual(cmd[:8], ["helm", "--kubeconfig", str(state / "kubeconfig"), "--kube-context",
                                           "kind-" + self.settings["cluster"], "upgrade", "--install", "argocd"])
+                self.assertEqual(cmd[cmd.index("--namespace") + 1], "govbiz-gitops")
                 self.assertIn("govbiz.io/local-state=" + owner, cmd)
                 self.assertIn("argo-cd/local/values.yaml", " ".join(cmd))
                 self.assertNotIn("--take-ownership", cmd)
@@ -256,7 +257,7 @@ class ForkBootstrapTests(unittest.TestCase):
 
     def test_argocd_rejects_foreign_state_and_wrong_version_before_mutation(self):
         ours = json.dumps({"metadata": {"labels": {"govbiz.io/local-state": self.settings["stateId"]}}})
-        for outputs, reads in ((["v3.0.0"], []), (["v4.3.0"], ['{"metadata":{"name":"argocd"}}']),
+        for outputs, reads in ((["v3.0.0"], []), (["v4.3.0"], ['{"metadata":{"name":"govbiz-gitops"}}']),
                                (["v4.3.0"], ["", "crd/applications.argoproj.io"]),
                                (["v4.3.0", "argocd", ""], [ours])):
             with (self.subTest(outputs=outputs, reads=reads), patch.object(cluster, "verify_context"),
@@ -311,7 +312,7 @@ class ForkBootstrapTests(unittest.TestCase):
         self.assertEqual(kube, ["kubectl", "--kubeconfig", Path("/tmp/test-state/kubeconfig"),
                                 "--context", "kind-" + self.settings["cluster"]])
         self.assertEqual(nk[-2:], ["-n", "govbiz-msa"])
-        self.assertEqual(ak[-2:], ["-n", "argocd"])
+        self.assertEqual(ak[-2:], ["-n", "govbiz-gitops"])
 
     def test_broken_symlink_cannot_redirect_kind_kubeconfig_creation(self):
         with tempfile.TemporaryDirectory() as directory:

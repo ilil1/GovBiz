@@ -1,5 +1,7 @@
 # GovBiz 아키텍처 이미지
 
+> 기존 그림의 `argocd` 네임스페이스는 현재 [설치 설정](../../../infrastructure/gitops/argocd/README.md)에서 `govbiz-gitops`로 통합했습니다. EKS는 Argo CD와 Rollouts를 함께 설치하고 개인 kind는 Argo CD와 대시보드만 선택 설치합니다.
+
 주요 서비스 연결을 기술 로고와 함께 정리한 문서용 이미지입니다.
 **로컬 구성 기록(2026-09-12)**, **초기 배포 예정안(2026-09-13)**,
 **Vercel + AWS 배포 구성(2026-09-16 정리)**, **통합 전 Mac Kubernetes(2026-09-20)**,
@@ -72,7 +74,7 @@ PNG는 2,384×926px이며, 메인 README의 `?v=`에는 파일 SHA-256 앞 12자
   Cluster Autoscaler는 배치 대기 Pod에 맞춰 application 최소 1대·최대 2대, observability 고정 1대로 전체 최소 2대·최대 3대를 유지합니다.
   Core·AI의 필수 노드 분산과 PDB에 따른 퇴거 제한·축소 조건을 함께 표시합니다.
 - 평가·관측은 observability에 배치하고 Catalog·Ops는 각각 업무 DB와 같은 application 노드에 배치합니다.
-- `argocd`는 별도 Namespace이며 EKS는 Core 4개와 상시 대시보드 1개, 총 Pod 5개를 observability Node에 배치합니다.
+- `govbiz-gitops`는 별도 Namespace이며 EKS는 Core 4개와 상시 대시보드 1개, 총 Pod 5개를 observability Node에 배치합니다. 같은 네임스페이스의 Argo Rollouts 컨트롤러는 노드를 지정하지 않습니다.
   application-controller는 StatefulSet, repo-server·ApplicationSet controller·Redis는 각각 Deployment입니다.
   대시보드 `argocd-server`도 Deployment이며 CloudFront `/argocd/` → 기존 내부 ALB·Gateway → ClusterIP `8080` → 서버 Pod로 접속합니다.
   GovBiz 업무 웹은 Vercel에서 제공하고 Argo 웹은 EKS에서 제공합니다. 플랫폼 그림에 Gateway의 두 경로를 별도 화살표로 표시합니다.
@@ -138,9 +140,9 @@ MySQL은 EKS 내부에 유지하며, 모바일·MyBatis·업무·평가·관측 
 Catalog → 공고 제공처 API, AI Service → OpenAI의 외부 호출은 별도 보라색 영역에서 표시합니다.
 사설 Pod의 NAT Gateway → Internet Gateway 출구와 VPC 밖 API를 구분합니다.
 이전의 CI 통과 → CodeBuild·ECR → Helm·Git 태그 → Argo CD·EKS → Vercel 흐름입니다. 앱의 배포 설정 생성 단계는 Kustomize로 변경했습니다.
-EKS 내부 `argocd` 영역에는 observability 노드에 배치하는 Core 4개·상시 대시보드 1개와
+EKS 내부 `govbiz-gitops` 영역에는 observability 노드에 배치하는 Core 4개·상시 대시보드 1개와
 Kubernetes API를 통한 배포 제어 경로를 표시합니다. 대시보드는 기존 CloudFront `/argocd/`·내부 ALB·Gateway를 거쳐 관리자 IPv4 제한·HTTPS·`admin` 인증으로 접근합니다.
-하단 배포 흐름의 Argo와 같은 구성이며 로컬 Core Pod 4개와 구분합니다.
+하단 배포 흐름도 같은 Argo CD를 가리킵니다. 개인 kind에서도 대시보드를 포함한 5개 Pod를 선택 설치합니다.
 운영 설정은 기본 EC2 2대·최대 3대, Core·AI 각각 2\~3개 분산, 평가 서비스의 observability 배치입니다.
 로드밸런싱 확대도에 ALB → Gateway Pod → Core·AI Service와 준비된 Pod의 관계를 표시합니다.
 HPA의 Pod 조절 → 배치 대기 → Cluster Autoscaler의 application EC2 추가는 녹색 제어선으로 구분합니다.
@@ -168,7 +170,7 @@ Kubernetes의 namespace·PVC·port-forward와 다른 실행 경로이며 두 그
 LLMOps까지 Kubernetes로 전환한 구조입니다. 하나의 kind 클러스터 안에서 업무(`govbiz-msa`),
 평가(`govbiz-evaluation`), 관측(`govbiz-observability`) namespace를 구분합니다.
 로컬 배포는 필수 CI·GHCR 검증 → 불변 배포 태그 → Argo 자동 동기화로 연결합니다. 기존 환경의 최초 인계·활성화는 별도입니다.
-GitOps 전환 시 같은 kind 단일 노드에서 실행하는 `argocd` Namespace·Pod 4개와
+GitOps 전환 시 같은 kind 단일 노드에서 실행하는 `govbiz-gitops` Namespace·Argo CD Pod 5개와
 로컬 Kubernetes API를 통한 앱 6개 배포 제어를 표시합니다. EKS의 observability EC2 배치는 적용하지 않습니다.
 기본 개발 모드에서는 Argo가 업무 서비스를 소유하지 않으며 `dev.py`와 같은 Deployment를 동시에 관리하지 않습니다.
 React/Vite 웹과 React Native·Expo 모바일 앱은 같은 Core API·공통 계약을 사용하고, 관리자 Ops는 웹에서 접근합니다.

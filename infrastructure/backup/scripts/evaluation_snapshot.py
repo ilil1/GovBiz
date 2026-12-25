@@ -62,7 +62,7 @@ def observe(kube, settings):
             kube
             + [
                 "-n",
-                "argocd",
+                "govbiz-gitops",
                 "get",
                 "application",
                 "govbiz-evaluation-" + name,

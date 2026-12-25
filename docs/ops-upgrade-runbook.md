@@ -152,7 +152,7 @@ python3 -B infrastructure/gitops/scripts/local/ops_maintenance_plan.py \
   비활성화와 재시도 0이 필요하다. 대기 중 operation이나 프로젝트·Application UID·명세 변경은
   거절한다. `argo_observation`에는 UID·소스 SHA·명세 지문만 기록한다.
   평가 이전용 `govbiz-evaluation-{prefect,evaluation-runner}` Application은
-  `argocd`에 있고 프로젝트와 대상 namespace가 모두 `govbiz-evaluation`인 경우에만 이 업무
+  `govbiz-gitops`에 있고 프로젝트와 대상 namespace가 모두 `govbiz-evaluation`인 경우에만 이 업무
   서비스 목록에서 제외한다. 평가 Application 등록 후에도 중지한 Ops 원본을 확인하기 위한
   구분이며, 평가 영역의 소유권·상태 확인은 기존 평가 인계 도구가 담당한다.
 - Deployment UID·resourceVersion·spec 해시·원래 replicas, MySQL Pod·StatefulSet·PVC·Service

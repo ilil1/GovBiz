@@ -204,7 +204,7 @@ class RuntimePreflightTests(unittest.TestCase):
         self.enable_gitops()
         before = runtime.argo_observation(self.state, self.settings)
         evaluation = {
-            "metadata": {"name": "govbiz-evaluation-prefect", "namespace": "argocd"},
+            "metadata": {"name": "govbiz-evaluation-prefect", "namespace": "govbiz-gitops"},
             "spec": {
                 "project": "govbiz-evaluation",
                 "destination": {

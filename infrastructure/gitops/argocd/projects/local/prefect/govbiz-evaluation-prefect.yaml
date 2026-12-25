@@ -2,7 +2,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: govbiz-evaluation-prefect
-  namespace: argocd
+  namespace: govbiz-gitops
 spec:
   sourceRepos:
   - https://prefecthq.github.io/prefect-helm

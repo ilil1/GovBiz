@@ -413,7 +413,7 @@ def check_application(app):
         "Argo source overrides must not replace the tested Git inputs",
     )
     release.require(
-        app["metadata"]["name"] == name and app["metadata"].get("namespace") == "argocd"
+        app["metadata"]["name"] == name and app["metadata"].get("namespace") == "govbiz-gitops"
         and spec.get("project") == name
         and spec.get("destination")
         == {"server": "https://kubernetes.default.svc", "namespace": "govbiz-evaluation" if service == RUNNER else "govbiz-msa"},
@@ -448,7 +448,7 @@ def check_installation(services=ORDER, *, snapshot=None):
     initial = bootstrap_release()
     for service in services:
         name = APPS[service]
-        app = kube("argocd", "application", name)
+        app = kube("govbiz-gitops", "application", name)
         if initial:
             release.require(app is None, "First release requires an absent Application")
             app = yaml.safe_load((DECLARATIONS / service / f"{name}.yaml").read_text())
@@ -500,7 +500,7 @@ def preflight(*, permissions_only=False):
             [(namespace, "create", "jobs", None), (namespace, "create", "pods", "exec")]
         )
     forbidden.extend(
-        ("argocd", verb, "applications.argoproj.io/" + app_name, None)
+        ("govbiz-gitops", verb, "applications.argoproj.io/" + app_name, None)
         for app_name in APPS.values() for verb in ("patch", "update", "delete")
     )
 
@@ -593,7 +593,7 @@ def service_record(name, revision):
 
 
 def live_baseline(ns, name, mapping, *, for_rollback=False, snapshot=None):
-    app = snapshot[APPS[name]] if snapshot is not None else kube("argocd", "application", APPS[name])
+    app = snapshot[APPS[name]] if snapshot is not None else kube("govbiz-gitops", "application", APPS[name])
     status = app["status"]
     sync = status["sync"]
     revision = sync["revision"]
@@ -760,7 +760,7 @@ def revision_synced(app, revision):
 
 def read_application(name, stage):
     with diagnostic_stage(stage, name):
-        app = kube("argocd", "application", name)
+        app = kube("govbiz-gitops", "application", name)
         release.require(app and app["metadata"]["name"] == name, "Missing Argo CD Application")
         return app
 
@@ -777,7 +777,7 @@ def warn_if_autoscaler_unhealthy():
     name = "govbiz-cluster-autoscaler"
     try:
         output = release.run(
-            "kubectl", "--request-timeout=5s", "-n", "argocd", "get", "application", name,
+            "kubectl", "--request-timeout=5s", "-n", "govbiz-gitops", "get", "application", name,
             "--ignore-not-found", "-o", "json", capture_output=True, timeout=10,
         ).stdout
         if not output.strip():
@@ -1166,7 +1166,7 @@ def deployment_graph(selected, initial):
 def service_ready(name, record, settings):
     ns = next(ns for ns, service, _ in release.TARGETS if service == name)
     with diagnostic_stage("wait.application", APPS[name]):
-        app = kube("argocd", "application", APPS[name])
+        app = kube("govbiz-gitops", "application", APPS[name])
         if app is None and bootstrap_release():
             return False
     with diagnostic_stage("wait.deployment", name):

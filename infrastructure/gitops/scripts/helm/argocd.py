@@ -20,7 +20,7 @@ def chart_args(environment):
     archive = ARGO_CHART / f"argo-cd-{lock['version']}.tgz"
     if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
         raise ValueError("Unexpected Argo CD chart checksum")
-    return ("argocd", str(archive), "--namespace", "argocd",
+    return ("argocd", str(archive), "--namespace", "govbiz-gitops",
             "--values", str(ARGO_CHART / "common.yaml"),
             "--values", str(ARGO_CHART / environment / "values.yaml"),
             "--post-renderer", ARGO_RENDERER,
