@@ -22,6 +22,13 @@ class PrometheusTests(unittest.TestCase):
             ["kubectl", "kustomize", ROOT / "argocd/applications/eks/platform/prometheus"]))
         cls.objects = {row["kind"]: row for row in cls.rows}
 
+    def test_server_targets_only_the_observability_pool(self):
+        selector = self.objects["Deployment"]["spec"]["template"]["spec"].get("nodeSelector")
+        self.assertEqual(selector, {"govbiz.io/workload-pool": "observability"})
+        cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
+        self.assertEqual([group["name"] for group in cluster["managedNodeGroups"]
+                          if selector.items() <= group.get("labels", {}).items()], ["observability"])
+
     def test_official_chart_and_restricted_project(self):
         spec = self.app["spec"]
         chart, git = spec["sources"]

@@ -64,8 +64,10 @@ class GrafanaTests(unittest.TestCase):
                          {("govbiz-grafana-admin", "admin-user"), ("govbiz-grafana-admin", "admin-password")})
         self.assertIn(self.dashboard["metadata"]["name"], [v.get("configMap", {}).get("name")
                                                            for v in pod["spec"]["volumes"]])
-        prom = next(o for o in prometheus_chart.render()
-                    if o["kind"] == "Service")
+        monitoring = {o["kind"]: o for o in prometheus_chart.render()}
+        server = monitoring["Deployment"]["spec"]["template"]["spec"]
+        self.assertEqual(pod["spec"]["nodeSelector"], server["nodeSelector"])
+        prom = monitoring["Service"]
         dest, = self.policy["spec"]["egress"][0]["to"]
         self.assertEqual(dest, {"podSelector": {"matchLabels": prom["spec"]["selector"]}})
         source, = yaml.safe_load(self.config["data"]["datasources.yaml"])["datasources"]

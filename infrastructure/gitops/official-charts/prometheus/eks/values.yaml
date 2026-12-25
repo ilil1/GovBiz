@@ -14,6 +14,8 @@ configmapReload:
     enabled: false
 server:
   fullnameOverride: govbiz-prometheus
+  nodeSelector:
+    govbiz.io/workload-pool: observability
   image:
     repository: prom/prometheus
     tag: v3.5.0

@@ -26,6 +26,8 @@ class AiCanaryTests(unittest.TestCase):
             resources.append(obj)
 
         ai_lab.setup(capture, kube)
+        server, = [r["spec"]["template"]["spec"] for r in resources if r["kind"] == "Deployment"]
+        self.assertEqual(server["nodeSelector"], {"govbiz.io/workload-pool": "observability"})
         policy, = [r["spec"] for r in resources if r["kind"] == "NetworkPolicy"]
         api, = [rule for rule in policy["egress"] if "ipBlock" in rule["to"][0]]
         self.assertEqual(api, {"to": [{"ipBlock": {"cidr": "172.18.0.2/32"}}],

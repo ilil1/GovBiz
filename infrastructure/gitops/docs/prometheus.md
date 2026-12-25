@@ -9,6 +9,19 @@ EKS의 [govbiz-prometheus Application](../argocd/applications/eks/platform/prome
 
 차트의 기본 앱 버전은 v3.17.0이다. 실제 실행 이미지는 기존 `prom/prometheus:v3.5.0`으로 고정한다. 차트의 기본 수집 대상, ClusterRole, Alertmanager, node-exporter, kube-state-metrics, Pushgateway와 설정 갱신용 사이드카는 끈다. 서버 한 개에 기존 CPU·메모리 설정과 1Gi emptyDir, 6시간 보관 상한을 유지한다. Pod 교체 시 지표 이력은 이전되지 않는다.
 
+## 노드 배치
+
+Prometheus와 Grafana는 모두 `govbiz.io/workload-pool=observability` 라벨이 붙은 노드에서만 실행한다. 현재 EKS 설정은 이 그룹을 노드 1대로 고정하므로 두 서비스가 같은 노드에서 실행된다. 이 노드에 장애가 발생하면 지표 수집과 대시보드 조회가 함께 중단될 수 있다. 해당 라벨이 있는 노드에 여유가 없으면 새 Pod는 다른 그룹으로 이동하지 않고 대기한다.
+
+배포 전에는 노드의 Ready 상태와 여유 자원을 확인한다. 배포 후에는 새 Pod의 배치와 Core·AI 지표 수집을 확인한 뒤 Canary 배포를 진행한다.
+
+```sh
+kubectl get nodes -l govbiz.io/workload-pool=observability
+kubectl -n govbiz-observability get pods -l app=govbiz-prometheus -o wide
+```
+
+CI에서는 공식 차트의 배치 조건을 [EKS 노드 그룹](../../eks/cluster/cluster.yaml) 및 Grafana와 대조한다. AI Canary 실험에서는 일회용 kind 노드에만 같은 라벨을 붙여 EKS 차트로 서버가 준비되는지 확인한다. 개인 개발용 kind 설정은 변경하지 않는다.
+
 ## 신규 설치와 설정 변경
 
 1. [EKS 설치 도구](../../eks/scripts/bootstrap.py)는 플랫폼과 Gateway 정상화 및 최초 배포 리비전 확인 후 AppProject와 Application을 등록한다. 설치 도구가 직접 Prometheus 리소스를 생성하거나 패치하지 않는다.
