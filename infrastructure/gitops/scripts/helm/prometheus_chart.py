@@ -15,7 +15,7 @@ def render():
         raise ValueError("Prometheus chart checksum mismatch")
     config = CHART / "eks"
     helm = subprocess.check_output(["helm", "template", "govbiz-prometheus", archive,
-                                    "-n", "govbiz-msa", "--skip-tests", "-f", config / "values.yaml"])
+                                    "-n", "govbiz-observability", "--skip-tests", "-f", config / "values.yaml"])
     extra = subprocess.check_output(["kubectl", "kustomize", config])
     rows = [*yaml.safe_load_all(helm), *yaml.safe_load_all(extra)]
     return sorted(rows, key=lambda row: int(row["metadata"].get("annotations", {}).get(

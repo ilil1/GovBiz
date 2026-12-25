@@ -113,11 +113,11 @@ class PlatformReleaseTests(unittest.TestCase):
         self.files[release.GRAFANA_PATH + "/eks/canary.json"] += b"\n"
         self.commit()
         self.assertEqual(publish(), initial)
-        for filename in ("values.yaml", "rbac.yaml", "service.yaml"):
+        for filename in ("values.yaml", "rbac.yaml", "service.yaml", "networkpolicy.yaml"):
             self.files[release.PROMETHEUS_PATH + "/eks/" + filename] += b"\n"
             self.commit()
             self.assertEqual(publish(), self.sha)
-        self.assertEqual(self.recheck.call_count, 4)
+        self.assertEqual(self.recheck.call_count, 5)
 
     def set_image(self, name, environment, **changes):
         path = release.DATA_CHARTS[name] + "/" + release.data_values_file(name, environment)

@@ -188,6 +188,9 @@ def registration_state(row, installation):
     owner = meta.get("labels", {}).get("govbiz.io/bootstrap")
     if meta.get("deletionTimestamp"):
         raise ValueError("Registration is being deleted: " + resource)
+    if (row["kind"] == "Application" and row["metadata"]["name"] in ("govbiz-prometheus", "govbiz-grafana")
+            and current["spec"]["destination"]["namespace"] != OBS):
+        raise ValueError(f"Review {resource} and its AppProject before moving to {OBS}. See gitops/docs/prometheus.md")
     if owner == installation:
         return "registered"
     # A timeout can happen after the API accepted create but before the label patch.
@@ -613,10 +616,11 @@ def install_prometheus(installation, sha):
     rows = registration_names(["govbiz-prometheus"])
     states = [registration_state(row, installation) for row in rows]
     if states[1] is None:
-        # Only the existing Service and discovery permissions have names in common.
+        # Discovery stays with the monitored Pods. The server identity moves to OBS.
         for kind in ("service", "serviceaccount", "role", "rolebinding"):
             resource = kind + "/core-prometheus"
-            raw = kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "json")
+            namespace = MSA if kind in ("role", "rolebinding") else OBS
+            raw = kube("-n", namespace, "get", resource, "--ignore-not-found", "-o", "json")
             if not raw:
                 continue
             meta = json.loads(raw)["metadata"]
@@ -624,8 +628,9 @@ def install_prometheus(installation, sha):
                     or meta.get("deletionTimestamp")
                     or meta.get("annotations", {}).get("argocd.argoproj.io/tracking-id")):
                 raise ValueError("Unmanaged Prometheus resource: " + resource)
-        for resource in ("deployment/govbiz-prometheus", "configmap/govbiz-prometheus"):
-            if kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "name"):
+        for resource in ("deployment/govbiz-prometheus", "configmap/govbiz-prometheus",
+                         "networkpolicy/core-prometheus"):
+            if kube("-n", OBS, "get", resource, "--ignore-not-found", "-o", "name"):
                 raise ValueError("Unmanaged Prometheus resource: " + resource)
     check_source(sha)
     revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
@@ -742,7 +747,6 @@ def provision(config, account):
             sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)
             install_rollouts(installation, sha)
-            # Allow the new Pod label in Grafana before switching a running Service.
             install_grafana(installation, sha)
             install_prometheus(installation, sha)
         install_archive(installation, account)
@@ -757,12 +761,12 @@ def install_grafana(installation, sha):
     if states[1] is None:
         for resource in ("deployment/govbiz-grafana", "service/govbiz-grafana", "configmap/govbiz-grafana",
                          "configmap/govbiz-canary-dashboard", "networkpolicy/govbiz-grafana"):
-            if kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "name"):
+            if kube("-n", OBS, "get", resource, "--ignore-not-found", "-o", "name"):
                 raise ValueError("Unmanaged Grafana resource: " + resource)
     check_source(sha)
     revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha), GRAFANA_BRANCH, GRAFANA_PATH)
     create_once({"apiVersion": "v1", "kind": "Secret",
-                 "metadata": {"name": "govbiz-grafana-admin", "namespace": MSA},
+                 "metadata": {"name": "govbiz-grafana-admin", "namespace": OBS},
                  "stringData": {"admin-user": "admin", "admin-password": secrets.token_urlsafe(32)}}, installation)
     if states != ["registered", "registered"]:
         create_registrations("grafana", rows, installation)

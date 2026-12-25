@@ -27,7 +27,7 @@ class GrafanaTests(unittest.TestCase):
         if hashlib.sha256(cls.archive.read_bytes()).hexdigest() != cls.lock["sha256"]:
             raise ValueError("Unexpected Grafana chart digest")
         cls.config, cls.service, cls.deployment = render(
-            "helm", "template", "govbiz-grafana", cls.archive, "-n", "govbiz-msa", "-f", CHART / "eks/values.yaml")
+            "helm", "template", "govbiz-grafana", cls.archive, "-n", "govbiz-observability", "-f", CHART / "eks/values.yaml")
         cls.dashboard, cls.policy = render("kubectl", "kustomize", CHART / "eks")
 
     def test_pinned_sources_and_resource_boundaries(self):
@@ -42,8 +42,9 @@ class GrafanaTests(unittest.TestCase):
                          {"enabled": True, "prune": False, "selfHeal": False})
         self.assertEqual(self.project["spec"]["clusterResourceWhitelist"], [])
         self.assertEqual(self.project["spec"]["destinations"], [self.app["spec"]["destination"]])
+        self.assertEqual(self.app["spec"]["destination"]["namespace"], "govbiz-observability")
         for obj in (self.config, self.service, self.deployment, self.dashboard, self.policy):
-            self.assertEqual(obj["metadata"]["namespace"], "govbiz-msa")
+            self.assertEqual(obj["metadata"]["namespace"], "govbiz-observability")
             self.assertIn({"group": obj["apiVersion"].rpartition("/")[0], "kind": obj["kind"]},
                           self.project["spec"]["namespaceResourceWhitelist"])
 
@@ -66,10 +67,7 @@ class GrafanaTests(unittest.TestCase):
         prom = next(o for o in prometheus_chart.render()
                     if o["kind"] == "Service")
         dest, = self.policy["spec"]["egress"][0]["to"]
-        selector, = dest["podSelector"]["matchExpressions"]
-        self.assertEqual(selector["operator"], "In")
-        self.assertIn(prom["spec"]["selector"][selector["key"]], selector["values"])
-        self.assertIn("core-prometheus", selector["values"])
+        self.assertEqual(dest, {"podSelector": {"matchLabels": prom["spec"]["selector"]}})
         source, = yaml.safe_load(self.config["data"]["datasources.yaml"])["datasources"]
         self.assertEqual(source["url"], "http://%s.%s.svc:%s" % (
             prom["metadata"]["name"], prom["metadata"]["namespace"], prom["spec"]["ports"][0]["port"]))

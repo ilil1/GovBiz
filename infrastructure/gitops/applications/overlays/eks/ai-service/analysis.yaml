@@ -14,7 +14,7 @@ spec:
       failureCondition: len(result) != 1 || result[0] < 0 || result[0] > 0.05
       provider:
         prometheus:
-          address: http://core-prometheus.govbiz-msa.svc:9090
+          address: http://core-prometheus.govbiz-observability.svc:9090
           query: |
             (
               max(sum by (signal) (increase({job="ai",revision="{{args.hash}}",signal=~"errors|slow"}[150s])))

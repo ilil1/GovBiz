@@ -9,9 +9,12 @@ spec:
     - https://github.com/ilil1/GovBiz.git
   destinations:
     - server: https://kubernetes.default.svc
+      namespace: govbiz-observability
+    - server: https://kubernetes.default.svc
       namespace: govbiz-msa
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
+    - {group: networking.k8s.io, kind: NetworkPolicy}
     - {group: apps, kind: Deployment}
     - {group: "", kind: Service}
     - {group: "", kind: ConfigMap}

@@ -1,6 +1,6 @@
 # kind에서 AI Service의 품질 판정과 자동 롤백 확인
 
-[실행 스크립트](../scripts/smoke/core_canary/run.sh)는 임시 단일 노드 kind에 Argo CD Core, Argo Rollouts, Prometheus, Git 서버와 AI Service를 설치한다. 기존 kubeconfig를 사용하지 않는다. 테스트가 끝나면 해당 클러스터와 실험용 이미지 태그를 정리한다.
+[실행 스크립트](../scripts/smoke/core_canary/run.sh)는 임시 단일 노드 kind에 Argo CD Core, Argo Rollouts, Prometheus, Git 서버와 AI Service를 설치한다. AI는 `govbiz-msa`, Prometheus는 `govbiz-observability`에서 실행한다. [수집 정책](prometheus.md)은 해당 kind의 API 주소와 포트에 맞춘다. 기존 kubeconfig를 사용하지 않는다. 테스트가 끝나면 해당 클러스터와 실험용 이미지 태그를 정리한다.
 
 ## 실행
 

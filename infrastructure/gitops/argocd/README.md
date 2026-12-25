@@ -12,8 +12,8 @@
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무 4개·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
 | [Argo Rollouts Application](applications/eks/platform/argo-rollouts/) · [AppProject](projects/eks/argo-rollouts/) | [Core·AI Canary 제어](../../eks/docs/reliability.md) | 공식 Helm 차트와 EKS 설정으로 CRD·RBAC·컨트롤러 자동 동기화 |
-| [Prometheus Application](applications/eks/platform/prometheus/) · [AppProject](projects/eks/prometheus/) | [Core·AI 지표 수집](../docs/prometheus.md) | 공식 Helm 차트와 네임스페이스 RBAC·Service 자동 동기화 |
-| [Grafana Application](applications/eks/platform/grafana/) · [AppProject](projects/eks/grafana/) | [Core·AI 품질 대시보드](../docs/grafana.md) | EKS 전용 브랜치와 공식 Helm 차트 자동 동기화 |
+| [Prometheus Application](applications/eks/platform/prometheus/) · [AppProject](projects/eks/prometheus/) | [Core·AI 지표 수집](../docs/prometheus.md) | `govbiz-observability`에 서버와 Service, `govbiz-msa`에 Pod 조회용 Role·RoleBinding 자동 동기화 |
+| [Grafana Application](applications/eks/platform/grafana/) · [AppProject](projects/eks/grafana/) | [Core·AI 품질 대시보드](../docs/grafana.md) | `govbiz-observability`에 공식 Helm 차트와 대시보드·NetworkPolicy 자동 동기화 |
 | [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 시 초기 설치 도구가 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
 [Autoscaler 등록 절차](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)에서 설치 도구가 기존 RBAC 충돌을 검사합니다. Argo CD는 Git 소스의 Kustomize로 ServiceAccount와 역할, 바인딩을 먼저 적용하고 공식 Helm 차트로 Deployment를 생성합니다.

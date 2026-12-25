@@ -17,13 +17,25 @@ with patch.object(sys, "path", [str(ROOT), *sys.path]):
 class AiCanaryTests(unittest.TestCase):
     def test_ai_drill_uses_the_eks_prometheus_chart_with_a_short_scrape_interval(self):
         resources = []
-        kube = Mock()
-        ai_lab.setup(resources.append, kube)
+        kube = Mock(return_value=json.dumps({"items": [{
+            "ports": [{"name": "https", "port": 6443}], "endpoints": [{"addresses": ["172.18.0.2"]}]
+        }]}))
+
+        def capture(obj, ns="govbiz-msa"):
+            self.assertEqual(ns, obj["metadata"].get("namespace", "govbiz-msa"))
+            resources.append(obj)
+
+        ai_lab.setup(capture, kube)
+        policy, = [r["spec"] for r in resources if r["kind"] == "NetworkPolicy"]
+        api, = [rule for rule in policy["egress"] if "ipBlock" in rule["to"][0]]
+        self.assertEqual(api, {"to": [{"ipBlock": {"cidr": "172.18.0.2/32"}}],
+                               "ports": [{"protocol": "TCP", "port": 6443}]})
         config, = [r for r in resources if r["kind"] == "ConfigMap" and "prometheus.yml" in r["data"]]
         metrics = yaml.safe_load(config["data"]["prometheus.yml"])
         self.assertEqual(metrics["global"], {"scrape_interval": "2s", "scrape_timeout": "1s"})
         self.assertCountEqual([j["job_name"] for j in metrics["scrape_configs"]], ["ai", "core"])
-        kube.assert_called_once_with("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s")
+        kube.assert_called_with("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s",
+                                ns="govbiz-observability")
 
     def test_candidate_runs_service_and_production_analysis(self):
         eks = ROOT / "infrastructure/gitops/applications/overlays/eks/ai-service"
@@ -53,6 +65,7 @@ class AiCanaryTests(unittest.TestCase):
         rows = [{"metric": {"__name__": k}, "value": [1, str(v)]} for k, v in values.items()]
         kube = Mock(return_value=json.dumps({"data": {"result": rows}}))
         self.assertEqual(ai_lab.counters(kube, "hash42"), values)
+        self.assertIn("/namespaces/govbiz-observability/services/core-prometheus:", kube.call_args.args[-1])
         self.assertIn('job="ai",revision="hash42"', unquote(kube.call_args.args[-1]))
         for missing in ([], rows[:2], rows + rows):
             kube.return_value = json.dumps({"data": {"result": missing}})

@@ -7,7 +7,7 @@ spec:
   project: govbiz-prometheus
   destination:
     server: https://kubernetes.default.svc
-    namespace: govbiz-msa
+    namespace: govbiz-observability
   sources:
   - repoURL: https://prometheus-community.github.io/helm-charts
     chart: prometheus
@@ -17,7 +17,7 @@ spec:
       valueFiles:
       - $values/infrastructure/gitops/official-charts/prometheus/eks/values.yaml
   - repoURL: https://github.com/ilil1/GovBiz.git
-    targetRevision: deploy/eks/prometheus/31.3.1
+    targetRevision: deploy/eks/observability/prometheus/31.3.1
     ref: values
     path: infrastructure/gitops/official-charts/prometheus/eks
     kustomize: {}

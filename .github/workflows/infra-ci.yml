@@ -245,13 +245,13 @@ jobs:
           kubectl kustomize argocd/applications/eks/platform/argo-rollouts >/dev/null
       - name: Validate pinned Prometheus chart, discovery and Argo CD registration
         run: |
-          helm lint official-charts/prometheus/*.tgz --strict -n govbiz-msa -f official-charts/prometheus/eks/values.yaml
+          helm lint official-charts/prometheus/*.tgz --strict -n govbiz-observability -f official-charts/prometheus/eks/values.yaml
           kubectl kustomize argocd/applications/eks/platform/prometheus >/dev/null
       - name: Validate Core and AI Prometheus configuration and Canary metrics
         run: python -B tests/eks-quality.py
       - name: Verify Grafana Helm provisioning and Core and AI dashboard queries against Prometheus
         run: |
-          helm lint official-charts/grafana/*.tgz --strict -n govbiz-msa -f official-charts/grafana/eks/values.yaml
+          helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
           python -B tests/eks-grafana.py
       - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
         run: bash tests/eks-mysql.sh
