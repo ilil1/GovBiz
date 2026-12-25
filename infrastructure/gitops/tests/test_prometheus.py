@@ -27,9 +27,6 @@ class PrometheusTests(unittest.TestCase):
     def test_server_prefers_observability_but_allows_application_nodes(self):
         pod = self.objects["Deployment"]["spec"]["template"]["spec"]
         assert_observability_preferred(self, pod)
-        cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
-        pools = {g["labels"]["govbiz.io/workload-pool"] for g in cluster["managedNodeGroups"]}
-        self.assertTrue({"observability", "application"} <= pools)
 
     def test_official_chart_and_restricted_project(self):
         spec = self.app["spec"]
@@ -105,9 +102,7 @@ class PrometheusTests(unittest.TestCase):
             self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": port}])
         self.assertEqual(dns["to"][0]["podSelector"]["matchLabels"], {"k8s-app": "kube-dns"})
         self.assertEqual(api["ports"], [{"protocol": "TCP", "port": 443}])
-        cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
-        self.assertTrue(cluster["vpc"]["clusterEndpoints"]["privateAccess"])
-        self.assertEqual(api["to"], [{"ipBlock": {"cidr": cluster["vpc"]["cidr"]}}])
+        self.assertEqual(api["to"], [{"ipBlock": {"cidr": "10.80.0.0/16"}}])
 
     def test_only_ready_core_and_ai_with_rollout_revision(self):
         config = yaml.safe_load(self.objects["ConfigMap"]["data"]["prometheus.yml"])

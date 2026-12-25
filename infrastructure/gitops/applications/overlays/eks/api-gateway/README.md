@@ -32,7 +32,7 @@ GovBiz 추적 조회는 이 주소나 고정 IP 허용 규칙에 의존하지 �
 ## Langfuse 자체 관리 화면
 
 기존 Core·Ops API와 Argo 연결은 [API 진입점 안내](../../../../../eks/docs/api-entrypoint.md)를 따른다.
-Langfuse는 [전용 CloudFront 템플릿](../../../../../eks/cloudformation/langfuse-cloudfront.yaml)의 `LangfuseOrigin` 출력 주소를
+Langfuse는 [CloudFront 설정](../../../../../eks/terraform/edge.tf)의 `langfuse_origin` 출력 주소를
 사용한다. 이 주소의 루트(`/`)에 웹을 제공하므로 Next.js 정적 파일·로그인 callback·내부 API도
 같은 HTTPS 호스트에서 동작한다. GovBiz 로그인과 Langfuse 로그인은 별도이며, 기존 Langfuse
 계정의 조직·프로젝트 권한으로 실행 추적을 조회한다.
@@ -53,16 +53,16 @@ Langfuse 자체 관리 주소에 직접 접속
 
 | 설정 | 값과 용도 |
 | --- | --- |
-| `VpcOriginId`, `AlbDnsName` | 기존 API CloudFront에 연결된 동일 VPC origin과 내부 ALB |
-| `LangfuseAllowedIpv4` | 접근할 관리자 공인 IPv4 한 개. CIDR을 붙이지 않으며 빈 값이면 전체 차단 |
-| `LangfuseOriginSecret` | 별도 생성한 64자리 소문자 16진수. API·Argo 비밀값과 공유하지 않음 |
+| `enable_api_edge = true`, `enable_langfuse_edge = true` | 기존 API CloudFront에 연결된 동일 VPC origin과 내부 ALB |
+| `langfuse_allowed_ipv4` | 접근할 관리자 공인 IPv4 한 개. CIDR을 붙이지 않으며 빈 값이면 전체 차단 |
+| `langfuse_origin_secret` | 별도 생성한 64자리 소문자 16진수. API·Argo 비밀값과 공유하지 않음 |
 | `govbiz-msa/langfuse-dashboard-proxy` | 위 비밀값을 `origin-secret` 키로 보관하는 Kubernetes Secret |
-| `NEXTAUTH_URL` | `langfuse-web`·`langfuse-worker` 모두 `LangfuseOrigin`의 HTTPS 루트 주소 사용 |
-| `LANGFUSE_PROJECT_URL` | Ops에 `<LangfuseOrigin>/project/<기존 프로젝트 ID>` 설정. **끝에 `/traces`를 붙이지 않음** |
+| `NEXTAUTH_URL` | `langfuse-web`·`langfuse-worker` 모두 `langfuse_origin`의 HTTPS 루트 주소 사용 |
+| `LANGFUSE_PROJECT_URL` | Ops에 `<langfuse_origin>/project/<기존 프로젝트 ID>` 설정. **끝에 `/traces`를 붙이지 않음** |
 
 Ops의 Langfuse 평가 점수 링크는 프로젝트 주소에 `/scores`를 붙인다. 실행 추적은 위의
 GovBiz 내부 경로를 사용한다. CloudFront 호스트를 하드코딩하지
-않고 배포된 스택의 `LangfuseOrigin` 출력을 읽는다. 공식 Langfuse 차트의 [EKS 설정](../../../../official-charts/langfuse/eks/values.yaml)에서 `langfuse.nextauth.url`로 인증 주소를 지정한다.
+않고 Terraform의 `langfuse_origin` 출력을 읽는다. 공식 Langfuse 차트의 [EKS 설정](../../../../official-charts/langfuse/eks/values.yaml)에서 `langfuse.nextauth.url`로 인증 주소를 지정한다.
 SDK·평가 실행기의 클러스터 내부 Langfuse 접속 주소와 기존 API 키는 그대로 유지한다.
 
 CloudFront는 브라우저가 보낸 접근 표식·호스트를 교체하고 실제 접속 IPv4를 검사한다. Gateway는
@@ -77,8 +77,8 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 2. 별도 origin 비밀값을 위 Secret에 등록하고 Gateway 설정·Ingress의 `/_langfuse` 경로를 적용한다.
    Gateway egress와 Langfuse ingress의 namespace·Pod selector·3000 포트를 함께 반영한다.
    기존 관측 서비스를 직접 관리하는 환경에서는 해당 NetworkPolicy만 갱신하며 저장소를 재설치하지 않는다.
-3. 기존 VPC origin ID·ALB DNS·같은 비밀값으로 CloudFront 스택을 적용한다. 설정을 마치기 전에는
-   `LangfuseAllowedIpv4`를 비워 외부 접근을 닫을 수 있다. 배포 완료 후 `LangfuseOrigin`을 읽는다.
+3. [Terraform](../../../../../eks/terraform/README.md)의 두 edge 옵션을 켜고 `langfuse_origin_secret`에 같은 비밀값을 전달한다. 기존 API의 VPC origin과 ALB를 자동으로 참조한다. 설정을 마치기 전에는
+   `langfuse_allowed_ipv4`를 비워 외부 접근을 닫을 수 있다. 배포 완료 후 `langfuse_origin`을 읽는다.
    비밀값은 비공개 입력 파일로 전달하고 명령 인자·Git·로그에 기록하지 않는다.
 4. Langfuse 웹과 worker의 `NEXTAUTH_URL`을 새 HTTPS 루트로 맞추고 순서대로 교체해 Ready를 확인한다.
    기존 Secret·DB·볼륨·프로젝트 ID는 유지한다.
@@ -89,6 +89,6 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 6. 관리자 IPv4를 설정하고 Langfuse 자체 HTTPS 로그인·프로젝트 traces 조회를 확인한다.
    허용하지 않은 IP와 잘못된 origin 비밀값의 요청은 차단되는지 함께 확인한다.
 
-관리자 네트워크가 바뀌면 `LangfuseAllowedIpv4`도 갱신한다. 접근을 중단할 때는 해당 값을 비워
+관리자 네트워크가 바뀌면 `langfuse_allowed_ipv4`도 갱신한다. 접근을 중단할 때는 해당 값을 비워
 차단할 수 있으며, 기존 API·Argo 경로와 데이터 볼륨을 삭제할 필요가 없다.
 이 문서는 적용 구성과 절차이며, 오프라인 렌더링·테스트만으로 실제 HTTPS 배포 완료를 뜻하지 않는다.

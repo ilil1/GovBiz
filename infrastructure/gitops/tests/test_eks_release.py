@@ -683,66 +683,6 @@ class EksReleaseTests(unittest.TestCase):
         config = json.loads((ROOT / "frontend/web/vercel.json").read_text())
         self.assertIs(config["git"]["deploymentEnabled"]["main"], False)
 
-    def test_stack_uses_connection_runner_and_scoped_service_role_without_oidc(self):
-        stack = yaml.load(
-            (ROOT / "infrastructure/eks/cloudformation/release-stack.yaml").read_text(),
-            Loader=yaml.BaseLoader,
-        )
-        resources = stack["Resources"]
-        self.assertNotIn("GitHubReleaseRole", resources)
-        self.assertNotIn("ReleaseBucket", resources)
-        self.assertNotIn("GitHubOidcProviderArn", stack["Parameters"])
-        self.assertEqual(stack["Parameters"]["EnableWebhook"]["Default"], "false")
-        project = resources["DeployProject"]["Properties"]
-        self.assertEqual(project["ConcurrentBuildLimit"], "2")
-        self.assertEqual(project["TimeoutInMinutes"], "195")
-        self.assertEqual(project["Environment"]["ComputeType"], "BUILD_GENERAL1_MEDIUM")
-        self.assertEqual(project["Environment"]["PrivilegedMode"], "true")
-        self.assertIn("VpcConfig", project)
-        self.assertEqual(project["Source"]["Type"], "GITHUB")
-        self.assertEqual(
-            project["Source"]["Location"], f"https://github.com/{release.SOURCE}.git"
-        )
-        self.assertEqual(project["Source"]["Auth"]["Type"], "CODECONNECTIONS")
-        self.assertEqual(project["SourceVersion"], "refs/heads/main")
-        self.assertIn("exit 1", project["Source"]["BuildSpec"])
-        conditional = project["Triggers"]["FilterGroups"]
-        self.assertEqual(conditional[0], "WebhookEnabled")
-        self.assertEqual(conditional[2], "AWS::NoValue")
-        filters = conditional[1]
-        self.assertEqual(
-            len(filters), 1
-        )  # Conditions are ANDed, never separate OR groups.
-        self.assertEqual(
-            {f["Type"]: f["Pattern"] for f in filters[0]},
-            {
-                "EVENT": "WORKFLOW_JOB_QUEUED",
-                "WORKFLOW_NAME": "^EKS and Vercel release$",
-                "ACTOR_ACCOUNT_ID": "^${GitHubActorId}$",
-            },
-        )
-        role = resources["DeployRole"]["Properties"]
-        trust = role["AssumeRolePolicyDocument"]["Statement"][0]
-        self.assertEqual(trust["Principal"], {"Service": "codebuild.amazonaws.com"})
-        self.assertIn("aws:SourceArn", trust["Condition"]["ArnEquals"])
-        statements = role["Policies"][0]["PolicyDocument"]["Statement"]
-        publish = next(r for r in statements if "ecr:PutImage" in r["Action"])
-        self.assertEqual(len(publish["Resource"]), 5)
-        connection = next(
-            r for r in statements if "codeconnections:GetConnectionToken" in r["Action"]
-        )
-        self.assertEqual(connection["Resource"], "GitHubConnectionArn")
-        self.assertFalse(
-            any(
-                "iam:*" in r["Action"] or "sts:AssumeRoleWithWebIdentity" in r["Action"]
-                for r in statements
-            )
-        )
-        self.assertEqual(
-            resources["DeployAccess"]["Properties"]["KubernetesGroups"],
-            ["govbiz-eks-release"],
-        )
-
     def test_release_rbac_exact_roles_bindings_and_scope(self):
         argo = ROOT / "infrastructure/gitops/argocd"
         def render(path):

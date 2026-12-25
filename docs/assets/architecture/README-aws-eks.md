@@ -9,9 +9,9 @@
 현재 저장소의 운영 설정을 표시하고 실제 배포·자동 축소 관찰 결과는 아래 기록과 구분합니다.
 로컬 그림과 과거 EC2·RDS 배포 그림은 그대로 보존합니다.
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=b58d9717978a)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=18cb72fc04ed)
 
-[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=b58d9717978a) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=c0183997bc43) · [생성 스크립트](build-aws-eks.mjs)
+[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=18cb72fc04ed) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=23bce599eaf9) · [생성 스크립트](build-aws-eks.mjs)
 
 ## 그림의 기준
 
@@ -23,7 +23,7 @@
 |---|---|---|
 | 웹·API 진입 | Vercel React 웹 → 서버 미들웨어 → CloudFront VPC origin → 내부 ALB → EKS Nginx | [실배포 기록](../../../infrastructure/eks/docs/sydney-demo.md), [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md), [Vercel 미들웨어](../../../frontend/web/middleware.ts) |
 | Argo 관리 웹 | 관리자 브라우저 → CloudFront `/argocd/` → 기존 내부 ALB·Gateway → Argo ClusterIP Service → EKS `argocd-server` Pod | [대시보드 배치·접속](../../../infrastructure/eks/docs/argocd-dashboard.md), [Gateway Argo 분기](../../../infrastructure/gitops/applications/base/api-gateway/argocd.conf.template) |
-| 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, EKS API의 사설 접근·관리 IP 제한 | [클러스터 설정](../../../infrastructure/eks/cluster/cluster.yaml), [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
+| 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, EKS API의 사설 접근·관리 IP 제한 | [클러스터 설정](../../../infrastructure/eks/terraform/cluster.tf), [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
 | 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/gitops/applications/overlays/eks/), [서비스별 Overlay 발행](../../../infrastructure/eks/scripts/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치) |
 | 로드밸런싱 | 내부 ALB → 정상 Gateway Pod IP → 업무 API는 Core·Ops Service, 관리 웹은 Argo Service로 분기. Core → AI Service로 연결하며 Core·AI Service는 준비된 Pod로 분산 | [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md) |
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
@@ -130,7 +130,7 @@ Core의 Google·Kakao OAuth, Bizno 사업자 조회, SMTP 메일, 기업마당 �
 
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
-[EKS private 노드·NAT 설정](../../../infrastructure/eks/cluster/cluster.yaml) ·
+[EKS 사설 노드](../../../infrastructure/eks/terraform/cluster.tf) · [NAT 설정](../../../infrastructure/eks/terraform/network.tf) ·
 [평가 실행기 설정](../../../infrastructure/gitops/applications/base/evaluation-runner/deployment.yaml) ·
 [평가 통신 정책](../../../infrastructure/gitops/applications/base/evaluation-runner/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).

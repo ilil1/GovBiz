@@ -21,7 +21,7 @@ GitHub의 AWS OIDC·장기 AWS 키·계정 플랜 변경 없이 CodeBuild 서비
 웹 배포를 조율하고, CodeBuild는 VPC 안에서 이미지 빌드·ECR 발행·Git 배포 태그 발행과 상태 조회를 수행한다.
 EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행하고 동기화 결과를 조회한다.
 
-연결·스택 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
+연결·AWS 리소스 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
 끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 release-plan과 계획에 필요한 빌드·배포 및 웹 전환 작업이 성공했는지 확인한다.
 2026년 10월의 [수동 배포 기록](sydney-demo.md#2026-10-12-수동-배포-기록)은 당시 환경을 기준으로 한다.
 
@@ -252,9 +252,9 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
   클러스터에는 지정한 Application·Rollout·Deployment의 조회 권한만 가진다.
   `gitops.py build`, `deploy`, `verify-unchanged`는 모두 과도한 쓰기 권한을 차단한다. 배포 전에는 앱이 정지됐는지도 확인한다.
-  Docker 빌드 때문에 privileged 모드를 사용한다. [CloudFormation 스택](../cloudformation/release-stack.yaml)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
+  Docker 빌드 때문에 privileged 모드를 사용한다. [Terraform 배포 설정](../terraform/release.tf)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
   일반 배포의 `backend-build`와 `backend-deploy`는 각각 최대 195분이다. `platform-rollout`은 조건부 복구와 나머지 플랫폼 확인을 합쳐 최대 170분, 최초 설치의 `bootstrap-backend`는 165분이다.
-  기존 프로젝트는 워크플로 적용 전에 스택을 업데이트하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
+  기존 프로젝트는 워크플로 적용 전에 Terraform 변경 계획을 확인하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
   같은 작업 안에서 [release.py](../scripts/release.py)가 Docker 빌드 최대 2개와 ECR 업로드 최대 2개를 동시에 진행한다.
   예를 들어 Core를 빌드하는 동안 먼저 완성된 Catalog 이미지를 올리면서 다음 서비스의 빌드를 시작할 수 있다.
   상시 실행하는 EC2 GitHub runner나 두 번째 배포용 CodeBuild 프로젝트, S3 소스 ZIP은 만들지 않는다.
@@ -500,11 +500,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 2. 시드니 CodeConnections에서 GitHub 연결을 생성하고, AWS 콘솔의 **보류 중인 연결 업데이트**로
    GitHub 설치를 승인한다. 허용 저장소는 `ilil1/GovBiz`으로 제한한다.
    연결 상태가 `Available`인지 AWS API로 확인한다. CLI 로그인은 브라우저 콘솔 로그인을 대신하지 않는다.
-3. [`release-stack.yaml`](../cloudformation/release-stack.yaml)의 CloudFormation 변경 세트를 검토하고 적용한다.
-   입력은 `ClusterName`, `VpcId`, `PrivateSubnetIds`, `ClusterSecurityGroupId`,
-   `GitHubConnectionArn`, `GitHubActorId`, `EnableWebhook`이다.
-   최초에는 `EnableWebhook=false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry만 준비한다.
-   새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
+3. [Terraform 설정](../terraform/README.md)에 연결 ARN, 운영자 숫자 ID, AWS 계정과 관리 IP를 지정한다. VPC ID, 사설 서브넷 ID와 클러스터 보안 그룹은 [CodeBuild 설정](../terraform/release.tf)에서 직접 참조한다.
+   처음에는 `enable_webhook = false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry를 준비한다. 동명 자원이 남아 있으면 삭제하지 말고 인수 절차를 확인한다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
    CodeBuild 그룹은 지정한 Core·AI Rollout 2개와 Deployment 3개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
@@ -521,8 +518,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    미연결 Ops의 기본 503 차단은 CD 추가만으로 해제되지 않는다.
 7. CodeBuild의 읽기 전용 preflight로 GitHub 연결, Docker·Python·GitHub CLI·kubectl,
    AWS 계정, EKS 사설 API 연결과 제한된 RBAC를 확인한다. 이 단계에서는 이미지를 발행하거나
-   애플리케이션을 교체하지 않는다. GitHub 변수 `EKS_DEPLOY_PROJECT`는 스택 출력과 일치시킨다.
-8. preflight 통과 후 `EnableWebhook=true`로 스택을 갱신하고 webhook의 운영자·workflow
+   애플리케이션을 교체하지 않는다. GitHub 변수 `EKS_DEPLOY_PROJECT`는 `terraform output -raw deploy_project_name`과 일치시킨다.
+8. 기존 설치는 7단계를 통과한 뒤, 빈 클러스터는 2·3·5·6단계 준비 후 `enable_webhook = true`로 Terraform 변경을 적용하고 webhook의 운영자·workflow
    필터를 실제 조회한다. 이때 `EKS_RELEASE_ENABLED=false`를 유지한다.
    새 workflow·배포 코드가 main에 병합되고 필수 CI가 모두 통과한 뒤에만
    repository variable `EKS_RELEASE_ENABLED=true`로 활성화한다.
@@ -598,7 +595,7 @@ Vercel 프로젝트 생성·요금제 선택은 개인 계정에서 진행한다
 | Repository variable | `EKS_RELEASE_ENABLED` | 최초 연결 완료 전 `false`, 완료 후 `true` |
 | `eks-production` variable | `AWS_ACCOUNT_ID` | 실제 AWS 계정 ID |
 | 같은 위치 | `EKS_CLUSTER_NAME` | 생성한 EKS 이름 |
-| Repository variable | `EKS_DEPLOY_PROJECT` | 스택 출력 `DeployProjectName`; runner 선택 전에 필요 |
+| Repository variable | `EKS_DEPLOY_PROJECT` | Terraform 출력 `deploy_project_name`을 runner 선택 전에 등록 |
 | `eks-production` variable | `VERCEL_ORG_ID` | Vercel 소유 팀·계정 ID |
 | 같은 위치 | `VERCEL_PROJECT_ID` | 위에서 만든 웹 프로젝트 ID |
 | 같은 environment의 Secret | `VERCEL_TOKEN` | 해당 프로젝트 배포 권한의 토큰. Git·채팅에 기록하지 않음 |
@@ -649,8 +646,8 @@ Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.
 실제 MySQL 8.4 감사 이력·트랜잭션 검증은 Ops CI에서 실행한다.
 기존 Infra CI의 `test_*.py` 탐색에 포함되며, 공통 CI gate의 회귀 테스트는 기존 GovBiz CI에서도 수행한다.
-Infra CI는 `cfn-lint==1.46.0`으로 CloudFormation 타입·참조·IAM 구문도 오프라인 검사한다.
-CloudFormation 구문 검사·단위 테스트는 실제 AWS 역할 인수, ECR push, 사설망 접속, MySQL migration,
+Infra CI는 [Terraform 검사](../scripts/check_terraform.sh)로 포맷, 스키마, [AWS 모의 계획](../terraform/tests/sydney.tftest.hcl)의 권한과 연결 조건을 확인한다.
+모의 계획과 단위 테스트는 실제 AWS 역할 인수, ECR push, 사설망 접속, MySQL migration,
 Vercel 프로젝트 배포를 대신하지 않는다. 최초 실배포 후 정확한 SHA의 배포 이력을 별도로 확인해야 한다.
 
 참고: [CodeConnections GitHub 연결](https://docs.aws.amazon.com/codebuild/latest/userguide/connections-github-app.html),

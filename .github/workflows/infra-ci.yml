@@ -110,14 +110,17 @@ jobs:
           cache-dependency-path: infrastructure/gitops/scripts/requirements.txt
       - name: Install manifest parser
         run: python -m pip install --requirement scripts/requirements.txt
-      - name: Validate the EKS release CloudFormation template offline
+      - name: Validate Sydney AWS resources with a mock provider and no state backend
+        env:
+          TF_VERSION: "1.14.7"
+          TF_SHA256: "e8bbcefea8015156e04e2a325cde37a0b2fb761728bda548e2fe3b8ad7c18c96"
         run: |
-          python -m pip install cfn-lint==1.46.0
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/release-stack.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/api-cloudfront.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/langfuse-cloudfront.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/node-pool.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/mysql-archive.yaml --regions ap-southeast-2
+          set -euo pipefail
+          tf_bin="$(mktemp -d)"
+          curl -fsSL "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip" -o "$tf_bin/terraform.zip"
+          echo "$TF_SHA256  $tf_bin/terraform.zip" | sha256sum --check
+          unzip -q "$tf_bin/terraform.zip" terraform -d "$tf_bin"
+          PATH="$tf_bin:$PATH" bash ../eks/scripts/check_terraform.sh
       - name: Set up Node.js for offline Langfuse authentication probe tests
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -192,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files --error-unmatch scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py >/dev/null
-          git ls-files --error-unmatch ../eks/cloudformation/release-stack.yaml ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
+          git ls-files --error-unmatch ../eks/terraform/{.terraform.lock.hcl,release.tf,cluster.tf,network.tf,archive.tf,identity.tf,edge.tf,tests/sydney.tftest.hcl} ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
           git ls-files --error-unmatch ../../.github/workflows/eks-release.yml tests/test_eks_release.py tests/test_eks_image_builds.py ../eks/scripts/release.py ../eks/scripts/gitops.py >/dev/null
           git ls-files --error-unmatch ../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
           for environment in eks local; do
@@ -236,7 +239,7 @@ jobs:
       - name: Check optional EKS Cluster Autoscaler bootstrap inputs
         run: |
           python -B ../eks/scripts/bootstrap.py --help | grep -F -- --install
-          git ls-files --error-unmatch ../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml >/dev/null
+          git ls-files --error-unmatch ../eks/terraform/autoscaler.tf official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml >/dev/null
           git ls-files --error-unmatch ../eks/scripts/{gitops,release}.py tests/test_eks_{release,incremental,service_releases}.py >/dev/null
           git ls-files --error-unmatch tests/test_argocd_manifests.py tests/test_langfuse_storage_chart.py tests/test_platform_rollout.py tests/test_eks_bootstrap.py >/dev/null
           git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py scripts/release/platform_release.py >/dev/null

@@ -4,17 +4,15 @@
 
 시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core 또는 AI Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
 
-1. [클러스터](../cluster/cluster.yaml)의 EBS CSI와 Pod Identity 에이전트가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
-2. 관리자 계정과 리전을 확인하고 저장소 루트에서 [백업 스택](../cloudformation/mysql-archive.yaml)을 만든다. 아래 명령은 유료 AWS 리소스를 생성한다.
+1. [Terraform](../terraform/README.md) 적용 후 [EBS CSI 및 Pod Identity 에이전트](../terraform/identity.tf)가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
+2. [백업 설정](../terraform/archive.tf)은 시드니 계정의 비공개 S3와 쓰기·복원용 Pod Identity를 함께 만든다. 저장소 루트에서 아래 명령으로 실제 버킷 이름과 소유자를 확인한다.
 
 ```sh
-aws sts get-caller-identity
-aws cloudformation deploy --stack-name govbiz-mysql-archive \
-  --template-file infrastructure/eks/cloudformation/mysql-archive.yaml \
-  --capabilities CAPABILITY_IAM --region ap-southeast-2
+bucket="$(terraform -chdir=infrastructure/eks/terraform output -raw archive_bucket)"
+aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_ID" --region ap-southeast-2
 ```
 
-3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eks-podidentityassociation.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
+3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
 4. 각 DB의 첫 전체 백업과 다음 증분 업로드를 확인한다. CronJob 등록만으로 백업 성공을 판단하지 않는다. S3 저장·요청 비용, 백업용 gp3 볼륨 50Gi 3개, 복구 시 별도 볼륨과 노드 여유 공간을 고려한다.
 
 ## Argo Rollouts 설치와 보존 정책

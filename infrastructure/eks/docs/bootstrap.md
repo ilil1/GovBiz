@@ -13,7 +13,7 @@
 
 ## 설치 전 준비
 
-- [EKS 노드 구성 예시](../cluster/cluster.yaml)대로 application·observability 노드 그룹을 준비합니다.
+- [시드니 Terraform 설정](../terraform/README.md)으로 application·observability 노드 그룹을 준비합니다.
   두 그룹 모두 `govbiz.io/http-pool=shared` 라벨이 필요합니다. EBS CSI 드라이버, AWS Load Balancer Controller의
   `alb` IngressClass, Metrics Server, NetworkPolicy를 지원하는 CNI와 외부 이미지·Git 저장소 접근이 필요합니다.
 - [배포 기반 설정](continuous-deployment.md#최초-연결-순서)에서 ECR 5개, CodeConnections, CodeBuild, EKS access entry,
