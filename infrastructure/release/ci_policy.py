@@ -237,6 +237,20 @@ def plan(filename, repository, branch, sha, run_id, get=api, *, default_branch=N
         return {**full, "reason": "scope_unavailable_full_run"}
 
 
+def expected_names(filename, run, jobs):
+    names = set(WORKFLOWS[filename])
+    if filename == "infra-ci.yml" and run.get("event") == "push" and run.get("head_branch") == "main":
+        # A job skipped before matrix expansion can have a single placeholder.
+        # Never substitute it for the three actual PR checks or a successful job.
+        for job in jobs:
+            if (job.get("conclusion") == "skipped"
+                    and job.get("name") in ("fork-identity", "Fork identity ()", "Fork identity")):
+                names.difference_update(WORKFLOW_JOBS[filename]["fork-identity"])
+                names.add(job["name"])
+                break
+    return names
+
+
 def successful_baseline(filename, run, response):
     if not isinstance(response, dict):
         return False
@@ -245,7 +259,7 @@ def successful_baseline(filename, run, response):
             or response["total_count"] != len(jobs) or any(not isinstance(job, dict) for job in jobs)):
         return False
     scoped = any(job.get("name") == SCOPE_NAMES[filename] for job in jobs)
-    expected = set(WORKFLOWS[filename]) | ({SCOPE_NAMES[filename]} if scoped else set())
+    expected = expected_names(filename, run, jobs) | ({SCOPE_NAMES[filename]} if scoped else set())
     if len(jobs) != len(expected) or {job.get("name") for job in jobs} != expected:
         return False
     required = {SUMMARY_NAMES[filename], SCOPE_NAMES[filename]}
@@ -256,9 +270,105 @@ def successful_baseline(filename, run, response):
                for job in jobs)
 
 
-def check_results(filename, needs):
+SHA = r"[0-9a-f]{40}"
+PR_PROOF = re.compile(rf"PR #([1-9][0-9]*) ({SHA}) run ([1-9][0-9]*)\.([1-9][0-9]*)")
+LOOKUP_ERRORS = (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.SubprocessError)
+
+
+def successful_step(job, pattern):
+    """Only the successful step metadata from the expected Actions job is evidence."""
+    matches = [re.fullmatch(pattern, step["name"]) for step in job["steps"]
+               if step["status"] == "completed" and step["conclusion"] == "success"]
+    match, = [item for item in matches if item]
+    return match
+
+
+def latest_pr_runs(repository, head, get):
+    # The Actions head SHA is the topic commit, not the merge commit checked out by CI.
+    response = get(f"repos/{repository}/actions/runs?event=pull_request&head_sha={head}&per_page=100")
+    runs = response["workflow_runs"]
+    if not isinstance(runs, list) or response["total_count"] != len(runs):
+        raise ValueError("incomplete_pr_history")
+    latest = {}
+    for filename in WORKFLOWS:
+        path = f".github/workflows/{filename}"
+        run = max((row for row in runs if row["path"] == path), key=lambda row: row["id"])
+        if (run["event"] != "pull_request" or run["head_sha"] != head
+                or run["repository"]["full_name"] != repository
+                or run["head_repository"]["full_name"] != repository
+                or run["status"] != "completed" or run["conclusion"] != "success"
+                or type(run["id"]) is not int or run["id"] <= 0
+                or type(run["run_attempt"]) is not int or run["run_attempt"] <= 0):
+            raise ValueError("unverified_pr_run")
+        latest[filename] = run
+    return latest
+
+
+def commit_tree(repository, sha, get):
+    commit = get(f"repos/{repository}/git/commits/{sha}")
+    tree = commit["tree"]["sha"]
+    if commit["sha"] != sha or not re.fullmatch(SHA, tree):
+        raise ValueError("invalid_git_tree")
+    return tree, [parent["sha"] for parent in commit["parents"]]
+
+
+def verify_pr_jobs(filename, repository, number, run, tree, get, *, base=None):
+    """Reconstruct what ran on refs/pull/N/merge, including intentionally skipped jobs."""
+    url = f"repos/{repository}/actions/runs/{run['id']}"
+    response = get(url + "/jobs?filter=latest&per_page=100")
+    if not successful_baseline(filename, run, response):
+        raise ValueError("pr_jobs_incomplete")
+    jobs = {row["name"]: row for row in response["jobs"]}
+    if any(row["run_attempt"] != run["run_attempt"] for row in jobs.values()):
+        raise ValueError("mixed_pr_attempts")
+    tested = successful_step(jobs[SCOPE_NAMES[filename]],
+                             rf"Select CI scope for refs/pull/{number}/merge @ ({SHA})").group(1)
+    tested_tree, parents = commit_tree(repository, tested, get)
+    if (tested_tree != tree or len(parents) != 2 or parents[1] != run["head_sha"]
+            or (base is not None and parents[0] != base)):
+        raise ValueError("pr_tree_or_parent_mismatch")
+    if any(row["conclusion"] == "skipped" for row in jobs.values()):
+        scope = plan(filename, repository, "main", tested, run["id"], get)
+        for identity in scope["selected"]:
+            if any(jobs[name]["conclusion"] != "success" for name in WORKFLOW_JOBS[filename][identity]):
+                raise ValueError("required_pr_job_skipped")
+    confirmed = get(url)
+    if any(confirmed[key] != run[key] for key in (
+            "id", "run_attempt", "head_sha", "head_branch", "event", "path", "status", "conclusion")):
+        raise ValueError("pr_run_changed")
+    return tested
+
+
+def push_plan(filename, repository, sha, run_id, get=api):
+    """A main push either proves the merged PR or runs every job, even for docs."""
+    try:
+        if not re.fullmatch(SHA, sha):
+            raise ValueError("invalid_push_sha")
+        pr, = get(f"repos/{repository}/commits/{sha}/pulls")
+        number, head, base = pr["number"], pr["head"], pr["base"]
+        if (type(number) is not int or number <= 0 or pr["state"] != "closed" or not pr["merged_at"]
+                or pr["merge_commit_sha"] != sha or base["ref"] != "main"
+                or base["repo"]["full_name"] != repository or head["repo"]["full_name"] != repository
+                or not re.fullmatch(SHA, head["sha"]) or not re.fullmatch(SHA, base["sha"])):
+            raise ValueError("unverified_merge")
+        run = latest_pr_runs(repository, head["sha"], get)[filename]
+        if run["id"] >= run_id or run["head_branch"] != head["ref"]:
+            raise ValueError("unrelated_pr_run")
+        tree, _ = commit_tree(repository, sha, get)
+        tested = verify_pr_jobs(filename, repository, number, run, tree, get, base=base["sha"])
+        return {"selected": [], "reason": "verified_pr_tree", "tested_sha": tested, "tree": tree,
+                "validation": f"PR #{number} {head['sha']} run {run['id']}.{run['run_attempt']}"}
+    except LOOKUP_ERRORS as error:
+        # Never dump API responses or credentials into Actions outputs.
+        return {"selected": list(WORKFLOW_JOBS[filename]), "validation": "full",
+                "reason": "pr_not_verified", "error": type(error).__name__}
+
+
+def check_results(filename, needs, *, main_push=False):
     expected = set(WORKFLOW_JOBS[filename])
     selected = expected
+    if main_push and (not isinstance(needs, dict) or "changes" not in needs):
+        raise ValueError("Missing main CI scope")
     if isinstance(needs, dict) and "changes" in needs:
         changes = needs["changes"]
         if not isinstance(changes, dict) or changes.get("result") != "success":
@@ -268,6 +378,13 @@ def check_results(filename, needs):
                 or len(selected) != len(set(selected)) or not set(selected) <= expected):
             raise ValueError("Invalid CI change scope")
         selected = set(selected)
+        if main_push:
+            validation = changes["outputs"].get("validation", "")
+            if validation == "full":
+                if selected != expected:
+                    raise ValueError("Incomplete full validation")
+            elif not PR_PROOF.fullmatch(validation) or selected:
+                raise ValueError("Invalid main CI evidence")
         needs = {name: job for name, job in needs.items() if name != "changes"}
     if not isinstance(needs, dict) or set(needs) != expected:
         raise ValueError("Required CI dependencies are missing or unexpected")
@@ -286,18 +403,27 @@ if __name__ == "__main__":
             event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
             metadata = event["repository"]
             branch = event.get("pull_request", {}).get("base", {}).get("ref") or os.environ["GITHUB_REF_NAME"]
-            result = plan(sys.argv[2], os.environ["GITHUB_REPOSITORY"], branch,
-                          os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"]),
-                          default_branch=metadata["default_branch"],
-                          force=os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
+            repository = os.environ["GITHUB_REPOSITORY"]
+            sha, run_id = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"])
+            if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != sha:
+                raise ValueError("CI checkout does not match the event commit")
+            if os.environ["GITHUB_EVENT_NAME"] == "push" and branch == "main":
+                result = push_plan(sys.argv[2], repository, sha, run_id)
+            else:
+                result = plan(sys.argv[2], repository, branch, sha, run_id,
+                              default_branch=metadata["default_branch"],
+                              force=os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
+                result["validation"] = "scope"
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write("selected=" + json.dumps(result["selected"]) + "\n")
+                output.write("validation=" + result["validation"] + "\n")
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
                 summary.write(f"### CI scope: {sys.argv[2]}\n\n```json\n{json.dumps(result, indent=2)}\n```\n")
             print(json.dumps(result))
         elif len(sys.argv) == 2:
-            check_results(sys.argv[1], json.loads(os.environ["NEEDS_JSON"]))
-            print("All selected checks succeeded; only explicitly unaffected checks were skipped.")
+            main_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ["GITHUB_REF_NAME"] == "main"
+            check_results(sys.argv[1], json.loads(os.environ["NEEDS_JSON"]), main_push=main_push)
+            print("CI results match the validation plan.")
         else:
             raise ValueError("Specify one workflow filename or --plan <workflow>")
     except (ValueError, KeyError) as error:
