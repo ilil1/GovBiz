@@ -13,7 +13,9 @@ bash infrastructure/gitops/scripts/smoke/core_canary/run.sh
 
 JDK 21의 `JAVA_HOME`을 지정하면 Gradle로 현재 Core bootJar를 빌드한다. 지정하지 않으면 Core Dockerfile로 빌드한다. 후보 이미지는 같은 코드에 다른 이미지 라벨을 붙인다. 실제 버전 간 비즈니스 로직 호환성은 이 실험의 측정 대상에서 제외한다.
 
-실행 후 테스트 클러스터와 두 이미지 태그를 정리한다. 콘솔에 출력된 임시 경로의 `error.json`, `slow.json`, `good.json`에서 측정값을 확인한다. [GitHub Actions](../../../.github/workflows/core-canary.yml)는 관련 경로 변경과 수동 실행에서 이 세 파일만 14일간 보관한다. 기존 Infra CI의 단위 테스트 탐색에는 [격리 및 판정 조건 검사](../tests/test_core_canary.py)가 포함된다.
+실행 후 테스트 클러스터와 두 이미지 태그를 정리한다. 콘솔에 출력된 임시 경로의 `error.json`, `slow.json`, `good.json`에서 측정값을 확인한다. [GitHub Actions](../../../.github/workflows/core-canary.yml)는 실험 결과를 14일간 보관한다. 기존 Infra CI의 단위 테스트 탐색에는 [격리 및 판정 조건 검사](../tests/test_core_canary.py)가 포함된다.
+
+관련 PR에서는 Core Canary와 장애 복구를 모두 실행한다. 병합된 코드가 같고 두 실험의 성공 기록이 모두 유효하면 [PR 결과를 재사용](../../../docs/merge-protection.md#canary와-장애-복구-검사-재사용)한다. 하나라도 확인할 수 없거나 수동 실행하면 두 실험을 모두 새로 진행한다.
 
 ## 검증 순서
 

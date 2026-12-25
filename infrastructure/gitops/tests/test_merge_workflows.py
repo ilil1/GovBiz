@@ -13,6 +13,36 @@ from ci_policy import SUMMARY_NAMES, WORKFLOW_JOBS, WORKFLOWS
 
 
 class WorkflowPolicyTests(unittest.TestCase):
+    def test_canary_only_skips_kind_with_a_verified_main_push(self):
+        workflows = ROOT / ".github/workflows"
+        core, ai = (yaml.load((workflows / filename).read_text(), Loader=yaml.BaseLoader)
+                    for filename in ("core-canary.yml", "ai-canary.yml"))
+        for workflow in (core, ai):
+            triggers = workflow["on"]
+            self.assertEqual(triggers["push"]["branches"], ["main"])
+            self.assertEqual(triggers["pull_request"]["paths"], triggers["push"]["paths"])
+            self.assertIn("infrastructure/release/ci_policy.py", triggers["push"]["paths"])
+            self.assertIn("workflow_dispatch", triggers)
+        planner = core["jobs"]["reuse"]
+        worker = core["jobs"]["kind-canary"]
+        read = {"contents": "read", "actions": "read", "pull-requests": "read"}
+        self.assertEqual(ai["jobs"]["ai-canary"]["permissions"], read)
+        self.assertEqual(planner["permissions"], read)
+        self.assertEqual(planner["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        self.assertEqual(planner["outputs"]["selected"], "${{ steps.scope.outputs.selected }}")
+        self.assertEqual(worker["needs"], "reuse")
+        self.assertEqual(worker["if"], "${{ !cancelled() && (needs.reuse.result != 'success' || needs.reuse.outputs.selected != '[]') }}")
+        self.assertEqual(worker["permissions"], {"contents": "read"})
+        for job in (planner, worker):
+            checkout, = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@")]
+            self.assertEqual(checkout["with"], {"persist-credentials": "false"})
+        scope, = [s for s in planner["steps"] if s.get("id") == "scope"]
+        self.assertIn("inputs.ai && 'ai-canary.yml' || 'core-canary.yml'", scope["run"])
+        lab, = [s for s in worker["steps"] if s.get("id") == "lab"]
+        self.assertEqual(lab["name"], "Run isolated ${{ matrix.mode }} checks for ${{ github.ref }} @ ${{ github.sha }}")
+        self.assertNotIn("if", lab)
+        self.assertNotIn("continue-on-error", lab)
+
     def test_codex_ship_uses_the_reviewed_pr_path_and_ci_exercises_it(self):
         skill = ROOT / ".agents/skills/gstack-ship"
         _, metadata, instructions = (skill / "SKILL.md").read_text(encoding="utf-8").split("---", 2)

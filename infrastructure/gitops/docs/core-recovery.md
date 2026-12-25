@@ -10,7 +10,9 @@
 bash infrastructure/gitops/scripts/smoke/core_canary/run.sh recovery
 ```
 
-콘솔 첫 줄의 임시 경로에 성공한 단계별 JSON이 남는다. 종료 시 전용 클러스터와 테스트 이미지 태그를 제거한다. [GitHub Actions](../../../.github/workflows/core-canary.yml)는 Canary와 복구 실험을 각각 독립된 Runner에서 실행한다. 복구 작업은 아래 세 파일만 14일간 보관한다. DB 덤프, 자격 증명과 kubeconfig는 업로드하지 않는다.
+콘솔 첫 줄의 임시 경로에 성공한 단계별 JSON이 남는다. 종료 시 전용 클러스터와 테스트 이미지 태그를 제거한다. [GitHub Actions](../../../.github/workflows/core-canary.yml)는 Canary와 복구 실험을 각각 독립된 Runner에서 실행한다. 복구 작업은 아래 세 파일을 14일간 보관한다. DB 덤프, 자격 증명과 kubeconfig는 업로드하지 않는다.
+
+`main`에서 [PR 결과를 재사용](../../../docs/merge-protection.md#canary와-장애-복구-검사-재사용)하면 복구 시간을 새로 측정하지 않는다. 원본 PR의 `core-recovery`에서 측정값을 확인하거나 Core 워크플로를 수동 실행해 다시 측정한다.
 
 ## MySQL 시점 복구
 
