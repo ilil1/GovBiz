@@ -1,14 +1,14 @@
 # Grafana로 Core·AI Canary 품질 비교하기
 
-EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [Prometheus](prometheus.md)가 10초마다 수집한다. Grafana는 같은 Prometheus를 조회한다. Grafana가 중지돼도 Argo Rollouts의 PromQL 판정과 Git 복구 태그 발행에는 영향을 주지 않는다.
+EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [Prometheus](prometheus.md)가 10초마다 수집한다. Grafana와 Prometheus는 모두 `govbiz-observability`에서 실행한다. Grafana는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다. Grafana가 중지돼도 Argo Rollouts의 PromQL 판정과 Git 복구 태그 발행에는 영향을 주지 않는다.
 
 ## 설치와 동기화
 
 [공식 Grafana Helm 저장소](https://grafana.com/docs/grafana/latest/setup-grafana/installation/helm/)의 차트 15.5.0과 Grafana 13.4.0을 사용한다. [원본 차트와 체크섬](../official-charts/grafana/chart.lock.yaml)은 오프라인 검증용이다. [Argo CD Application](../argocd/applications/eks/platform/grafana/govbiz-grafana.yaml)은 공식 차트와 Git의 [환경 설정](../official-charts/grafana/eks/values.yaml)을 직접 연결한다. 같은 Git 소스에서 Kustomize가 [대시보드](../official-charts/grafana/eks/canary.json) ConfigMap과 [NetworkPolicy](../official-charts/grafana/eks/networkpolicy.yaml)를 구성한다.
 
-[기존 EKS 설치 절차](../../eks/docs/bootstrap.md)를 사용할 때 설치 도구가 전용 관리자 Secret을 생성하고 별도 Application을 등록한다. 같은 설치를 다시 실행하면 기존 Secret을 재사용한다. 설치 ID가 다른 리소스를 인수하지 않는다. 기존 클러스터에서는 같은 설정으로 설치 도구를 한 번 재실행해야 한다. 로컬 개발 환경에 자동 설치되지 않는다.
+[기존 EKS 설치 절차](../../eks/docs/bootstrap.md)를 사용할 때 설치 도구가 전용 관리자 Secret을 생성하고 별도 Application을 등록한다. 같은 설치를 다시 실행하면 기존 Secret을 재사용한다. 설치 ID가 다른 리소스를 인수하지 않는다. 이전 네임스페이스에 설치된 경우 [기존 설치 전환](prometheus.md#기존-설치-전환)을 먼저 확인한다. 로컬 개발 환경에 자동 설치되지 않는다.
 
-이후 EKS 플랫폼 발행 단계에서 승인된 커밋의 Grafana 디렉터리가 변경되면 `deploy/eks/grafana/15.5.0` 브랜치를 갱신한다. Argo CD가 자동 동기화하며 대시보드 파일 변경은 ConfigMap 반영 후 30초 간격으로 읽는다. 차트 버전을 바꿀 때는 차트 원본, 잠금 파일, 이미지, 발행 브랜치와 Application의 두 리비전을 함께 검토한다. 기존 Application의 사양 변경은 별도 반영해야 한다.
+이후 EKS 플랫폼 발행 단계에서 승인된 커밋의 Grafana 디렉터리가 변경되면 `deploy/eks/observability/grafana/15.5.0` 브랜치를 갱신한다. Argo CD가 자동 동기화하며 대시보드 파일 변경은 ConfigMap 반영 후 30초 간격으로 읽는다. 차트 버전을 바꿀 때는 차트 원본, 잠금 파일, 이미지, 발행 브랜치와 Application의 두 리비전을 함께 검토한다. 기존 Application의 사양 변경은 별도 반영해야 한다.
 
 ## 접속
 
@@ -17,9 +17,9 @@ EKS에서 Core와 AI가 요청 건수와 누적 처리 시간을 노출하면 [P
 ```sh
 kubectl config current-context
 kubectl -n argocd get application govbiz-grafana
-kubectl -n govbiz-msa get secret govbiz-grafana-admin -o jsonpath='{.data.admin-password}' | openssl base64 -d -A
+kubectl -n govbiz-observability get secret govbiz-grafana-admin -o jsonpath='{.data.admin-password}' | openssl base64 -d -A
 echo
-kubectl -n govbiz-msa port-forward --address 127.0.0.1 service/govbiz-grafana 3000:80
+kubectl -n govbiz-observability port-forward --address 127.0.0.1 service/govbiz-grafana 3000:80
 ```
 
 [Grafana 홈](http://127.0.0.1:3000/)에 `admin`으로 로그인한다. HTTP Ingress와 익명 접속은 끄고 서비스는 ClusterIP로 제한했다. Grafana Pod는 Kubernetes API 토큰을 마운트하지 않는다. NetworkPolicy를 적용하는 클러스터에서 Pod의 송신은 Prometheus와 클러스터 DNS로 제한된다.
@@ -52,7 +52,7 @@ kubectl -n govbiz-msa get analysisruns
 
 ```sh
 cd infrastructure/gitops
-helm lint official-charts/grafana/*.tgz --strict -n govbiz-msa -f official-charts/grafana/eks/values.yaml
+helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
 PYTHONPATH=../..:tests python3 -B -m unittest test_grafana
 python3 -B tests/eks-grafana.py
 ```

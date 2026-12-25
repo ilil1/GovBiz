@@ -138,12 +138,17 @@ class EksReliability(unittest.TestCase):
                 else:
                     register.assert_called_once_with("prometheus", rows, "ours")
                     self.assertTrue(all(c.args[2] == "get" for c in kube.call_args_list))
+                    self.assertEqual({c.args[3].split("/")[0]: c.args[1] for c in kube.call_args_list}, {
+                        "role": bootstrap.MSA, "rolebinding": bootstrap.MSA,
+                        **dict.fromkeys(("service", "serviceaccount", "deployment", "configmap", "networkpolicy"),
+                                        bootstrap.OBS)})
 
     def test_prometheus_registration_rejects_conflicts_before_publication(self):
-        for resource in ("service", "serviceaccount", "role", "rolebinding", "deployment", "configmap"):
+        for resource in ("service", "serviceaccount", "role", "rolebinding", "deployment", "configmap", "networkpolicy"):
             with (patch.object(bootstrap, "registration_state", return_value=None),
                   patch.object(bootstrap, "kube", side_effect=lambda *args: json.dumps({"metadata": {}})
                                if args[3].startswith(resource + "/") else ""),
+                  patch.object(bootstrap, "check_source"),
                   patch.object(bootstrap, "publish_eks_source") as publish,
                   self.assertRaisesRegex(ValueError, "Unmanaged Prometheus")):
                 bootstrap.install_prometheus("ours", "sha")

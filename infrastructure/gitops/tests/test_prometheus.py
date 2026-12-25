@@ -10,7 +10,8 @@ from infrastructure.gitops.scripts.release.platform_release import PROMETHEUS_BR
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "govbiz-prometheus"
-NS = "govbiz-msa"
+NS = "govbiz-observability"
+MSA = "govbiz-msa"
 
 
 class PrometheusTests(unittest.TestCase):
@@ -32,20 +33,21 @@ class PrometheusTests(unittest.TestCase):
         self.assertEqual(git, {"repoURL": "https://github.com/ilil1/GovBiz.git", "ref": "values",
                                "targetRevision": PROMETHEUS_BRANCH, "path": PROMETHEUS_PATH + "/eks",
                                "kustomize": {}})
-        self.assertEqual(PROMETHEUS_BRANCH, "deploy/eks/prometheus/" + lock["version"])
+        self.assertEqual(PROMETHEUS_BRANCH, "deploy/eks/observability/prometheus/" + lock["version"])
         self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": False})
         self.assertEqual(spec["syncPolicy"]["retry"]["limit"], 5)
         self.assertIn("FailOnSharedResource=true", spec["syncPolicy"]["syncOptions"])
         project = self.project["spec"]
         self.assertEqual(self.project["metadata"]["name"], spec["project"])
-        self.assertEqual(project["destinations"], [spec["destination"]])
+        self.assertEqual(spec["destination"]["namespace"], NS)
+        self.assertCountEqual(project["destinations"], [spec["destination"], {**spec["destination"], "namespace": MSA}])
         self.assertEqual(project["clusterResourceWhitelist"], [])
         self.assertCountEqual(project["namespaceResourceWhitelist"], [
             {"group": row["apiVersion"].rpartition("/")[0], "kind": row["kind"]} for row in self.rows])
         self.assertCountEqual([row["kind"] for row in self.rows],
-                              ["Role", "RoleBinding", "ServiceAccount", "ConfigMap", "Deployment", "Service"])
+                              ["Role", "RoleBinding", "ServiceAccount", "ConfigMap", "Deployment", "Service", "NetworkPolicy"])
         for row in self.rows:
-            self.assertEqual(row["metadata"]["namespace"], NS)
+            self.assertEqual(row["metadata"]["namespace"], MSA if row["kind"] in ("Role", "RoleBinding") else NS)
             expected = NAME if row["kind"] in ("ConfigMap", "Deployment") else "core-prometheus"
             self.assertEqual(row["metadata"]["name"], expected)
 
@@ -76,6 +78,28 @@ class PrometheusTests(unittest.TestCase):
         self.assertEqual(service["selector"], {"app": server["template"]["metadata"]["labels"]["app"]})
         self.assertNotEqual(service["selector"], {"app": "core-prometheus"})
 
+    def test_policy_allows_only_dashboard_and_rollouts_queries(self):
+        policy = self.objects["NetworkPolicy"]["spec"]
+        self.assertCountEqual(policy["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual(policy["podSelector"]["matchLabels"], self.objects["Service"]["spec"]["selector"])
+        ingress, = policy["ingress"]
+        self.assertEqual(ingress["ports"], [{"protocol": "TCP", "port": 9090}])
+        grafana, controller = ingress["from"]
+        self.assertEqual(grafana, {"podSelector": {"matchLabels": {
+            "app.kubernetes.io/name": "grafana", "app.kubernetes.io/instance": "govbiz-grafana"}}})
+        self.assertEqual(controller["namespaceSelector"]["matchLabels"], {"kubernetes.io/metadata.name": "argo-rollouts"})
+        self.assertEqual(controller["podSelector"]["matchLabels"], {"app.kubernetes.io/name": "argo-rollouts"})
+        core, ai, dns, api = policy["egress"]
+        for rule, service, port in ((core, "core-service", 8080), (ai, "ai-service", 8000)):
+            self.assertEqual(rule["to"], [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": MSA}},
+                                          "podSelector": {"matchLabels": {"app.kubernetes.io/name": service}}}])
+            self.assertEqual(rule["ports"], [{"protocol": "TCP", "port": port}])
+        self.assertEqual(dns["to"][0]["podSelector"]["matchLabels"], {"k8s-app": "kube-dns"})
+        self.assertEqual(api["ports"], [{"protocol": "TCP", "port": 443}])
+        cluster = yaml.safe_load((ROOT.parent / "eks/cluster/cluster.yaml").read_text())
+        self.assertTrue(cluster["vpc"]["clusterEndpoints"]["privateAccess"])
+        self.assertEqual(api["to"], [{"ipBlock": {"cidr": cluster["vpc"]["cidr"]}}])
+
     def test_only_ready_core_and_ai_with_rollout_revision(self):
         config = yaml.safe_load(self.objects["ConfigMap"]["data"]["prometheus.yml"])
         self.assertEqual(config["global"], {"scrape_interval": "10s", "scrape_timeout": "5s"})
@@ -83,7 +107,7 @@ class PrometheusTests(unittest.TestCase):
         for job in config["scrape_configs"]:
             name = job["job_name"]
             self.assertEqual(job["metrics_path"], f"/internal/{name}-metrics")
-            self.assertEqual(job["kubernetes_sd_configs"], [{"role": "pod", "namespaces": {"names": [NS]},
+            self.assertEqual(job["kubernetes_sd_configs"], [{"role": "pod", "namespaces": {"names": [MSA]},
                 "selectors": [{"role": "pod", "label": f"app.kubernetes.io/name={name}-service"}]}])
             keep, revision = job["relabel_configs"]
             self.assertEqual(keep["regex"], f"{name}-service;http;true")
@@ -92,6 +116,17 @@ class PrometheusTests(unittest.TestCase):
                                         "target_label": "revision"})
             self.assertEqual(job["metric_relabel_configs"], [{"source_labels": ["__name__"],
                 "regex": f"govbiz_{name}_(errors|slow)_total", "target_label": "signal", "replacement": "$1"}])
-            analysis = ROOT / "applications/overlays/eks" / (name + "-service") / "analysis.yaml"
-            metric, = yaml.safe_load(analysis.read_text())["spec"]["metrics"]
-            self.assertEqual(metric["provider"]["prometheus"]["address"], "http://core-prometheus.govbiz-msa.svc:9090")
+            overlay = ROOT / "applications/overlays/eks" / (name + "-service")
+            rows = yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", overlay]))
+            objects = {row["kind"]: row for row in rows}
+            rollout = objects["Rollout"]
+            self.assertEqual(rollout["metadata"]["namespace"], MSA)
+            pod = rollout["spec"]["template"]
+            rules = self.objects["NetworkPolicy"]["spec"]["egress"]
+            rule, = [r for r in rules if "podSelector" in r["to"][0]
+                     and r["to"][0]["podSelector"]["matchLabels"].items() <= pod["metadata"]["labels"].items()]
+            http, = [port for c in pod["spec"]["containers"] for port in c.get("ports", [])
+                     if c["name"] == name + "-service" and port["name"] == "http"]
+            self.assertEqual(rule["ports"][0]["port"], http["containerPort"])
+            metric, = objects["AnalysisTemplate"]["spec"]["metrics"]
+            self.assertEqual(metric["provider"]["prometheus"]["address"], "http://core-prometheus.govbiz-observability.svc:9090")

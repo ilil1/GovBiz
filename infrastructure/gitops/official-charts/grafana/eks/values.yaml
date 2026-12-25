@@ -44,7 +44,7 @@ datasources:
         uid: govbiz-prometheus
         type: prometheus
         access: proxy
-        url: http://core-prometheus.govbiz-msa.svc:9090
+        url: http://core-prometheus.govbiz-observability.svc:9090
         isDefault: true
         editable: false
         jsonData:

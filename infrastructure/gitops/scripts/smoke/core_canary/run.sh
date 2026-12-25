@@ -65,6 +65,7 @@ kind create cluster --name "$LAB_NAME" --config ../../../kind/local.yaml --kubec
 trap cleanup EXIT
 test "$(kubectl config current-context)" = "kind-$LAB_NAME"
 kubectl create namespace govbiz-msa
+if [[ "$mode" == ai-canary ]]; then kubectl create namespace govbiz-observability; fi
 if [[ "$mode" != recovery ]]; then
   for ns in argocd argo-rollouts; do kubectl create namespace "$ns"; done
   kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"

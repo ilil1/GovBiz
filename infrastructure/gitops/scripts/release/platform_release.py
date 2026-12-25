@@ -412,9 +412,9 @@ FOUNDATION_PATH = PREFIX + "cluster/eks"
 ROLLOUTS_PATH = PREFIX + "official-charts/argo-rollouts"
 ROLLOUTS_BRANCH = "deploy/eks/argo-rollouts/2.40.5"
 PROMETHEUS_PATH = PREFIX + "official-charts/prometheus"
-PROMETHEUS_BRANCH = "deploy/eks/prometheus/31.3.1"
+PROMETHEUS_BRANCH = "deploy/eks/observability/prometheus/31.3.1"
 GRAFANA_PATH = PREFIX + "official-charts/grafana"
-GRAFANA_BRANCH = "deploy/eks/grafana/15.5.0"
+GRAFANA_BRANCH = "deploy/eks/observability/grafana/15.5.0"
 
 
 def publish_eks_source(root, url, sha, recheck, branch, path):

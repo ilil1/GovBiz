@@ -30,7 +30,7 @@ def run(*args):
 if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
     raise ValueError("Grafana chart checksum mismatch")
 config, service, deployment = yaml.safe_load_all(run(
-    "helm", "template", "govbiz-grafana", archive, "-n", "govbiz-msa", "-f", values / "values.yaml"))
+    "helm", "template", "govbiz-grafana", archive, "-n", "govbiz-observability", "-f", values / "values.yaml"))
 dashboard = next(row for row in yaml.safe_load_all(run("kubectl", "kustomize", values)) if row["kind"] == "ConfigMap")
 grafana = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
 prometheus = next(row["spec"]["template"]["spec"]["containers"][0]["image"]
@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as tmp:
     containers = []
     try:
         containers.append(run("docker", "run", "-d", "--network", name, "--name", name + "-prom",
-                              "--network-alias", "core-prometheus.govbiz-msa.svc", "-v", f"{tmp}:/fixture:ro",
+                              "--network-alias", "core-prometheus.govbiz-observability.svc", "-v", f"{tmp}:/fixture:ro",
                               prometheus, "--config.file=/fixture/prom.yml"))
         containers.append(run("docker", "run", "-d", "--network", name, "--network-alias", "grafana",
                               "--tmpfs", "/var/lib/grafana-search:uid=472,gid=472", *mounts,

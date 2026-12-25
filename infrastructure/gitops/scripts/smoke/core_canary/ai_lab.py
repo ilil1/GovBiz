@@ -20,8 +20,18 @@ def setup(apply, kube):
             config = yaml.safe_load(obj["data"]["prometheus.yml"])
             config["global"] = {"scrape_interval": "2s", "scrape_timeout": "1s"}
             obj["data"]["prometheus.yml"] = yaml.safe_dump(config)
-        apply(obj)
-    kube("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s")
+        if obj["kind"] == "NetworkPolicy":
+            # The isolated kind cluster has a single IPv4 API endpoint outside the EKS VPC.
+            slices = json.loads(kube("get", "endpointslices", "-l", "kubernetes.io/service-name=kubernetes",
+                                    "-o", "json", ns="default"))
+            endpoint, = slices["items"]
+            address, = endpoint["endpoints"][0]["addresses"]
+            port, = [p["port"] for p in endpoint["ports"] if p["name"] == "https"]
+            api, = [rule for rule in obj["spec"]["egress"] if "ipBlock" in rule["to"][0]]
+            api["to"][0]["ipBlock"]["cidr"] = address + "/32"
+            api["ports"][0]["port"] = port
+        apply(obj, ns=obj["metadata"]["namespace"])
+    kube("rollout", "status", "deployment/govbiz-prometheus", "--timeout=300s", ns="govbiz-observability")
 
 
 def manifests(case, image):
@@ -55,7 +65,7 @@ def manifests(case, image):
 
 def counters(kube, revision):
     selector = '{__name__=~"govbiz_ai_(requests|errors|slow)_total",job="ai",revision="' + revision + '"}'
-    proxy = "/api/v1/namespaces/govbiz-msa/services/core-prometheus:9090/proxy/api/v1/query?query="
+    proxy = "/api/v1/namespaces/govbiz-observability/services/core-prometheus:9090/proxy/api/v1/query?query="
     rows = json.loads(kube("get", "--raw", proxy + quote(selector, safe="")))["data"]["result"]
     if len(rows) != 3:
         return {}

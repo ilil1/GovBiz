@@ -578,6 +578,18 @@ class BootstrapTests(unittest.TestCase):
         install.assert_called_once_with(self.rows, install.call_args.args[1], sha, account)
         rbac.assert_called_once_with(install.call_args.args[1], sha)
 
+    def test_existing_monitoring_app_requires_explicit_namespace_switch(self):
+        for name in ("govbiz-grafana", "govbiz-prometheus"):
+            _, row = fresh.registration_names([name])
+            app = {"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}},
+                   "spec": {"destination": {"namespace": fresh.MSA}}}
+            with patch.object(fresh, "kube", return_value=json.dumps(app)), self.assertRaisesRegex(
+                    ValueError, "govbiz-observability"):
+                fresh.registration_state(row, "ours")
+            app["spec"]["destination"]["namespace"] = fresh.OBS
+            with patch.object(fresh, "kube", return_value=json.dumps(app)):
+                self.assertEqual(fresh.registration_state(row, "ours"), "registered")
+
     def test_grafana_requires_owned_resources_and_both_revisions(self):
         rows = fresh.registration_names(["govbiz-grafana"])
         with patch.object(fresh, "registration_state", return_value=None), patch.object(
@@ -597,6 +609,7 @@ class BootstrapTests(unittest.TestCase):
             fresh.install_grafana("ours", "sha")
             register.assert_called_once_with("grafana", rows, "ours")
             self.assertEqual(create.call_args.args[0]["metadata"]["name"], "govbiz-grafana-admin")
+            self.assertEqual(create.call_args.args[0]["metadata"]["namespace"], fresh.OBS)
             versions = ready.call_args.args[1]
             self.assertEqual(versions[1], "published")
         for revisions in (versions, [versions[0], "old"], ["old", versions[1]]):

@@ -107,6 +107,11 @@ class RolloutsChartTests(unittest.TestCase):
         self.assertEqual(deployment["replicas"], 1)
         pod = deployment["template"]["spec"]
         self.assertEqual(pod["serviceAccountName"], NAME)
+        policy = yaml.safe_load((CHART.parent / "prometheus/eks/networkpolicy.yaml").read_text())
+        peer, = [peer for peer in policy["spec"]["ingress"][0]["from"] if "namespaceSelector" in peer]
+        self.assertEqual(peer["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+                         self.app["spec"]["destination"]["namespace"])
+        self.assertTrue(peer["podSelector"]["matchLabels"].items() <= deployment["template"]["metadata"]["labels"].items())
         controller, = pod["containers"]
         self.assertEqual(controller["image"], "quay.io/argoproj/argo-rollouts:v1.8.3")
         self.assertEqual(controller["resources"]["limits"], {"ephemeral-storage": "1Gi"})
