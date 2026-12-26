@@ -123,7 +123,7 @@ EKS의 Langfuse는 [공식 차트의 단일 설정 파일](infrastructure/gitops
 
 EKS의 DB·외부 솔루션은 CPU·메모리, 노드 선택, 헬스체크 시간·횟수만 변경된 경우에 [실패한 Application의 설정을 자동 복구](infrastructure/eks/docs/continuous-deployment.md#helm-설정의-조건부-자동-롤백)합니다. 이미지, 차트, Secret 참조, PVC 연결이 함께 바뀌면 자동 복구 대상에서 제외합니다. 저장된 데이터는 되돌리지 않습니다.
 
-공고를 실수로 삭제한 경우 MySQL을 삭제 직전까지 별도 인스턴스에 복원합니다. [공고 선택 복구](infrastructure/eks/docs/reliability.md#삭제된-공고만-선택-복구)의 `--list-candidates`로 복원본과 운영 DB를 비교하면 원본 ID를 몰라도 누락 후보의 제목과 ID를 확인할 수 있습니다. 운영자가 선택하고 승인한 공고만 다시 넣어 삭제 이후 등록·수정한 데이터와 운영 DB 연결을 유지합니다.
+Core·Catalog에서 공고를 실수로 삭제한 경우 [삭제 시각과 건수로 복원 시점 선택](infrastructure/eks/docs/reliability.md#공고-삭제-시각과-건수로-선택하기)이 가능합니다. `--select-deletion`으로 백업 로그에서 삭제 내역을 고르면 복구 GTID를 자동으로 찾아 삭제 직전 상태를 별도 DB에 복원합니다. [공고 선택 복구](infrastructure/eks/docs/reliability.md#삭제된-공고만-선택-복구)의 `--list-candidates`로 복원본과 운영 DB를 비교하면 원본 ID를 몰라도 누락 후보의 제목과 ID를 확인할 수 있습니다. 운영자가 선택하고 승인한 공고만 다시 넣어 삭제 이후 등록·수정한 데이터와 운영 DB 연결을 유지합니다.
 
 EKS에서 업무 서비스나 평가 실행기 배포 실패가 확인되면 직전 정상 이미지와 설정으로 [자동 롤백](infrastructure/eks/docs/continuous-deployment.md#서비스별-자동-롤백)을 시도합니다. Core·Catalog·Ops는 [DB 하위 호환성 검사](infrastructure/eks/docs/continuous-deployment.md#db-하위-호환성-검사)를 거칩니다. Ops와 평가 실행기가 함께 변경됐다면 Ops부터 복구하고 실행기까지 정상임을 확인한 뒤 평가 접수를 이전 상태로 복원합니다. 복구에 성공해도 해당 실행의 웹 전환은 중단합니다.
 

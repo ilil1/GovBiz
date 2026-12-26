@@ -87,7 +87,8 @@ class PlatformReleaseTests(unittest.TestCase):
         self.files[self.gateway] += b" unrelated"
         self.commit()
         self.assertEqual(publish(), initial)
-        for filename in ("base/cronjob.yaml", "overlays/eks/core/kustomization.yaml", "overlays/eks/mysql.py"):
+        for filename in ("base/cronjob.yaml", "overlays/eks/core/kustomization.yaml",
+                         "overlays/eks/mysql.py", "overlays/eks/deletions.py"):
             self.files["infrastructure/gitops/reliability/" + filename] = b"changed"
             self.commit()
             self.assertEqual(publish(), self.sha)

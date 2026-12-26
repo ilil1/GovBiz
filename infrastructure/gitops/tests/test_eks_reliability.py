@@ -36,7 +36,8 @@ class ArchiveTests(unittest.TestCase):
                          {"mysql-archive", "mysql-restore"})
         script, = (o for o in objects if o["kind"] == "ConfigMap")
         self.assertTrue(script["immutable"])
-        self.assertEqual(script["data"], {"mysql.py": (ARCHIVE / "mysql.py").read_text()})
+        self.assertIn("deletions.py", script["data"])
+        self.assertEqual(script["data"], {file: (ARCHIVE / file).read_text() for file in ("mysql.py", "deletions.py")})
         self.assertEqual(script["metadata"]["annotations"]["argocd.argoproj.io/compare-options"], "IgnoreExtraneous")
         claims = {o["metadata"]["name"]: o for o in objects if o["kind"] == "PersistentVolumeClaim"}
         crons = {o["metadata"]["name"]: o["spec"] for o in objects if o["kind"] == "CronJob"}

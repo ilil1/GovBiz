@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real MySQL 8.4 source and empty restore target. No host ports or AWS credentials.
+# Real MySQL 8.4 source and isolated restore targets. No host ports or AWS credentials.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 worker="$PWD/../eks/scripts/selective_restore.py"
@@ -7,28 +7,38 @@ test -f "$worker"
 id="govbiz-drill-$(openssl rand -hex 8)"
 export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
 docker network create --internal "$id" >/dev/null
-trap 'docker rm -f "$id-source" "$id-target" >/dev/null; docker volume rm "$id"; docker network rm "$id"' EXIT
+trap 'docker rm -fv "$id-source" "$id-target" "$id-first" "$id-manual" >/dev/null; docker volume rm "$id"; docker network rm "$id"' EXIT
 docker volume create "$id" >/dev/null
 shell_image=$(awk '/image: mysql:/{print $2}' reliability/base/cronjob.yaml)
 server_image=mysql:8.4@$(awk '/digest:/{print $2}' charts/govbiz-mysql/environments/eks/core-mysql/values.yaml)
 docker run --rm --network none -v "$id:/archive" --entrypoint chown "$shell_image" 999:999 /archive
-for role in source target; do
+for role in source target first manual; do
   docker run -d --name "$id-$role" --network "$id" -e MYSQL_ROOT_PASSWORD "$server_image" \
-    --performance-schema=OFF --gtid-mode=ON --enforce-gtid-consistency=ON >/dev/null
+    --innodb-buffer-pool-size=67108864 --performance-schema=OFF --gtid-mode=ON --enforce-gtid-consistency=ON >/dev/null
 done
 sql() {
   docker exec -i "$id-$1" sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -h127.0.0.1 --default-character-set=utf8mb4 -BN' <<< "$2"
 }
-for role in source target; do
+for role in source target first manual; do
   for i in {1..90}; do if sql "$role" 'SELECT 1' >/dev/null 2>&1; then break; fi; sleep 2; done
   sql "$role" 'SELECT 1'
 done
+scripts="$PWD/reliability/overlays/eks"
+export ARCHIVE_DATE="$(date -u +%F)"
 run_shell() {
   printf '%s\n' "$MYSQL_ROOT_PASSWORD" | docker run --rm -i --network "$id" -v "$id:/archive" \
-    -v "$PWD/reliability/overlays/eks/mysql.py:/scripts/mysql.py:ro" -e SCHEMA=govbiz_core -e ARCHIVE_DATE="$(date -u +%F)" -e STOP_AFTER \
-    --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED -uroot -h "$id-$1" --passwords-from-stdin --py -f /scripts/mysql.py
+    -v "$scripts:/scripts:ro" -e SCHEMA=govbiz_core -e ARCHIVE_DATE -e STOP_AFTER -e SELECTED_DELETION \
+    --user 999:999 -e HOME=/tmp --entrypoint sh "$shell_image" -ec '
+      if test -n "$SELECTED_DELETION"; then python3 /scripts/deletions.py; fi
+      exec mysqlsh --mysql --ssl-mode=REQUIRED -uroot -h "$1" --passwords-from-stdin --py -f /scripts/mysql.py
+    ' sh "$id-$1"
 }
-unset STOP_AFTER LIST_AFTER_ID
+scan() {
+  docker run --rm --network none -v "$id:/archive:ro" -v "$scripts:/scripts:ro" \
+    -e SCHEMA="govbiz_$1" -e ARCHIVE_DATE -e STOP_AFTER -e SELECTED_DELETION \
+    --user 999:999 --entrypoint python3 "$shell_image" /scripts/deletions.py
+}
+unset STOP_AFTER LIST_AFTER_ID SELECTED_DELETION
 export MYSQL_PASSWORD="$(openssl rand -hex 24)"
 for service in core catalog; do
   schema="govbiz_$service"
@@ -62,24 +72,60 @@ sql source "USE govbiz_core;
     WITH RECURSIVE ids(n) AS (SELECT 101 UNION ALL SELECT n+1 FROM ids WHERE n<200)
     SELECT n,'MSIT',CONCAT('PAGE-',n),'추가 공고','기관','요약','[]','[]','기업','기간','url' FROM ids;"
 sql source 'CREATE TABLE govbiz_core.items(id INT PRIMARY KEY); INSERT INTO govbiz_core.items VALUES(1)'
+sql source "INSERT INTO govbiz_core.support_program (id,source_code,source_program_id,title,organization,summary,categories,
+  regions,target_description,application_period_raw,source_url) VALUES(8,'MSIT','FIRST','첫 삭제','기관','요약','[]','[]','기업','기간','url')"
 run_shell source
+sql source 'DELETE FROM govbiz_core.support_program WHERE id=8; FLUSH BINARY LOGS'
+sql source 'CREATE TABLE govbiz_core.audit_marker(id INT PRIMARY KEY)'
 sql source 'INSERT INTO govbiz_core.items VALUES(2)'
 run_shell source
 sql source "START TRANSACTION;
   UPDATE govbiz_core.items SET id=3 WHERE id=2;
   UPDATE govbiz_core.support_program SET title='삭제 직전' WHERE id=1;
   COMMIT;"
-point=$(sql source "SELECT CONCAT(@@server_uuid,':',SUBSTRING_INDEX(@@gtid_executed,'-',-1))")
 sql source 'START TRANSACTION;
   DELETE FROM govbiz_core.items;
-  DELETE FROM govbiz_core.support_program WHERE id IN (1,2,3,4,5,7) OR id BETWEEN 101 AND 200;
+  DELETE FROM govbiz_core.support_program WHERE id IN (1,2,3,4,5,7);
+  DELETE FROM govbiz_core.support_program WHERE id BETWEEN 101 AND 200;
   DELETE FROM govbiz_catalog.support_program WHERE id IN (1,2);
   COMMIT;'
+sql source "UPDATE govbiz_core.support_program SET title='삭제 이후' WHERE id=6"
 run_shell source
 run_shell source # idle interval must not invalidate the archive
-export STOP_AFTER="$point"
+core_events=$(scan core)
+catalog_events=$(scan catalog)
+python3 - "$core_events" "$catalog_events" <<'PY'
+import json
+import sys
+def records(lines):
+    return [json.loads(line[9:]) for line in lines.splitlines() if line.startswith("DELETION ")]
+core, catalog = map(records, sys.argv[1:])
+assert [item["rows"] for item in core] == [1, 106] and [item["rows"] for item in catalog] == [2]
+assert core[1]["gtid"] == catalog[0]["gtid"] and core[1]["committed_us"] > 0
+assert "삭제 직전" not in sys.argv[1] and "P-1" not in sys.argv[1]
+PY
+select_event() {
+  SELECTED_DELETION=$(sed -n 's/^DELETION //p' <<< "$core_events" | sed -n "${1}p")
+  STOP_AFTER=$(python3 -c 'import sys,json;print(json.load(sys.stdin)["previous"])' <<< "$SELECTED_DELETION")
+  export STOP_AFTER SELECTED_DELETION
+}
+select_event 1
+run_shell first
+test "$(sql first 'SELECT COUNT(*) FROM govbiz_core.support_program WHERE id=8')" = 1
+test "$(sql first 'SELECT COUNT(*) FROM govbiz_core.items')" = 1
+select_event 2
+stale=$(python3 -c 'import sys,json; print(json.dumps(dict(json.load(sys.stdin), rows=105)))' <<< "$SELECTED_DELETION")
+if refusal=$(SELECTED_DELETION="$stale" scan core 2>&1) || ! grep -Fq 'Deletion changed after selection' <<< "$refusal"; then
+  echo "Expected stale selection refusal, got: $refusal" >&2
+  exit 1
+fi
 run_shell target
+unset SELECTED_DELETION
+run_shell manual
+test "$(sql manual 'SELECT * FROM govbiz_core.support_program ORDER BY id')" = "$(sql target 'SELECT * FROM govbiz_core.support_program ORDER BY id')"
 test "$(sql target 'SELECT GROUP_CONCAT(id ORDER BY id) FROM govbiz_core.items')" = 1,3
+test "$(sql target 'SELECT title FROM govbiz_core.support_program WHERE id=6')" = '공고 6'
+test "$(sql source 'SELECT title FROM govbiz_core.support_program WHERE id=6')" = '삭제 이후'
 
 # "target" is the isolated PITR copy. Only "source" receives selected rows.
 recover() {
@@ -169,4 +215,4 @@ sql source 'ALTER TABLE govbiz_core.support_program MODIFY title VARCHAR(501) NO
 rejected 'Schema mismatch' core "$remaining" "$last_plan"
 LIST_AFTER_ID=0 rejected 'Schema mismatch' core null
 test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.support_program WHERE id=5')" = 0
-printf '%s\n' 'Verified GTID recovery, read-only candidate discovery, selective Core/Catalog inserts and preservation of subsequent writes.'
+printf '%s\n' 'Verified binlog deletion selection, manual and automatic GTID recovery, selective Core/Catalog inserts and preservation of subsequent writes.'

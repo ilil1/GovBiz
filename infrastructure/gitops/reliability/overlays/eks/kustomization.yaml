@@ -8,7 +8,7 @@ resources:
   - ops
 configMapGenerator:
   - name: mysql-archive
-    files: [mysql.py]
+    files: [mysql.py, deletions.py]
 generatorOptions:
   immutable: true
   annotations:

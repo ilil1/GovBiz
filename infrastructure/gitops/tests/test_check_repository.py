@@ -38,6 +38,7 @@ class RepositoryBoundaryTests(unittest.TestCase):
                          "argocd/applications/eks/mysql-backup/Kustomization",
                          "reliability/base/cronjob.yaml",
                          "reliability/overlays/eks/mysql.py",
+                         "reliability/overlays/eks/deletions.py",
                          "reliability/overlays/eks/catalog/kustomization.yaml",
                          "argocd/applications/eks/platform/Kustomization",
                          "scripts/argocd/registration_checks.py",

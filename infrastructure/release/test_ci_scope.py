@@ -89,6 +89,8 @@ class AffectedJobsTests(unittest.TestCase):
                      "infrastructure/eks/scripts/selective_restore.py",
                      "infrastructure/gitops/reliability/base/cronjob.yaml",
                      "infrastructure/gitops/reliability/overlays/eks/mysql.py",
+                     "infrastructure/gitops/reliability/overlays/eks/deletions.py",
+                     "infrastructure/gitops/tests/test_mysql_deletions.py",
                      "infrastructure/gitops/argocd/applications/eks/mysql-backup/Kustomization",
                      "infrastructure/gitops/tests/eks-mysql.sh",
                      "infrastructure/gitops/tests/test_selective_restore.py",

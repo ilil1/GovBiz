@@ -76,7 +76,7 @@ aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account -
 
 - 최초 설치 시 같은 설치가 관리하는 기존 리소스와 백업용 PVC 3개를 제자리에서 사용한다. 설치 ID가 다르거나 소유자를 확인할 수 없거나 다른 Application이 추적 중이면 등록을 중단한다. `govbiz-ebs-gp3`·`ReadWriteOnce`·50Gi 조건과 볼륨 상태도 검사한다. 동기화가 끝나면 실제 추적 ID를 확인한다.
 - 이후 [플랫폼 발행 도구](../../gitops/scripts/release/platform_release.py)는 필수 CI를 통과한 main에서 `infrastructure/gitops/reliability/`가 달라졌을 때 `deploy/eks/mysql-backup` 브랜치를 갱신한다. [전용 Application](../../gitops/argocd/applications/eks/mysql-backup/govbiz-mysql-backup.yaml)은 동기화 실패 시 최대 5회 재시도한다. 자동 삭제와 selfHeal은 끈다. PVC에는 `Prune=false,Delete=false`도 적용한다.
-- [mysql.py](../../gitops/reliability/overlays/eks/mysql.py)가 변경되면 Kustomize가 새 이름의 불변 ConfigMap을 만든다. 진행 중인 작업은 기존 파일을 계속 사용한다. 이전 ConfigMap은 [IgnoreExtraneous](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/)로 동기화 상태 계산에서 제외하며, 정리 전 백업·복구 작업의 참조를 확인한다.
+- [백업·복원 스크립트](../../gitops/reliability/overlays/eks/mysql.py)나 [삭제 탐색 스크립트](../../gitops/reliability/overlays/eks/deletions.py)가 변경되면 Kustomize가 새 이름의 불변 ConfigMap을 만든다. 진행 중인 작업은 기존 파일을 계속 사용한다. 이전 ConfigMap은 [IgnoreExtraneous](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/)로 동기화 상태 계산에서 제외하며, 정리 전 백업·복구 작업의 참조를 확인한다.
 - 같은 DB의 이전 작업이 끝나지 않으면 해당 회차를 건너뛴다. MySQL Shell은 기존 Secret의 `MYSQL_ROOT_PASSWORD`로 TLS 연결을 사용한다. 전체 덤프에 사용자 인증 관련 정보가 포함될 수 있어 백업 접근 권한을 제한한다.
 - 업로드 컨테이너는 `mysql-archive` Pod Identity로 [STS GetCallerIdentity](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)를 호출해 계정 번호를 확인한다. 조회에 실패하거나 12자리 숫자가 아니면 업로드를 중단한다. 버킷은 `govbiz-eks-mysql-<계정 번호>-ap-southeast-2`이고 복구 Job은 읽기 전용 `mysql-restore`를 사용한다.
 
@@ -88,9 +88,43 @@ aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account -
 
 ## 삭제 직전으로 복원
 
-전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다. 공고만 복구할 때는 아래의 [선택 복구 절차](#삭제된-공고만-선택-복구)를 따른다. 두 경우 모두 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다.
+[복구 도구](../scripts/restore_mysql.py)는 시드니 EKS에서 격리된 MySQL 인스턴스를 만든다. 공고 삭제 사고는 **삭제 시각과 건수**로 복원 시점을 고를 수 있다. 개별 공고의 운영 DB 반영은 [별도의 선택 복구 절차](#삭제된-공고만-선택-복구)에서 승인한다. 전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다.
 
-동기화된 백업 리비전의 소스를 사용한다. 복구 도구는 EKS Overlay에서 대상 CronJob과 스크립트 ConfigMap 이름을 읽어 일회성 Job을 구성한다. 클러스터에 해당 버전이 없거나 `govbiz-mysql-backup`의 추적 정보, 불변 설정, 파일 내용이 일치하지 않으면 복구용 Secret과 PVC를 만들기 전에 중단한다. 다음 명령의 날짜와 GTID는 실제 값으로 교체한다.
+저장소 루트에서 Argo CD에 동기화된 백업 리비전을 사용한다. PyYAML이 설치된 Python, AWS CLI, kubectl이 필요하다. AWS 계정과 `govbiz-mysql-backup`의 불변 ConfigMap 소유권·내용을 확인한다. 버전이 다르면 조회 Pod나 복구용 리소스를 만들기 전에 중단한다.
+
+### 공고 삭제 시각과 건수로 선택하기
+
+1. `core` 또는 `catalog`와 S3의 **UTC 백업 폴더 날짜**를 지정한다. 예를 들어 한국 시간 1월 24일 오전 1시는 UTC 1월 23일이다. 일별 전체 백업을 교체한 경계에서는 전날 폴더의 마지막 증분 로그도 확인한다. 아래 계정과 날짜는 예시다.
+
+```bash
+account='123456789012'
+python3 infrastructure/eks/scripts/restore_mysql.py "$account" core 2026-01-23 --list-deletions
+```
+
+2. 목록만 확인할 때는 위 명령으로 끝난다. 바로 선택하려면 아래 명령만 실행해도 된다. **현재 표시된 목록**의 번호를 입력한다. Enter만 누르면 취소한다. 빈 목록, 잘못된 번호, 불완전한 조회 결과로는 복구용 Secret이나 PVC를 만들지 않는다.
+
+```bash
+python3 infrastructure/eks/scripts/restore_mysql.py "$account" core 2026-01-23 --select-deletion
+```
+
+```text
+번호  삭제 커밋 시각 (한국 시간)       공고 삭제 건수
+   1  2026-01-23 10:00:00.325976  106건
+   2  2026-01-23 10:00:00.359228  1건
+삭제 직전 상태를 별도 DB에 복원할 번호를 입력하세요 (Enter로 취소) 1
+```
+
+3. 예시에서 1번을 선택하면 106건을 지운 **트랜잭션 전체가 실행되기 직전**으로 복원한다. 한 트랜잭션에 포함된 다른 변경도 복원본에서는 제외된다. 운영 DB는 그대로다. 복원 성공 후 출력되는 `recover_programs.py ... --list-candidates` 명령으로 누락 후보를 확인한다.
+
+조회 시 일회성 `scan-deletions-*` Pod가 읽기 전용 `mysql-restore` 권한으로 S3에서 업로드 표시, 전체 덤프 메타데이터, 증분 로그를 임시 디스크로 받는다. 운영 DB 인증정보나 PVC를 사용하지 않는다. 기존 MySQL 이미지의 `zstd`와 [mysqlbinlog](https://dev.mysql.com/doc/refman/8.4/en/mysqlbinlog-row-events.html)로 읽고 공고 본문이나 SQL을 출력하지 않는다. 조회 Pod는 결과 확인 후 삭제한다.
+
+- **집계 범위**는 해당 DB의 `support_program`에서 실제로 삭제된 행이다. 한 트랜잭션의 여러 삭제 문장을 합산한다. 비활성화 UPDATE, TRUNCATE, 다른 테이블과 다른 DB의 삭제는 제외한다. 삭제된 행 중 일부가 이미 다시 등록됐거나 비활성 상태였다면 복구 후보 수가 더 적을 수 있다. 복원 이후 다른 트랜잭션으로 누락된 공고가 후보에 추가될 수도 있다.
+- **탐색 조건**은 현재 EKS의 단일 원본 서버, 연속된 GTID, ROW 형식, MySQL Shell의 Zstandard 압축 백업이다. 전체 백업과 증분 로그의 연결, 파일 크기와 디코딩 결과, 트랜잭션 경계를 검사한다. 누락·손상·지원하지 않는 형식이면 복구 시점을 추정하지 않는다. 아직 S3에 업로드되지 않은 삭제는 조회할 수 없다. 최신 업로드와 Job 성공 여부를 확인한다.
+- **복원 경계**는 선택한 삭제 GTID와 바로 앞에서 확인한 GTID의 쌍이다. 복원 Job이 다운로드한 로그를 다시 읽고 시각·건수·GTID가 일치해야 [MySQL Shell의 stopBefore](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)로 삭제 직전까지 재생한다. 전체 덤프 직후 첫 트랜잭션이 삭제여도 처리한다. 시각과 건수만으로 삭제 의도를 알 수 없으므로 판단이 어려우면 취소하고 작업 이력과 대조한다.
+
+### 기존 GTID 직접 지정 방식
+
+`core`, `catalog`, `ops` 모두 마지막 정상 트랜잭션을 직접 지정할 수 있다. 대상 GTID보다 앞선 전체 백업과 해당 GTID까지 포함된 로그가 같은 날짜 폴더에 있어야 한다. 수동 복원은 기존대로 `stopAfter`로 지정한 GTID까지 **포함**한다.
 
 ```sh
 python3 infrastructure/eks/scripts/restore_mysql.py \
@@ -98,7 +132,9 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
   2026-01-23 abababab-3333-4444-5555-aaaaaaaaaaaa:94
 ```
 
-[복구 도구](../scripts/restore_mysql.py)는 `core`, `catalog`, `ops` 중 하나를 새 `restore-*` Pod와 50Gi PVC에 복원한다. 다운로드용 임시 디스크도 확보한다. [복원 코드](../../gitops/reliability/overlays/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 [stopAfter](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)까지 재생한다. 대상 GTID 포함, 다음 번호 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
+### 복원 후 확인
+
+두 방식 모두 새 `restore-*` Pod와 50Gi PVC에 복원하며 다운로드용 임시 디스크도 필요하다. [복원 코드](../../gitops/reliability/overlays/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 증분 로그를 재생한다. 마지막 정상 GTID 포함, 다음 GTID 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
 
 운영 Service와 PVC는 변경하지 않는다. 복구 후 업무 데이터, DB 간 정합성, 애플리케이션 계정 권한을 확인한다. 전체 덤프의 사용자 계정은 자동 복원하지 않는다. 복원본으로 연결을 바꾸면 복구 시점 이후의 정상 변경이 서비스에서 사라질 수 있다. 전체 전환은 이후 데이터를 대조하고 보존 방법을 정한 뒤 관리자가 별도로 결정한다.
 
@@ -108,7 +144,7 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
 
 ### 1. 공고 ID 없이 복구 후보 조회
 
-바이너리 로그와 작업 이력에서 삭제 직전의 GTID를 확인하고 위의 `restore_mysql.py`로 해당 DB를 별도 인스턴스에 복원한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB가 모두 손상됐다면 DB별로 GTID를 확인하고 각각 복원·조회·승인한다. Ops에는 공고 선택 복구를 적용하지 않는다.
+위의 [삭제 트랜잭션 선택](#공고-삭제-시각과-건수로-선택하기) 또는 수동 GTID 지정으로 해당 DB를 별도 인스턴스에 복원한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB가 모두 손상됐다면 DB별로 삭제 시점을 선택하고 각각 복원·조회·승인한다. Ops에는 공고 선택 복구를 적용하지 않는다.
 
 복원 Job이 성공하면 저장소 루트에서 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. PyYAML을 설치한 Python, AWS CLI, kubectl과 복원 Job 조회, Pod 생성·조회·삭제 및 로그 조회 권한이 필요하다. 아래 예시의 계정과 `restore-*` 이름은 실제 값으로 바꾼다.
 
@@ -125,7 +161,7 @@ CANDIDATE {"program": "BIZINFO:P-1", "id": 125, "title": "수출기업 지원사
 CANDIDATES 1 govbiz_core
 ```
 
-- `program`이 선택에 쓰는 **제공처와 원본 ID**다. `id`는 해당 DB의 내부 번호, `last_seen_at`은 마지막 수집 시각이다. 삭제 시각은 바이너리 로그에서 확인한다.
+- `program`이 선택에 쓰는 **제공처와 원본 ID**다. `id`는 해당 DB의 내부 번호, `last_seen_at`은 마지막 수집 시각이다. 삭제 커밋 시각은 `--list-deletions`에서 확인한다.
 - 한 페이지에 최대 100건을 내부 번호순으로 출력한다. 다음 페이지가 있으면 출력된 안내에 따라 같은 명령에 마지막 번호를 붙인다. 예를 들어 `"${recover[@]}" --list-candidates 125`는 125 다음부터 비교한다. 페이지마다 새로 조회하므로 중간에 동기화가 진행되면 처음부터 다시 확인한다.
 - `SKIPPED`는 제공처의 공개 버전이 바뀌었거나 원본 행 검증에 실패해 제외한 대상이다. `CANDIDATES 0`은 해당 페이지에 복구 가능한 후보가 없다는 뜻이다. 조회 결과에는 승인용 `PLAN`이 없고 `--program` 또는 `--apply`와 조회를 함께 실행할 수 없다.
 
@@ -168,4 +204,4 @@ read -r plan
 
 [AI Canary 실증](../../gitops/docs/ai-canary.md)은 운영용 AI 분석 쿼리와 지표 수집 코드를 격리된 kind에서 실행한다. [Core 실증](../../gitops/docs/core-canary.md)과 별도 실행할 수 있다.
 
-저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 삭제 직전 복원, 후보 조회·페이지 이동, 선택 복구와 이후 변경 보존을 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.
+저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4에서 바이너리 로그 회전, 첫 트랜잭션 삭제, Core·Catalog별 삭제 건수, 변경된 선택 거부, 자동·수동 복원 결과 일치, 후보 조회·페이지 이동, 선택 복구와 이후 변경 보존을 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.
