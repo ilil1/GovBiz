@@ -65,13 +65,14 @@ class AiCanaryTests(unittest.TestCase):
             self.assertEqual(env["LANGFUSE_ENABLED"], "false")
 
     def test_collect_only_the_matching_pod_hash(self):
-        values = {"govbiz_ai_requests_total": 30, "govbiz_ai_errors_total": 0, "govbiz_ai_slow_total": 30}
+        values = {"govbiz_ai_requests_total": 30, "govbiz_ai_errors_total": 0, "govbiz_ai_slow_total": 30,
+                  "govbiz_ai_duration_seconds_total": 781.125}
         rows = [{"metric": {"__name__": k}, "value": [1, str(v)]} for k, v in values.items()]
         kube = Mock(return_value=json.dumps({"data": {"result": rows}}))
         self.assertEqual(ai_lab.counters(kube, "hash42"), values)
         self.assertIn("/namespaces/govbiz-observability/services/core-prometheus:", kube.call_args.args[-1])
         self.assertIn('job="ai",revision="hash42"', unquote(kube.call_args.args[-1]))
-        for missing in ([], rows[:2], rows + rows):
+        for missing in ([], rows[:3], rows + rows, rows[:3] + rows[:1]):
             kube.return_value = json.dumps({"data": {"result": missing}})
             self.assertEqual(ai_lab.counters(kube, "hash42"), {})
 
@@ -105,7 +106,8 @@ class AiCanaryTests(unittest.TestCase):
         self.assertNotIn("secrets", job)
         shared = yaml.safe_load((ROOT / job["uses"]).read_text())
         self.assertIn('["ai-canary"]', shared["jobs"]["kind-canary"]["strategy"]["matrix"]["mode"])
-        for path in ("backend/ai-service/app/**", "packages/govbiz-ai-runtime/**",
+        for path in ("backend/ai-service/app/**", "backend/ai-service/tests/test_canary_metrics.py",
+                     "packages/govbiz-ai-runtime/**",
                      "infrastructure/gitops/applications/overlays/eks/ai-service/**",
                      "infrastructure/gitops/tests/observability_placement.py",
                      "infrastructure/gitops/official-charts/prometheus/**"):

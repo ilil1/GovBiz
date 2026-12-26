@@ -9,6 +9,7 @@ on:
       - .github/workflows/core-canary.yml
       - infrastructure/release/ci_policy.py
       - backend/ai-service/app/**
+      - backend/ai-service/tests/test_canary_metrics.py
       - backend/ai-service/Dockerfile*
       - backend/ai-service/document-tools/**
       - backend/ai-service/pyproject.toml

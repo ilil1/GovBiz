@@ -94,7 +94,11 @@ def setup():
     apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"},
            "data": {"probe.py": (HERE / "probe.py").read_text()}})
     config = {"global": {"scrape_interval": "2s", "scrape_timeout": "1s"},
-              "scrape_configs": [{"job_name": "core-canary", "static_configs": [{"targets": ["preview:9091"]}]}]}
+              "scrape_configs": [
+                  {"job_name": "core-canary", "static_configs": [{"targets": ["preview:9091"]}]},
+                  {"job_name": "core", "metrics_path": "/internal/core-metrics",
+                   "static_configs": [{"targets": ["preview:8080"]}]},
+              ]}
     apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "metrics"},
            "data": {"prometheus.yml": yaml.safe_dump(config)}})
     apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "prometheus", "labels": {"lab": "prometheus"}},
@@ -142,6 +146,7 @@ def manifests(case, image):
                                 "args": [{"name": "scenario", "value": case}]}},
                   {"setWeight": 100}]}}
     pod_spec = configure_core(rollout, image)
+    pod_spec["containers"][0]["env"].append({"name": "GOVBIZ_CANARY_METRICS", "value": "true"})
     pod_spec["volumes"].append({"name": "probe", "configMap": {"name": "probe"}})
     pod_spec["containers"].append({
         "name": "probe", "image": "python:3.12-alpine", "command": ["python", "-B", "/lab/probe.py"],
@@ -151,7 +156,7 @@ def manifests(case, image):
     service["spec"]["ports"][0]["targetPort"] = 9091
     preview = yaml.safe_load((base / "service.yaml").read_text())
     preview["metadata"]["name"] = "preview"
-    preview["spec"]["ports"] = [{"port": 9091, "targetPort": 9091}]
+    preview["spec"]["ports"].append({"name": "probe", "port": 9091, "targetPort": 9091})
     return [service, preview, yaml.safe_load((HERE / "analysis.yaml").read_text()), rollout]
 
 
@@ -338,7 +343,10 @@ def scenario(case, number):
         # Wait for a baseline scrape before the burst. Only this candidate hash is analyzed.
         candidate_hash = rollout()["currentPodHash"]
         gitops.release.require(candidate_hash != previous, "Expected a distinct candidate ReplicaSet")
-        wait(lambda: ai_lab.counters(kube, candidate_hash).get("govbiz_ai_requests_total") == 0, 30)
+        def initial_sample():
+            values = ai_lab.counters(kube, candidate_hash)
+            return values and all(value == 0 for value in values.values())
+        wait(initial_sample, 30)
     started = time.monotonic()
     count = 30 if AI_MODE else 100
     responses = ai_lab.request(kube, "preview", count) if AI_MODE else request("preview:9091", count)
@@ -359,6 +367,8 @@ def scenario(case, number):
               "quality": value, "analysis": status["phase"], "detectionSeconds": round(detected-started, 2)}
     if AI_MODE:
         result.update(candidateHash=candidate_hash, counters=counters)
+        gitops.release.require(counters["govbiz_ai_duration_seconds_total"] > 0,
+                               "Expected cumulative AI response time after requests")
         gitops.release.require(counters["govbiz_ai_errors_total"] == (count if case == "error" else 0)
                                and counters["govbiz_ai_slow_total"] == (count if case == "slow" else 0),
                                "Unexpected error or latency counters")

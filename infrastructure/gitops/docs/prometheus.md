@@ -31,6 +31,19 @@ CI는 공식 차트의 최종 Pod 설정에서 강제 배치 조건이 없는지
 
 수집 설정이 변경되면 Kubernetes가 ConfigMap을 마운트 경로에 반영한다. Prometheus가 30초마다 파일 변경을 확인한다. 관리용 HTTP 재시작·갱신 API는 열지 않는다. 유효하지 않은 설정이거나 반영 여부가 의심되면 아래 방법으로 실제 적용 상태를 확인한다. 차트 업그레이드 시 원본 패키지, [버전과 체크섬](../official-charts/prometheus/chart.lock.yaml), 발행 브랜치와 Application의 두 리비전을 함께 검토한다. 기존 Application 사양 변경은 별도 반영해야 한다.
 
+## Core·AI 메트릭
+
+EKS Overlay에서 `GOVBIZ_CANARY_METRICS=true`로 설정한 Pod가 수집 대상이다. 로컬 기본 설정에서는 비활성화한다. [Core 필터](../../../backend/core-service/src/main/kotlin/ai/govbiz/core/rollout/web/CanaryMetricsFilter.kt)와 [AI 미들웨어](../../../backend/ai-service/app/canary_metrics.py)가 요청 결과를 OpenTelemetry SDK의 누적 카운터에 기록한다. Prometheus는 10초마다 기존 HTTP 포트의 Exporter를 직접 조회한다. 별도 Collector, 추가 리스닝 포트, OTLP 메트릭 수신 설정은 필요 없다.
+
+| 서비스 | 내부 GET 경로 | 메트릭 접두사 | 지연 기준 |
+| --- | --- | --- | --- |
+| Core | `8080/internal/core-metrics` | `govbiz_core_` | 2초 초과 |
+| AI | `8000/internal/ai-metrics` | `govbiz_ai_` | 일반 25초, 추천 45초, 조합 검토 65초 초과 |
+
+접두사 뒤에 `requests_total`, `errors_total`, `slow_total`, `duration_seconds_total`이 붙는다. 첫 요청 전 네 값은 모두 0이며, 수집해도 초기화되지 않는다. 누적 시간의 단위는 초다. 지표에는 요청 본문이나 사용자 정보, SDK 속성을 넣지 않는다. Prometheus가 Pod 정보로 `revision`을 붙이고 오류·지연 지표에는 각각 `signal="errors"`, `signal="slow"`를 붙인다.
+
+[Argo Rollouts](../../eks/docs/reliability.md)는 후보 버전의 요청 증가량과 오류율·지연율, 수집 성공 여부를 확인한다. [Grafana](grafana.md)는 누적 시간과 요청 수의 증가량으로 평균 응답 시간도 표시한다. Langfuse 추적을 끄더라도 지표 수집은 유지된다.
+
 ## 통신 경로
 
 Langfuse의 기본 차단 정책은 유지한다. [Prometheus 정책](../official-charts/prometheus/eks/networkpolicy.yaml)은 같은 네임스페이스의 Grafana와 `govbiz-gitops`의 Argo Rollouts 컨트롤러에서 들어오는 TCP 9090 요청을 허용한다. 두 클라이언트는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다.

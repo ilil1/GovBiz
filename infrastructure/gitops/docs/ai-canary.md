@@ -20,7 +20,7 @@ bash infrastructure/gitops/scripts/smoke/core_canary/run.sh ai-canary
 1. 임시 저장소에 기준 태그를 발행하고 Argo CD의 동기화 리비전, 정상 상태와 실행 중인 이미지 ID를 확인한다. 후보는 같은 소스에 다른 이미지 라벨을 부여한다.
 2. [AI Base](../applications/base/ai-service/)에 [EKS 배포 전략](../applications/overlays/eks/ai-service/rollout.yaml)을 적용한다. 복제본을 2개로 고정하고 첫 가중치 33%에서 후보 전용 Service로 요청을 보낸다. Prometheus는 [EKS 공식 차트와 Kustomize 설정](prometheus.md)을 임시 클러스터에 렌더링한다. 실험 시간을 줄이기 위해 일시 정지는 180초에서 75초로, Prometheus 수집 간격은 10초에서 2초로 조정한다.
 3. [테스트 전용 진입점](../scripts/smoke/core_canary/ai_server.py)은 실제 FastAPI 애플리케이션에 Gov 에이전트 판단용 대역을 연결한다. 입력 검사와 HTTP 오류 처리, [AI 지표 수집](../../../backend/ai-service/app/canary_metrics.py)은 실제 코드를 사용한다. 모델 키는 가짜 값이고 OpenAI 주소는 Pod 내부 루프백으로 제한한다.
-4. 새 후보 해시의 카운터가 0인 것을 확인한 후 `POST /internal/v1/gov-agent/decide`로 합성 질문 30건을 병렬 전송한다. HTTP 상태와 응답 내용, 후보별 Prometheus 요청·오류·지연 건수, 실제 AnalysisRun 판정을 대조한다. [EKS 분석 쿼리](../applications/overlays/eks/ai-service/analysis.yaml)의 최소 요청량 20건, 오류율과 지연율 각각 5% 이하 기준을 유지한다.
+4. 새 후보 해시의 [네 카운터](prometheus.md#coreai-메트릭)가 각각 하나씩 수집되고 모두 0인지 확인한 후 `POST /internal/v1/gov-agent/decide`로 합성 질문 30건을 병렬 전송한다. 누적 응답 시간이 증가했는지 확인하고 HTTP 상태와 응답 내용, 후보별 요청·오류·지연 건수, 실제 AnalysisRun 판정을 대조한다. [EKS 분석 쿼리](../applications/overlays/eks/ai-service/analysis.yaml)의 최소 요청량 20건, 오류율과 지연율 각각 5% 이하 기준을 유지한다.
 5. 오류와 지연이 발생하면 실패한 리비전과 Rollouts 상태를 확인하고 [기존 Git 복구 코드](../../eks/scripts/gitops.py)로 임시 저장소에 복구 태그를 발행한다. 정상 후보는 승격한다. 마지막에 일반 AI Service로 10건을 추가 요청해 모두 정상인지, 실행 중인 이미지 ID와 안정 ReplicaSet이 예상대로 바뀌었는지 확인한다.
 
 | 시나리오 | 후보 응답 | 기대 결과 |

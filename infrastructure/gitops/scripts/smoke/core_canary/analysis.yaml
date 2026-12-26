@@ -22,4 +22,7 @@ spec:
               max({__name__=~"core_probe_errors|core_probe_slow",scenario="{{args.scenario}}"})
               /
               max(core_probe_samples{scenario="{{args.scenario}}"} >= 100)
+              # The probe injects faults after the health call. Core excludes health and scrape traffic.
+              and on() (up{job="core"} == 1)
+              and on() (count({job="core",__name__=~"govbiz_core_(requests|errors|slow|duration_seconds)_total"} == 0) == 4)
             ) or vector(-1)

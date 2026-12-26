@@ -1730,6 +1730,8 @@ Core는 같은 요청의 이벤트에만 연결하고 관리자가 검토를 열
 
 ## EKS Core·AI 배포 품질 측정
 
+Core의 Servlet 필터와 AI의 ASGI 미들웨어가 요청 결과를 각각 OpenTelemetry SDK에 기록합니다. Prometheus가 Pod의 기존 HTTP 포트에서 [Prometheus Exporter가 제공하는 지표](../infrastructure/gitops/docs/prometheus.md#coreai-메트릭)를 직접 읽고 배포 버전을 구분합니다. 별도 Collector나 전송용 포트가 필요하지 않습니다. Langfuse로 보내는 요청별 추적과 계측 설정을 분리했습니다.
+
 EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core는 `GET /internal/core-metrics`, AI는 `GET /internal/ai-metrics`에서 요청·오류·지연 건수와 누적 처리 시간을 제공합니다. [Grafana](../infrastructure/gitops/docs/grafana.md)는 Prometheus에서 리비전별 오류율·지연율과 평균 응답 시간을 조회합니다. 지연 기준은 Core 2초, AI는 요청 종류에 따라 25·45·65초입니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../infrastructure/eks/docs/reliability.md)를 참고하세요.
 
 ## 독립 LLMOps 데이터 전송
