@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { chromium } from '../../../frontend/web/node_modules/playwright-core/index.mjs'
 
 const production = 'https://govbiz.vercel.app'
+const publicReads = new Set(['/api/v1/auth/me', '/api/v1/plan-usage', '/api/v1/support-programs/readiness'])
+const local = /^http:\/\/127\.0\.0\.1:\d+$/
+const isCandidate = url => url !== production && /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(url)
 const screens = [
   { name: 'home', path: '/', controls: ['textarea[aria-label="지원사업 검색어"]'] },
   { name: 'login', path: '/login', controls: ['input[type=email]', 'input[type=password]', 'button[type=submit]'] },
@@ -58,6 +61,39 @@ async function compare(browser, before, after, path) {
   }
 }
 
+async function serveCandidate(route, url, { apiOrigin, protectionSecret, timeout }, issues) {
+  try {
+    if (url.pathname.startsWith('/api/')) {
+      // The production middleware rejects other hosts. Replay only public reads
+      // without forwarding browser cookies, authorization or Vercel headers.
+      if (!publicReads.has(url.pathname) || url.search) {
+        issues.add('unexpected request')
+        return route.abort()
+      }
+      const response = await fetch(apiOrigin + url.pathname, {
+        headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      })
+      return await route.fulfill({
+        status: response.status, contentType: response.headers.get('content-type') ?? 'application/octet-stream',
+        body: Buffer.from(await response.arrayBuffer()),
+      })
+    }
+    // Do not forward Vercel's optional automation secret through redirects.
+    const response = await route.fetch({
+      timeout, maxRedirects: 0,
+      headers: protectionSecret ? { 'x-vercel-protection-bypass': protectionSecret } : undefined,
+    })
+    if (response.status() >= 300 && response.status() < 400) {
+      issues.add('navigation')
+      return route.abort()
+    }
+    await route.fulfill({ response })
+  } catch {
+    issues.add('candidate request failed')
+    await route.abort()
+  }
+}
+
 async function capture(browser, options, screen, device) {
   const { origin, phase, directory, sha, timeout } = options
   const id = screen.name + '-' + device
@@ -73,9 +109,13 @@ async function capture(browser, options, screen, device) {
   // Fresh anonymous pages only. No sign-in, submission, external redirects or paid AI calls.
   await context.route('**/*', route => {
     const request = route.request()
-    if (new URL(request.url()).origin === origin && request.method() === 'GET') return route.continue()
-    issues.add('unexpected request')
-    return route.abort()
+    const target = new URL(request.url())
+    if (target.origin !== origin || target.username || target.password || request.method() !== 'GET') {
+      issues.add('unexpected request')
+      return route.abort()
+    }
+    if (phase === 'candidate') return serveCandidate(route, target, options, issues)
+    return route.continue()
   })
   const session = origin + '/api/v1/auth/me'
   page.on('response', response => {
@@ -101,7 +141,7 @@ async function capture(browser, options, screen, device) {
     } else {
       observedSha = await page.locator('meta[name="govbiz-release"]').evaluateAll(tags =>
         tags.length === 1 && /^[0-9a-f]{40}$/.test(tags[0].content) ? tags[0].content : null)
-      if (phase === 'after' && observedSha !== sha) issues.add('revision')
+      if (phase !== 'before' && observedSha !== sha) issues.add('revision')
       // A visible shell can precede delayed API failures. Settle startup requests before checking controls.
       await page.waitForLoadState('networkidle')
       await page.waitForFunction(() => document.fonts.status === 'loaded')
@@ -128,10 +168,15 @@ async function capture(browser, options, screen, device) {
   return { id, observedSha, issues: [...issues], captured: Boolean(screenshot), changedPixels: null, changedPercent: null }
 }
 
-export async function checkWeb({ phase, directory, sha, origin = production, timeout = 12000 }) {
-  assert.ok(['before', 'after'].includes(phase))
+export async function checkWeb({ phase, directory, sha, origin = production, timeout = 12000,
+  apiOrigin = local.test(origin) ? origin : production, protectionSecret }) {
+  assert.ok(['before', 'candidate', 'after'].includes(phase))
   assert.match(sha, /^[0-9a-f]{40}$/)
-  assert.ok(origin === production || /^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
+  if (local.test(origin)) assert.ok(local.test(apiOrigin))
+  else {
+    assert.ok(phase === 'candidate' ? isCandidate(origin) : origin === production)
+    assert.equal(apiOrigin, production)
+  }
   const channel = process.env.GOVBIZ_BROWSER_CHANNEL
   assert.ok(!channel || channel === 'chrome')
   await mkdir(join(directory, phase), { recursive: true })
@@ -140,7 +185,7 @@ export async function checkWeb({ phase, directory, sha, origin = production, tim
     const results = []
     for (const screen of screens) {
       for (const device of Object.keys(viewports)) {
-        const options = { phase, directory, sha, origin, timeout }
+        const options = { phase, directory, sha, origin, timeout, apiOrigin, protectionSecret }
         const row = await capture(browser, options, screen, device)
         results.push(row)
         if (phase !== 'after' || !row.captured) continue
@@ -167,19 +212,25 @@ export async function checkWeb({ phase, directory, sha, origin = production, tim
 
 if (import.meta.main) {
   const [, , phase, directory] = process.argv
-  const report = await checkWeb({ phase, directory, sha: process.env.SOURCE_SHA })
+  const origin = phase === 'candidate' ? process.env.DEPLOYMENT_URL : production
+  if (phase === 'candidate' && !isCandidate(origin)) throw Error('Invalid Vercel candidate URL')
+  const protectionSecret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET
+  delete process.env.VERCEL_AUTOMATION_BYPASS_SECRET
+  const report = await checkWeb({ phase, directory, sha: process.env.SOURCE_SHA, origin, protectionSecret })
   const summary = ['### GovBiz 웹 화면 검사 · ' + phase, '', '| 화면 | 오류 | 변경 픽셀 비율 |', '|---|---|---|']
   for (const row of report.results) {
-    const change = row.changedPercent === null ? (phase === 'before' ? '—' : '비교 불가') : row.changedPercent + '%'
+    const change = row.changedPercent === null ? (phase === 'after' ? '비교 불가' : '—') : row.changedPercent + '%'
     summary.push('| ' + row.id + ' | ' + (row.issues.join(', ') || '없음') + ' | ' + change + ' |')
   }
   if (phase === 'after' && report.results.some(row => row.changedPixels === null)) {
     console.log('::warning::전후 화면 중 캡처가 없는 항목은 비교하지 못했습니다.')
   }
   if (!report.passed) {
-    if (phase === 'before') console.log('::warning::기존 화면에서 이상을 발견했습니다. 전환 후 별도로 검증합니다.')
+    if (phase === 'before') console.log('::warning::기존 화면에서 이상을 발견했습니다. 신규 배포 검증을 계속합니다.')
     else {
-      console.log('::error::운영 전환 후 브라우저 검사 실패. 현재 운영 버전과 web-browser 결과를 확인하세요.')
+      console.log(phase === 'candidate'
+        ? '::error::신규 배포 화면 검사 실패. 운영 전환을 중단합니다. web-candidate 결과를 확인하세요.'
+        : '::error::운영 전환 후 브라우저 검사 실패. 현재 운영 버전과 web-browser 결과를 확인하세요.')
       process.exitCode = 1
     }
   }
