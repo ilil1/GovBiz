@@ -7,6 +7,19 @@
 .vercel/
 infrastructure/certs/
 
+# Terraform providers, credentials, plans and state. Track .terraform.lock.hcl.
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfvars.json
+*.tfbackend
+*.tfplan
+*.tfplan.*
+.terraformrc
+terraform.rc
+crash.log
+crash.*.log
+
 # Python
 __pycache__/
 *.py[cod]

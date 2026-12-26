@@ -142,7 +142,7 @@ kubectl -n govbiz-gitops get pods -o wide
   관리자 IPv4와 Argo 전용 origin 비밀값을 검사하고, Gateway는 서버 인증서를 고정해 검증합니다.
   Service의 여러 포트를 하나의 targetPort에 연결하면 CNI PolicyEndpoint에 첫 포트만 반영되어
   차단되는 문제를 확인해 `8080 → 8080` 단일 TLS 포트로 정리했습니다.
-- CloudFormation `UPDATE_COMPLETE`와 CloudFront `Deployed`, 공인 TLS 인증서 검증을 확인했습니다.
+- 당시 CloudFormation `UPDATE_COMPLETE`와 CloudFront `Deployed`, 공인 TLS 인증서 검증을 확인했습니다. 이후 도입한 [Terraform 구성](../terraform/README.md)의 적용 결과는 별도로 확인해야 합니다.
   앱 내 브라우저에서 [운영 주소](https://d1kn7p1kr532sh.cloudfront.net/argocd/)의 Argo 로그인 화면을
   직접 확인했고, 사용자 로그인 후 Applications 화면의 `govbiz-eks` 타일에 `Healthy / Synced`가
   표시되는 것까지 확인했습니다. 인증서 예외나 localhost 터널은 필요하지 않습니다.
@@ -156,6 +156,8 @@ kubectl -n govbiz-gitops get pods -o wide
   로그인·접근 제한·진단 절차는 [접속 안내](argocd-dashboard.md)를 따릅니다.
 
 ## 최초 설치와 배포 검증
+
+[전용 Terraform 구성](../terraform/argocd/)으로 Argo CD와 대시보드를 설치합니다. 설치 후 Namespace와 서버 Service의 소유권, CRD와 서버 준비 상태를 확인합니다.
 
 [bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼과 Gateway 병렬 등록, 업무 서비스 순서로 등록합니다.
 최초 태그는 대상 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 클러스터에 하나도 없을 때만 발행합니다.

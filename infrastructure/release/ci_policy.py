@@ -146,6 +146,8 @@ def affected_jobs(paths):
             add("llmops-ci.yml")
             add("ops-ci.yml")
         elif path.startswith("infrastructure/gitops/"):
+            if path == "infrastructure/gitops/tests/test_web_browser.mjs":
+                add("ci.yml", "frontend")
             add("infra-ci.yml")
             add("llmops-ci.yml")
         elif path.startswith(("evaluation/support-program-search/", "pipelines/evals/support_program_search/")):

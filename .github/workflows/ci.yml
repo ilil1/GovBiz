@@ -79,7 +79,14 @@ jobs:
         run: pnpm --filter govbiz-web lint
 
       - name: Build web
+        env:
+          VITE_CORE_API_BASE_URL: /
         run: pnpm --filter govbiz-web build
+
+      - name: Exercise release screen checks against the built web with anonymous fixtures
+        run: |
+          pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
+          node --test infrastructure/gitops/tests/test_web_browser.mjs
 
       - name: Build Kubernetes static web image
         run: docker build --file frontend/web/Dockerfile --tag govbiz-web:ci .

@@ -1,6 +1,6 @@
 # 빈 EKS에 GovBiz 최초 설치
 
-먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 설치 도구는 Core·AI 등록 전에 Argo Rollouts와 Prometheus를 설치하고 서비스 준비 후 MySQL 백업을 등록합니다.
+먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 비공개 입력을 완성한 뒤 Terraform으로 Argo CD와 대시보드를 설치하고, `bootstrap.py --install`로 서비스 등록을 시작합니다. 설치 도구는 Core·AI 등록 전에 Argo Rollouts와 Prometheus를 설치하고 서비스 준비 후 MySQL 백업을 등록합니다.
 
 [Argo CD 선언](../../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽습니다. 업무 서비스는 첫 배포 태그를 확인한 뒤 등록합니다.
 
@@ -13,14 +13,14 @@
 
 ## 설치 전 준비
 
-- [EKS 노드 구성 예시](../cluster/cluster.yaml)대로 application·observability 노드 그룹을 준비합니다.
+- [시드니 Terraform 설정](../terraform/README.md)으로 application·observability 노드 그룹을 준비합니다.
   두 그룹 모두 `govbiz.io/http-pool=shared` 라벨이 필요합니다. EBS CSI 드라이버, AWS Load Balancer Controller의
   `alb` IngressClass, Metrics Server, NetworkPolicy를 지원하는 CNI와 외부 이미지·Git 저장소 접근이 필요합니다.
 - [배포 기반 설정](continuous-deployment.md#최초-연결-순서)에서 ECR 5개, CodeConnections, CodeBuild, EKS access entry,
   GitHub의 `eks-production` 환경과 저장소 변수, webhook을 준비합니다. 새 클러스터에 기존 Application이나 DB를 먼저 설치하지 않습니다.
   `ilil1/GovBiz`의 최신 main에 필수 CI가 모두 통과한 뒤 `EKS_RELEASE_ENABLED=true`로 설정합니다.
 - 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../../gitops/scripts/requirements.txt),
-  kubectl, Helm 4.3.0, AWS CLI, GitHub CLI와 Git을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
+  kubectl, Terraform 1.14.7, AWS CLI, GitHub CLI와 Git을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
 - 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/observability/prometheus/31.3.1`, Grafana에는 `deploy/eks/observability/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 `govbiz-gitops` 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
@@ -56,6 +56,12 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config"
 CI에서 계획의 대상과 [단계별 Kustomization](../../gitops/argocd/applications/eks/)의 렌더링 결과가 일치하는지 확인합니다.
 CI에서 DB·외부 솔루션 차트와 Gateway Overlay를 검증합니다. 오프라인 계획은 실제 이미지 접근 권한이나 키의 유효성을 확인하지 않습니다.
 
+## Argo CD와 대시보드 설치
+
+[Argo CD Terraform 절차](../terraform/argocd/README.md#설치-순서)로 `govbiz-gitops` Namespace와 `argocd` 릴리스를 준비합니다.
+`--installation-id`는 완성된 입력을 검증한 뒤 설치 ID만 출력합니다. 해당 ID로 소유자를 확인하므로 이후에도 같은 비공개 파일을 사용합니다.
+Terraform 적용에 실패하거나 기존 설치와 충돌하면 다음 단계로 진행하지 않습니다.
+
 ## 실제 설치
 
 아래 명령은 AWS 리소스와 GitHub Actions를 사용합니다. EBS·내부 ALB·빌드 비용이 발생합니다.
@@ -67,7 +73,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-2. 설치 도구가 [공식 Helm 차트로 Argo CD와 대시보드를 함께 설치](../../gitops/argocd/README.md#eks-최초-설치)합니다. 차트 체크섬과 릴리스 소유권을 확인하고 CRD 3개와 컨트롤러, 저장소 서버와 대시보드가 준비된 뒤 다음 단계로 진행합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
+2. 설치 도구가 Namespace와 대시보드 Service의 설치 ID 및 Helm 소유권을 확인합니다. CRD 3개와 컨트롤러, 저장소 서버와 대시보드가 준비된 뒤 다음 단계로 진행합니다. 재시도할 때도 같은 확인을 거치며 릴리스를 수정하지 않습니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
 3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.

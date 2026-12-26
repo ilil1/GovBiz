@@ -1,0 +1,17 @@
+function handler(event) {
+  var request = event.request;
+  delete request.headers['x-govbiz-langfuse-access'];
+  delete request.headers['x-govbiz-langfuse-host'];
+  delete request.headers['x-govbiz-langfuse-origin'];
+  var allowedIp = '${allowed_ipv4}';
+  if (allowedIp === '' || event.viewer.ip !== allowedIp) {
+    return {
+      statusCode: 403,
+      statusDescription: 'Forbidden',
+      headers: {'cache-control': {value: 'no-store'}}
+    };
+  }
+  request.headers['x-govbiz-langfuse-access'] = {value: 'allowed'};
+  request.headers['x-govbiz-langfuse-host'] = {value: request.headers.host.value};
+  return request;
+}

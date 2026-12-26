@@ -83,6 +83,11 @@ def fixture_api(runs, comparisons, jobs=None):
 
 
 class AffectedJobsTests(unittest.TestCase):
+    def test_browser_verifier_and_its_tests_select_web_ci(self):
+        for path in ("infrastructure/eks/scripts/web_browser.mjs",
+                     "infrastructure/gitops/tests/test_web_browser.mjs"):
+            self.assertIn("frontend", policy.affected_jobs([path])["ci.yml"])
+
     def test_gradle_dockerfiles_also_require_parallel_image_checks(self):
         for service in ("core-service", "catalog-service"):
             with self.subTest(service=service):
