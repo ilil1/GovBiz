@@ -1,5 +1,6 @@
 """Create a fresh recovery instance in Sydney. Never target a production Service or PVC."""
 import argparse
+from copy import deepcopy
 from datetime import date
 import json
 import os
@@ -19,13 +20,14 @@ def configure_cluster(account, tmp):
               "--kubeconfig", os.environ["KUBECONFIG"])
 
 
-def resources(account, service, day, stop, name):
-    if (service not in ("core", "catalog", "ops") or not re.fullmatch("restore-[a-f0-9]{12}", name)
+def resources(account, service, day, stop, name, archive):
+    if (not re.fullmatch(r"[0-9]{12}", account)
+            or service not in ("core", "catalog", "ops") or not re.fullmatch("restore-[a-f0-9]{12}", name)
             or date.fromisoformat(day).isoformat() != day
             or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]*", stop)):
         raise ValueError("Invalid service, recovery date, instance name or GTID")
-    cron, = [obj for obj in b.archive_objects(account) if obj["metadata"]["name"] == service + "-mysql-archive"
-             and obj["kind"] == "CronJob"]
+    cron, = [obj for obj in archive if obj["kind"] == "CronJob"
+             and obj["metadata"]["name"] == service + "-mysql-archive"]
     meta = {"name": name, "namespace": b.MSA}
     labels = {"govbiz.io/recovery": name}
     password = {"secretKeyRef": {"name": name, "key": "MYSQL_ROOT_PASSWORD"}}
@@ -46,14 +48,17 @@ def resources(account, service, day, stop, name):
                         "env": [{"name": "MYSQL_ROOT_PASSWORD", "valueFrom": password}],
                         "readinessProbe": {"tcpSocket": {"port": 3306}, "periodSeconds": 3},
                         "volumeMounts": [{"name": "data", "mountPath": "/var/lib/mysql"}]}]}}
-    job = cron["spec"]["jobTemplate"]["spec"]
+    job = deepcopy(cron["spec"]["jobTemplate"]["spec"])
     job.update(backoffLimit=0, activeDeadlineSeconds=14400)
     pod = job["template"]["spec"]
     pod["serviceAccountName"] = "mysql-restore"
-    pod["volumes"][0] = {"name": "archive", "emptyDir": {"sizeLimit": "50Gi"}}
+    scripts, = [volume for volume in pod["volumes"] if volume["name"] == "scripts" and "configMap" in volume]
+    pod["volumes"] = [{"name": "archive", "emptyDir": {"sizeLimit": "50Gi"}}, scripts]
     download, = pod["containers"]
     load, = pod["initContainers"]
     download["name"] = "download"
+    download["env"] = [e for e in download["env"] if e["name"] != "SERVICE"]
+    download["env"].append({"name": "DEST", "value": f"s3://govbiz-eks-mysql-{account}-ap-southeast-2/mysql/{service}"})
     download["args"] = [f'aws s3 sync "$DEST/{day}" /archive/{day} --only-show-errors\ntest -s /archive/{day}/uploaded']
     env = {e["name"]: e for e in load["env"]}
     env["MYSQL_HOST"]["value"] = name
@@ -72,10 +77,14 @@ def main():
     parser.add_argument("gtid")
     args = parser.parse_args()
     name = "restore-" + secrets.token_hex(6)
+    archive = b.gitops.build(b.ARCHIVE)
+    script, = [obj for obj in archive if obj["kind"] == "ConfigMap"]
     with tempfile.TemporaryDirectory() as tmp:
         configure_cluster(args.account, tmp)
+        # A local checkout can reference a script version that Argo CD has not synced.
+        b.check_managed_resources([script], b.ARCHIVE_APP, None, registered=True, required=True)
         print("Isolated recovery resources in govbiz-msa:", name, flush=True)
-        for row in resources(args.account, args.service, args.day, args.gtid, name):
+        for row in resources(args.account, args.service, args.day, args.gtid, name, archive):
             b.kube("create", "-f", "-", data=json.dumps(row))
             if row["kind"] == "Pod":
                 b.kube("-n", b.MSA, "wait", "--for=condition=Ready", "pod/" + name, "--timeout=600s", timeout=620)

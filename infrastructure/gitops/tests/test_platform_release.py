@@ -73,6 +73,27 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(publish(), previous)
         self.assertEqual(publish_foundation(), self.sha)
 
+    def test_mysql_backup_branch_includes_base_and_overlay_only_after_ci(self):
+        def publish():
+            return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,
+                                              release.ARCHIVE_BRANCH, release.ARCHIVE_PATH)
+
+        self.recheck.side_effect = ValueError("CI failed")
+        with self.assertRaisesRegex(ValueError, "CI failed"):
+            publish()
+        self.recheck.side_effect = None
+        initial = self.sha
+        self.assertEqual(publish(), initial)
+        self.files[self.gateway] += b" unrelated"
+        self.commit()
+        self.assertEqual(publish(), initial)
+        for filename in ("base/cronjob.yaml", "overlays/eks/core/kustomization.yaml", "overlays/eks/mysql.py"):
+            self.files["infrastructure/gitops/reliability/" + filename] = b"changed"
+            self.commit()
+            self.assertEqual(publish(), self.sha)
+        ref = "refs/heads/deploy/eks/mysql-backup"
+        self.assertEqual(git_bytes(self.root, "ls-remote", self.origin, ref).split()[0].decode(), self.sha)
+
     def test_grafana_publication_only_tracks_dashboard_inputs(self):
         def publish():
             return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,

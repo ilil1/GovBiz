@@ -85,7 +85,11 @@ def fixture_api(runs, comparisons, jobs=None):
 class AffectedJobsTests(unittest.TestCase):
     def test_program_recovery_runs_with_both_mysql_schemas(self):
         for path in ("infrastructure/eks/scripts/recover_programs.py",
-                     "infrastructure/gitops/reliability/eks/selective_restore.py",
+                     "infrastructure/eks/scripts/restore_mysql.py",
+                     "infrastructure/eks/scripts/selective_restore.py",
+                     "infrastructure/gitops/reliability/base/cronjob.yaml",
+                     "infrastructure/gitops/reliability/overlays/eks/mysql.py",
+                     "infrastructure/gitops/argocd/applications/eks/mysql-backup/Kustomization",
                      "infrastructure/gitops/tests/eks-mysql.sh",
                      "infrastructure/gitops/tests/test_selective_restore.py",
                      "backend/core-service/src/main/resources/db/migration/V99__program.sql",

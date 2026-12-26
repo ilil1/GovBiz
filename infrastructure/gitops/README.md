@@ -91,6 +91,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | [EKS 업무 서비스 4개·평가 실행기·PDB 5개](../eks/docs/argo-cd.md#서비스별-배포) | Kustomize, Application 5개 | `govbiz-ops/`, `govbiz-catalog/`, `govbiz-ai/`, `govbiz-core/`, `govbiz-evaluation-runner/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](applications/overlays/eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
+| [EKS MySQL 정기 백업](reliability/overlays/eks/) | [백업 전용 Application](argocd/applications/eks/mysql-backup/) 1개와 Kustomize, [복구 절차](../eks/docs/reliability.md) | `deploy/eks/mysql-backup` |
 | [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |
 | [Redis](charts/govbiz-redis/) · [Elasticsearch](charts/govbiz-elasticsearch/) · [RabbitMQ](charts/govbiz-rabbitmq/) | 제품별 독립 Helm 차트 | `govbiz-data-<환경>/<제품>/` |
 | [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |

@@ -4,7 +4,7 @@
 
 시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core 또는 AI Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
 
-1. [Terraform](../terraform/README.md) 적용 후 [EBS CSI 및 Pod Identity 에이전트](../terraform/identity.tf)가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
+1. [Terraform](../terraform/README.md) 적용 후 [EBS CSI 및 Pod Identity 에이전트](../terraform/identity.tf)가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소와 EKS Auth에, 백업 Pod에서 시드니 리전의 AWS STS와 S3에 연결할 수 있어야 한다.
 2. [백업 설정](../terraform/archive.tf)은 시드니 계정의 비공개 S3와 쓰기·복원용 Pod Identity를 함께 만든다. 저장소 루트에서 아래 명령으로 실제 버킷 이름과 소유자를 확인한다.
 
 ```sh
@@ -12,7 +12,7 @@ bucket="$(terraform -chdir=infrastructure/eks/terraform output -raw archive_buck
 aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_ID" --region ap-southeast-2
 ```
 
-3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
+3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱과 평가 실행기가 준비되면 [백업 AppProject와 Application](../../gitops/argocd/applications/eks/mysql-backup/)을 등록한다. 이후에는 Argo CD가 백업 설정을 동기화한다.
 4. 각 DB의 첫 전체 백업과 다음 증분 업로드를 확인한다. CronJob 등록만으로 백업 성공을 판단하지 않는다. S3 저장·요청 비용, 백업용 gp3 볼륨 50Gi 3개, 복구 시 별도 볼륨과 노드 여유 공간을 고려한다.
 
 ## Argo Rollouts 설치와 보존 정책
@@ -57,21 +57,40 @@ Prometheus는 [전용 Application](../../gitops/argocd/applications/eks/platform
 
 ```sh
 kubectl -n govbiz-msa get rollouts,analysistemplates,analysisruns
-kubectl -n govbiz-msa get cronjobs,jobs
+kubectl -n govbiz-gitops get application govbiz-mysql-backup
+kubectl -n govbiz-msa get cronjobs,jobs,pvc
 aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account --output text)-ap-southeast-2/mysql/core/" --recursive
 ```
 
 ## 백업과 장애 대응
 
-[백업 작업](../../gitops/reliability/eks/backup.yaml)은 Core·Catalog·Ops 순서로 매시 0·3·6분부터 각각 10분 간격으로 실행한다. 같은 DB의 이전 작업이 끝나지 않으면 건너뛴다. 기존 root Secret을 MySQL Shell에 전달해 TLS로 접속한다. 전체 덤프에는 사용자 인증 관련 정보도 포함될 수 있으므로 백업 접근 권한을 제한한다.
+### MySQL 정기 백업의 GitOps 관리
+
+[공통 CronJob](../../gitops/reliability/base/cronjob.yaml)과 [백업용 PVC](../../gitops/reliability/base/pvc.yaml)를 [EKS Overlay](../../gitops/reliability/overlays/eks/)에서 DB별로 구성한다. Argo CD는 `govbiz-msa`에 이 설정을 동기화한다. Kubernetes는 각 CronJob의 일정에 따라 백업 Pod를 실행한다.
+
+| DB | CronJob과 백업용 PVC 이름 | 매시 실행 시각 | 기존 Secret |
+| --- | --- | --- | --- |
+| [Core](../../gitops/reliability/overlays/eks/core/kustomization.yaml) | `core-mysql-archive` | 00·10·20·30·40·50분 | `core-mysql-runtime` |
+| [Catalog](../../gitops/reliability/overlays/eks/catalog/kustomization.yaml) | `catalog-mysql-archive` | 03·13·23·33·43·53분 | `catalog-mysql-runtime` |
+| [Ops](../../gitops/reliability/overlays/eks/ops/kustomization.yaml) | `ops-mysql-archive` | 06·16·26·36·46·56분 | `ops-mysql-runtime` |
+
+- 최초 설치 시 같은 설치가 관리하는 기존 리소스와 백업용 PVC 3개를 제자리에서 사용한다. 설치 ID가 다르거나 소유자를 확인할 수 없거나 다른 Application이 추적 중이면 등록을 중단한다. `govbiz-ebs-gp3`·`ReadWriteOnce`·50Gi 조건과 볼륨 상태도 검사한다. 동기화가 끝나면 실제 추적 ID를 확인한다.
+- 이후 [플랫폼 발행 도구](../../gitops/scripts/release/platform_release.py)는 필수 CI를 통과한 main에서 `infrastructure/gitops/reliability/`가 달라졌을 때 `deploy/eks/mysql-backup` 브랜치를 갱신한다. [전용 Application](../../gitops/argocd/applications/eks/mysql-backup/govbiz-mysql-backup.yaml)은 동기화 실패 시 최대 5회 재시도한다. 자동 삭제와 selfHeal은 끈다. PVC에는 `Prune=false,Delete=false`도 적용한다.
+- [mysql.py](../../gitops/reliability/overlays/eks/mysql.py)가 변경되면 Kustomize가 새 이름의 불변 ConfigMap을 만든다. 진행 중인 작업은 기존 파일을 계속 사용한다. 이전 ConfigMap은 [IgnoreExtraneous](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/)로 동기화 상태 계산에서 제외하며, 정리 전 백업·복구 작업의 참조를 확인한다.
+- 같은 DB의 이전 작업이 끝나지 않으면 해당 회차를 건너뛴다. MySQL Shell은 기존 Secret의 `MYSQL_ROOT_PASSWORD`로 TLS 연결을 사용한다. 전체 덤프에 사용자 인증 관련 정보가 포함될 수 있어 백업 접근 권한을 제한한다.
+- 업로드 컨테이너는 `mysql-archive` Pod Identity로 [STS GetCallerIdentity](https://docs.aws.amazon.com/cli/latest/reference/sts/get-caller-identity.html)를 호출해 계정 번호를 확인한다. 조회에 실패하거나 12자리 숫자가 아니면 업로드를 중단한다. 버킷은 `govbiz-eks-mysql-<계정 번호>-ap-southeast-2`이고 복구 Job은 읽기 전용 `mysql-restore`를 사용한다.
+
+### 전체 백업과 변경 로그
 
 - UTC 날짜가 바뀌면 직전 체인의 로그를 먼저 보관하고 새 일관된 전체 덤프를 생성한다. 이후에는 [바이너리 로그](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-dump-binlogs.html)를 이어서 저장한다. DB별 증분 기록은 독립적이다.
-- 임시 PVC에서 암호화된 버전 관리 S3 버킷의 `mysql/<서비스>/<UTC 날짜>/`로 전송하고 마지막에 `uploaded` 시각을 기록한다. 쓰기·복구 권한을 분리한다. 현재 객체는 35일 후 만료하고 이전 버전은 이전 버전이 된 날부터 35일 후 만료한다. 스택 삭제 시 버킷은 유지한다.
+- DB별 백업용 PVC에서 암호화된 버전 관리 S3 버킷의 `mysql/<서비스>/<UTC 날짜>/`로 전송하고 마지막에 `uploaded` 시각을 기록한다. 쓰기·복구 권한을 분리한다. 현재 객체는 35일 후 만료하고 이전 버전은 이전 버전이 된 날부터 35일 후 만료한다. 스택 삭제 시 버킷은 유지한다.
 - 최신 복구 가능 지점은 업로드에 성공한 로그까지다. 10분은 실행 간격이며 최대 손실 시간을 보장하지 않는다. 실패하면 Job 로그, S3 접근, PVC 여유 공간과 원본 로그 만료 여부를 확인한다. 원본 보존 설정은 7일이다. 로그가 끊겼다면 기존 체인을 보존하고 새 전체 백업을 확보한 뒤 복구 가능 구간을 다시 확인한다.
 
 ## 삭제 직전으로 복원
 
-전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다. 공고만 복구할 때는 아래의 [선택 복구 절차](#삭제된-공고만-선택-복구)를 따른다. 두 경우 모두 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다. 다음은 예시이며 실제 날짜와 GTID로 교체한다.
+전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다. 공고만 복구할 때는 아래의 [선택 복구 절차](#삭제된-공고만-선택-복구)를 따른다. 두 경우 모두 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다.
+
+동기화된 백업 리비전의 소스를 사용한다. 복구 도구는 EKS Overlay에서 대상 CronJob과 스크립트 ConfigMap 이름을 읽어 일회성 Job을 구성한다. 클러스터에 해당 버전이 없거나 `govbiz-mysql-backup`의 추적 정보, 불변 설정, 파일 내용이 일치하지 않으면 복구용 Secret과 PVC를 만들기 전에 중단한다. 다음 명령의 날짜와 GTID는 실제 값으로 교체한다.
 
 ```sh
 python3 infrastructure/eks/scripts/restore_mysql.py \
@@ -79,7 +98,7 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
   2026-01-23 abababab-3333-4444-5555-aaaaaaaaaaaa:94
 ```
 
-[복구 도구](../scripts/restore_mysql.py)는 `core`, `catalog`, `ops` 중 하나를 새 `restore-*` Pod와 50Gi PVC에 복원한다. 다운로드용 임시 디스크도 확보한다. [복원 코드](../../gitops/reliability/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 [stopAfter](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)까지 재생한다. 대상 GTID 포함, 다음 번호 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
+[복구 도구](../scripts/restore_mysql.py)는 `core`, `catalog`, `ops` 중 하나를 새 `restore-*` Pod와 50Gi PVC에 복원한다. 다운로드용 임시 디스크도 확보한다. [복원 코드](../../gitops/reliability/overlays/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 [stopAfter](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)까지 재생한다. 대상 GTID 포함, 다음 번호 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
 
 운영 Service와 PVC는 변경하지 않는다. 복구 후 업무 데이터, DB 간 정합성, 애플리케이션 계정 권한을 확인한다. 전체 덤프의 사용자 계정은 자동 복원하지 않는다. 복원본으로 연결을 바꾸면 복구 시점 이후의 정상 변경이 서비스에서 사라질 수 있다. 전체 전환은 이후 데이터를 대조하고 보존 방법을 정한 뒤 관리자가 별도로 결정한다.
 
@@ -131,7 +150,7 @@ read -r plan
 "${request[@]}" --apply "$plan"
 ```
 
-[MySQL Shell 작업](../../gitops/reliability/eks/selective_restore.py)은 기존 백업 이미지와 TLS를 사용한다. 복원본은 해당 복구용 Secret으로 조회하고 운영 DB에는 기존 업무 계정으로 접속한다. 일회성 Pod는 PVC를 연결하지 않으며 실패 시 자동 재시도하지 않는다.
+[MySQL Shell 작업](../scripts/selective_restore.py)은 기존 백업 이미지와 TLS를 사용한다. 복원본은 해당 복구용 Secret으로 조회하고 운영 DB에는 기존 업무 계정으로 접속한다. 일회성 Pod는 PVC를 연결하지 않으며 실패 시 자동 재시도하지 않는다.
 
 | 검사 시점 | 동작 |
 | --- | --- |

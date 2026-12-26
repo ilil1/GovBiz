@@ -1,7 +1,12 @@
 """EKS-only boundaries for Core quality gates and MySQL recovery."""
+from copy import deepcopy
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,38 +16,218 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import bootstrap
 import restore_mysql
+from infrastructure.gitops.scripts.release.app_manifests import build
 
 ACCOUNT = "123456789012"
 STOP = "abababab-3333-4444-5555-aaaaaaaaaaaa:94"
+ARCHIVE = ROOT / "infrastructure/gitops/reliability/overlays/eks"
 
 
-class EksReliability(unittest.TestCase):
+class ArchiveTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rendered = build(ARCHIVE)
+
     def test_archive_isolation_and_rotation(self):
-        objects = list(bootstrap.archive_objects(ACCOUNT))
+        objects = self.rendered
+        self.assertEqual(len(objects), 9)
+        self.assertEqual({o["metadata"]["namespace"] for o in objects}, {"govbiz-msa"})
+        self.assertEqual({o["metadata"]["name"] for o in objects if o["kind"] == "ServiceAccount"},
+                         {"mysql-archive", "mysql-restore"})
+        script, = (o for o in objects if o["kind"] == "ConfigMap")
+        self.assertTrue(script["immutable"])
+        self.assertEqual(script["data"], {"mysql.py": (ARCHIVE / "mysql.py").read_text()})
+        self.assertEqual(script["metadata"]["annotations"]["argocd.argoproj.io/compare-options"], "IgnoreExtraneous")
+        claims = {o["metadata"]["name"]: o for o in objects if o["kind"] == "PersistentVolumeClaim"}
         crons = {o["metadata"]["name"]: o["spec"] for o in objects if o["kind"] == "CronJob"}
         self.assertEqual(len(crons), 3)
-        for service in ("core", "catalog", "ops"):
+        for service, minute in (("core", 0), ("catalog", 3), ("ops", 6)):
             name = service + "-mysql-archive"
+            self.assertEqual(claims[name]["spec"], {"storageClassName": "govbiz-ebs-gp3",
+                             "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "50Gi"}}})
+            self.assertEqual(claims[name]["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
+                             "Prune=false,Delete=false")
             spec = crons[name]
+            self.assertEqual(spec["schedule"], f"{minute}-59/10 * * * *")
+            self.assertEqual(spec["timeZone"], "Etc/UTC")
             self.assertEqual(spec["concurrencyPolicy"], "Forbid")
             pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+            self.assertEqual(pod["serviceAccountName"], "mysql-archive")
+            self.assertFalse(pod["automountServiceAccountToken"])
             dump, = pod["initContainers"]
             upload, = pod["containers"]
             self.assertNotIn("MYSQL_ROOT_PASSWORD", str(upload))
             self.assertNotIn("--delete", str(upload))
-            self.assertIn("/mysql/" + service, str(upload))
+            self.check_upload(upload, service)
             env = {item["name"]: item for item in dump["env"]}
-            self.assertEqual(env["MYSQL_ROOT_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"], service + "-mysql-runtime")
+            self.assertEqual(env["MYSQL_ROOT_PASSWORD"]["valueFrom"]["secretKeyRef"],
+                             {"name": service + "-mysql-runtime", "key": "MYSQL_ROOT_PASSWORD"})
             self.assertEqual(env["MYSQL_HOST"]["value"], service + "-mysql")
-            self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
+            self.assertEqual(env["SCHEMA"]["value"], "govbiz_" + service)
+            volumes = {v["name"]: v for v in pod["volumes"]}
+            self.assertEqual(volumes["archive"]["persistentVolumeClaim"]["claimName"], name)
+            self.assertEqual(volumes["scripts"]["configMap"]["name"], script["metadata"]["name"])
             for environment in ("local", "eks"):
                 path = ROOT / "infrastructure/gitops/charts/govbiz-mysql/environments" / environment
                 args = yaml.safe_load((path / (service + "-mysql/values.yaml")).read_text())["container"]["args"]
                 self.assertEqual("--gtid-mode=ON" in args, environment == "eks")
 
+    def check_upload(self, upload, service):
+        # Run the rendered shell against a disposable archive and a local AWS CLI stub.
+        with tempfile.TemporaryDirectory() as tmp:
+            day = Path(tmp) / "2026-01-23"
+            (day / "full").mkdir(parents=True)
+            (day / "full/@.done.json").touch()
+            cli = Path(tmp) / "aws"
+            cli.write_text("""#!/bin/sh
+if [ "$1 $2" = "sts get-caller-identity" ]; then
+  test -n "$ACCOUNT" || exit 1
+  echo "$ACCOUNT"
+else
+  echo "$@"
+fi
+""")
+            cli.chmod(0o755)
+            env = {x["name"]: x["value"] for x in upload["env"]}
+            env["PATH"] = tmp + os.pathsep + "/usr/bin:/bin"
+            args = [*upload["command"], upload["args"][0].replace("/archive/", tmp + "/")]
+            for value in ("", "invalid"):
+                run = subprocess.run(args, env=dict(env, ACCOUNT=value), capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, "")
+                self.assertFalse((day / "uploaded").exists())
+            sync, marker = subprocess.check_output(args, env=dict(env, ACCOUNT=ACCOUNT), text=True).splitlines()
+            dest = f"s3://govbiz-eks-mysql-{ACCOUNT}-ap-southeast-2/mysql/{service}/2026-01-23"
+            self.assertIn(f"s3 sync {day} {dest} --exclude uploaded --sse AES256", sync)
+            self.assertIn(f"s3 cp {day}/uploaded {dest}/uploaded --sse AES256", marker)
+
+    def test_script_change_repoints_all_crons_without_renaming_pvcs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "reliability"
+            shutil.copytree(ARCHIVE.parents[1], root)
+            overlay = root / "overlays/eks"
+            before = self.rendered
+            with (overlay / "mysql.py").open("a") as stream:
+                stream.write("\n# new archive version\n")
+            after = build(overlay)
+
+            def script_name(rows):
+                return next(o["metadata"]["name"] for o in rows if o["kind"] == "ConfigMap")
+
+            self.assertNotEqual(script_name(before), script_name(after))
+            self.assertEqual([r for r in before if r["kind"] == "PersistentVolumeClaim"],
+                             [r for r in after if r["kind"] == "PersistentVolumeClaim"])
+            for cron in (r for r in after if r["kind"] == "CronJob"):
+                volumes = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["volumes"]
+                self.assertIn({"name": "scripts", "configMap": {"name": script_name(after)}}, volumes)
+
+    def test_registration_rejects_conflicting_ownership_and_storage_before_publication(self):
+        for kind in ("CronJob", "ServiceAccount", "ConfigMap", "PersistentVolumeClaim"):
+            row = next(r for r in self.rendered if r["kind"] == kind)
+            for owner in (None, "someone-else", "other-app", "deleting", "ours"):
+                if owner == "ours" and kind != "PersistentVolumeClaim":
+                    continue
+                live = deepcopy(row)
+                if owner == "other-app":
+                    live["metadata"]["annotations"] = {"argocd.argoproj.io/tracking-id": "other:whatever"}
+                elif owner is not None:
+                    live["metadata"]["labels"] = {"govbiz.io/bootstrap": owner}
+                if owner == "deleting":
+                    live["metadata"].update(deletionTimestamp="today", labels={"govbiz.io/bootstrap": "ours"})
+                if owner == "ours":
+                    live["spec"]["storageClassName"] = "other"
+
+                def get(*args):
+                    return json.dumps(live) if kind.lower() + "/" + row["metadata"]["name"] in args else ""
+
+                with (self.subTest(kind=kind, owner=owner), patch.object(bootstrap, "kube", side_effect=get),
+                      patch.object(bootstrap.gitops, "build", return_value=self.rendered),
+                      patch.object(bootstrap, "registration_state", return_value=None),
+                      patch.object(bootstrap, "check_source"), patch.object(bootstrap, "publish_eks_source") as publish,
+                      patch.object(bootstrap, "create_registrations") as register, self.assertRaises(ValueError)):
+                    bootstrap.sync_archive("ours", "sha")
+                publish.assert_not_called()
+                register.assert_not_called()
+
+    def test_archive_registration_handles_initial_install_same_owner_and_retry(self):
+        resources = self.rendered
+        for states in ([None, None], ["registered", None], ["registered", "registered"]):
+            synced = False
+
+            def get(*args):
+                self.assertEqual(args[2], "get")
+                item = deepcopy(next(r for r in resources if r["kind"].lower() + "/" + r["metadata"]["name"] == args[3]))
+                meta = item["metadata"]
+                if synced or states[1]:
+                    group = "batch" if item["kind"] == "CronJob" else ""
+                    meta["annotations"] = {"argocd.argoproj.io/tracking-id":
+                        f'govbiz-mysql-backup:{group}/{item["kind"]}:govbiz-msa/{meta["name"]}'}
+                elif states[0] and item["kind"] != "ConfigMap":
+                    meta["labels"] = {"govbiz.io/bootstrap": "ours"}
+                else:
+                    return ""
+                return json.dumps(item)
+
+            def ready(rows, revision):
+                nonlocal synced
+                self.assertEqual(revision, "approved")
+                self.assertEqual(rows, bootstrap.registration_names(["govbiz-mysql-backup"]))
+                synced = True
+                return True
+
+            with (self.subTest(states=states), patch.object(bootstrap, "registration_state", side_effect=states),
+                  patch.object(bootstrap, "kube", side_effect=get), patch.object(bootstrap, "check_source"),
+                  patch.object(bootstrap, "publish_eks_source", return_value="approved") as publish,
+                  patch.object(bootstrap, "create_registrations") as register, patch.object(bootstrap, "ready", ready)):
+                bootstrap.sync_archive("ours", "sha")
+                self.assertTrue(synced)
+                self.assertEqual(publish.call_args.args[-2:], ("deploy/eks/mysql-backup", "infrastructure/gitops/reliability"))
+                if states[1]:
+                    register.assert_not_called()
+                else:
+                    register.assert_called_once_with("mysql-backup", bootstrap.registration_names(["govbiz-mysql-backup"]), "ours")
+
+    def test_restore_stops_before_allocating_storage_if_script_is_missing_or_changed(self):
+        script = deepcopy(next(row for row in self.rendered if row["kind"] == "ConfigMap"))
+        name = script["metadata"]["name"]
+        script["metadata"]["annotations"]["argocd.argoproj.io/tracking-id"] = (
+            f"govbiz-mysql-backup:/ConfigMap:govbiz-msa/{name}")
+        unowned = json.dumps(next(row for row in self.rendered if row["kind"] == "ConfigMap"))
+        script["data"]["mysql.py"] = "changed"
+        args = ["restore_mysql.py", ACCOUNT, "core", "2026-01-23", STOP]
+        for response in ("", unowned, json.dumps(script)):
+            with (self.subTest(missing=not response, unowned=response == unowned), patch.object(sys, "argv", args),
+                  patch.object(bootstrap.gitops, "build", return_value=self.rendered),
+                  patch.object(restore_mysql, "configure_cluster"),
+                  patch.object(bootstrap, "kube", side_effect=[response]) as kube,
+                  self.assertRaisesRegex(ValueError, "script|ConfigMap|configmap")):
+                restore_mysql.main()
+            self.assertEqual(kube.call_count, 1)
+            self.assertEqual(kube.call_args.args[:4], ("-n", "govbiz-msa", "get", "configmap/" + name))
+
+
+class EksReliability(unittest.TestCase):
+    def test_archive_requires_the_same_account_and_separate_upload_and_restore_roles(self):
+        def identity(service):
+            return json.dumps({"association": {"namespace": "govbiz-msa", "serviceAccount": service,
+                               "roleArn": f"arn:aws:iam::{ACCOUNT}:role/govbiz-eks-{service}"}})
+        for role in (identity("mysql-archive"), identity("mysql-restore"),
+                     identity("mysql-archive").replace(ACCOUNT, "999999999999")):
+            with (self.subTest(role=role), patch.object(bootstrap, "kube", return_value=""),
+                  patch.object(bootstrap, "command", side_effect=[
+                      "", '{"addon":{"status":"ACTIVE"}}', '{"associations":[{"associationId":"upload"}]}',
+                      role, '{"associations":[{"associationId":"download"}]}', identity("mysql-restore")
+                  ])):
+                if role == identity("mysql-archive"):
+                    bootstrap.check_reliability_prerequisites(ACCOUNT)
+                else:
+                    with self.assertRaises(ValueError):
+                        bootstrap.check_reliability_prerequisites(ACCOUNT)
+
     def test_restore_never_writes_a_live_claim_or_service(self):
         name = "restore-abcdef000123"
-        rows = list(restore_mysql.resources(ACCOUNT, "core", "2026-01-23", STOP, name))
+        archive = build(ARCHIVE)
+        rows = list(restore_mysql.resources(ACCOUNT, "core", "2026-01-23", STOP, name, archive))
         self.assertEqual([r["kind"] for r in rows], ["Secret", "PersistentVolumeClaim", "Service", "Pod", "Job"])
         self.assertTrue(all(r["metadata"]["name"] == name for r in rows))
         service, db, job = rows[2:]
@@ -50,17 +235,24 @@ class EksReliability(unittest.TestCase):
         self.assertEqual(db["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
         pod = job["spec"]["template"]["spec"]
         self.assertEqual(pod["serviceAccountName"], "mysql-restore")
+        self.assertNotIn("core-mysql-archive", str(job))
+        self.assertIn(f"s3://govbiz-eks-mysql-{ACCOUNT}-ap-southeast-2/mysql/core", str(pod["initContainers"]))
+        self.assertNotIn("sts get-caller-identity", str(job))
+        self.assertEqual(pod["volumes"][0], {"name": "archive", "emptyDir": {"sizeLimit": "50Gi"}})
         self.assertNotIn("core-mysql-runtime", str(job))
         env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
         self.assertEqual((env["MYSQL_HOST"], env["STOP_AFTER"]), (name, STOP))
         for invalid, target in [(STOP, "core-mysql"), ("", name), ("latest", name)]:
             with self.assertRaises(ValueError):
-                list(restore_mysql.resources(ACCOUNT, "core", "2026-01-23", invalid, target))
+                list(restore_mysql.resources(ACCOUNT, "core", "2026-01-23", invalid, target, archive))
 
     def test_missing_reader_blocks_install_before_cluster_changes(self):
         with (patch.object(bootstrap, "kube", return_value=""),
               patch.object(bootstrap, "command", side_effect=[
-                  "", '{"addon":{"status":"ACTIVE"}}', '{"associations":[{}]}', '{"associations":[]}'
+                  "", '{"addon":{"status":"ACTIVE"}}', '{"associations":[{"associationId":"upload"}]}',
+                  json.dumps({"association": {"namespace": "govbiz-msa", "serviceAccount": "mysql-archive",
+                              "roleArn": f"arn:aws:iam::{ACCOUNT}:role/govbiz-eks-mysql-archive"}}),
+                  '{"associations":[]}'
               ]), self.assertRaisesRegex(ValueError, "mysql-restore")):
             bootstrap.check_reliability_prerequisites(ACCOUNT)
 

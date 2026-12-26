@@ -148,9 +148,11 @@ class BootstrapTests(unittest.TestCase):
             merge(obj, update)
 
         stages = {**self.rows, **{n: fresh.registration_names([app]) for n, app in fresh.gitops.APPS.items()}, "foundation": fresh.registration_names([fresh.FOUNDATION_APP]),
+                  "mysql-backup": fresh.registration_names(["govbiz-mysql-backup"]),
                   "release-rbac": fresh.registration_names(["govbiz-eks-release"]), "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
         for stage, folder in (("platform", "platform"), ("gateway", "gateway"), *((n, "services/" + n) for n in fresh.gitops.ORDER),
-                              ("foundation", "foundation"), ("release-rbac", "release-rbac"), ("autoscaler", "platform/cluster-autoscaler")):
+                              ("foundation", "foundation"), ("release-rbac", "release-rbac"), ("mysql-backup", "mysql-backup"),
+                              ("autoscaler", "platform/cluster-autoscaler")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
                 fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
@@ -551,7 +553,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "check_reliability_prerequisites") as prerequisites,
             patch.object(fresh, "install_rollouts") as rollouts,
-            patch.object(fresh, "install_prometheus") as prometheus, patch.object(fresh, "install_archive") as backup,
+            patch.object(fresh, "install_prometheus") as prometheus, patch.object(fresh, "sync_archive") as backup,
             patch.object(fresh, "install_autoscaler") as autoscaler, patch.object(fresh, "install_grafana") as grafana,
             patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
@@ -567,7 +569,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(argo.call_args_list, [call(install.call_args.args[1])] * 3)
         self.assertEqual(prerequisites.call_args_list, [call(account)] * 2)
         rollouts.assert_called_once_with(install.call_args.args[1], sha)
-        self.assertEqual(backup.call_count, 2)
+        self.assertEqual(backup.call_args_list, [call(install.call_args.args[1], sha)] * 2)
         prometheus.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(grafana.call_args_list, [call(install.call_args.args[1], sha)] * 2)
         self.assertEqual(plan.call_args_list, [call(self.inputs)] * 3)

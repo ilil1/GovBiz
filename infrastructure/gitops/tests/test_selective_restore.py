@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import recover_programs
 import restore_mysql
-from infrastructure.gitops.reliability.eks import selective_restore as recovery
+import selective_restore as recovery
+from infrastructure.gitops.scripts.release.app_manifests import build
 
 
 NAME = "restore-abcdef000123"
@@ -21,9 +22,11 @@ KEYS = ["BIZINFO:P-1", "MSIT:P-1"]
 
 
 class SelectiveRestore(unittest.TestCase):
-    def setUp(self):
-        self.job = list(restore_mysql.resources("123456789012", "core", "2026-01-23", STOP, NAME))[-1]
-        self.job["status"] = {"succeeded": 1}
+    @classmethod
+    def setUpClass(cls):
+        archive = build(ROOT / "infrastructure/gitops/reliability/overlays/eks")
+        cls.job = list(restore_mysql.resources("123456789012", "core", "2026-01-23", STOP, NAME, archive))[-1]
+        cls.job["status"] = {"succeeded": 1}
 
     def test_explicit_canonical_keys_only(self):
         self.assertEqual(recovery.keys(KEYS), [("BIZINFO", "P-1"), ("MSIT", "P-1")])

@@ -1,6 +1,7 @@
 """List or preview missing notices on Sydney EKS. Only --program with --apply PLAN permits inserts."""
 import argparse
 import json
+from pathlib import Path
 import re
 import secrets
 import sys
@@ -10,7 +11,7 @@ import yaml
 
 import bootstrap as b
 import restore_mysql
-from infrastructure.gitops.reliability.eks import selective_restore
+import selective_restore
 
 
 def recovery_pod(service, name, job, selection, approval, list_after=None):
@@ -32,10 +33,11 @@ def recovery_pod(service, name, job, selection, approval, list_after=None):
         raise ValueError("Restore instance, service or GTID mismatch")
 
     # Use the trusted local archive image and security settings, never a command from the Job.
-    template = yaml.safe_load((b.RELIABILITY / "backup.yaml").read_text())["spec"]["jobTemplate"]["spec"]["template"]
+    cron = yaml.safe_load((b.ROOT / "infrastructure/gitops/reliability/base/cronjob.yaml").read_text())
+    template = cron["spec"]["jobTemplate"]["spec"]["template"]
     archive = template["spec"]
     shell, = archive["initContainers"]
-    worker = (b.RELIABILITY / "selective_restore.py").read_text()
+    worker = Path(selective_restore.__file__).read_text()
     host = service + "-mysql"
     shell["name"] = "recover-programs"
     shell.pop("volumeMounts")

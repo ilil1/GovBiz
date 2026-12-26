@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Real MySQL 8.4 source and empty restore target. No host ports or AWS credentials.
 set -euo pipefail
-cd "$(dirname "$0")/../reliability/eks"
-test -f selective_restore.py
+cd "$(dirname "$0")/.."
+worker="$PWD/../eks/scripts/selective_restore.py"
+test -f "$worker"
 id="govbiz-drill-$(openssl rand -hex 8)"
 export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
 docker network create --internal "$id" >/dev/null
 trap 'docker rm -f "$id-source" "$id-target" >/dev/null; docker volume rm "$id"; docker network rm "$id"' EXIT
 docker volume create "$id" >/dev/null
-shell_image=$(awk '/image: mysql:/{print $2}' backup.yaml)
-server_image=mysql:8.4@$(awk '/digest:/{print $2}' ../../charts/govbiz-mysql/environments/eks/core-mysql/values.yaml)
+shell_image=$(awk '/image: mysql:/{print $2}' reliability/base/cronjob.yaml)
+server_image=mysql:8.4@$(awk '/digest:/{print $2}' charts/govbiz-mysql/environments/eks/core-mysql/values.yaml)
 docker run --rm --network none -v "$id:/archive" --entrypoint chown "$shell_image" 999:999 /archive
 for role in source target; do
   docker run -d --name "$id-$role" --network "$id" -e MYSQL_ROOT_PASSWORD "$server_image" \
@@ -24,14 +25,14 @@ for role in source target; do
 done
 run_shell() {
   printf '%s\n' "$MYSQL_ROOT_PASSWORD" | docker run --rm -i --network "$id" -v "$id:/archive" \
-    -v "$PWD/mysql.py:/scripts/mysql.py:ro" -e SCHEMA=govbiz_core -e ARCHIVE_DATE="$(date -u +%F)" -e STOP_AFTER \
+    -v "$PWD/reliability/overlays/eks/mysql.py:/scripts/mysql.py:ro" -e SCHEMA=govbiz_core -e ARCHIVE_DATE="$(date -u +%F)" -e STOP_AFTER \
     --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED -uroot -h "$id-$1" --passwords-from-stdin --py -f /scripts/mysql.py
 }
 unset STOP_AFTER LIST_AFTER_ID
 export MYSQL_PASSWORD="$(openssl rand -hex 24)"
 for service in core catalog; do
   schema="govbiz_$service"
-  migrations="../../../../backend/$service-service/src/main/resources/db/migration"
+  migrations="../../backend/$service-service/src/main/resources/db/migration"
   # Use the real Flyway schemas, in version order, on the disposable server.
   ddl=$(python3 - "$migrations" <<'PY'
 from pathlib import Path
@@ -83,7 +84,7 @@ test "$(sql target 'SELECT GROUP_CONCAT(id ORDER BY id) FROM govbiz_core.items')
 # "target" is the isolated PITR copy. Only "source" receives selected rows.
 recover() {
   printf '%s\n' "$MYSQL_ROOT_PASSWORD" | docker run --rm -i --network "$id" \
-    -v "$PWD/selective_restore.py:/scripts/selective_restore.py:ro" -e STOP_AFTER -e SCHEMA="govbiz_$1" \
+    -v "$worker:/scripts/selective_restore.py:ro" -e STOP_AFTER -e SCHEMA="govbiz_$1" \
     -e TARGET_HOST="$id-source" -e MYSQL_PASSWORD -e LIST_AFTER_ID -e PROGRAM_KEYS="$2" -e APPLY_PLAN="${3:-}" \
     --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED \
     -uroot -h "$id-target" --passwords-from-stdin --py -f /scripts/selective_restore.py

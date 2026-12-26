@@ -19,6 +19,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `d
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 단일 워크플로로 플랫폼과 업무 배포 설정을 함께 발행합니다.
 DB·외부 솔루션 9개와 API Gateway를 병렬 등록합니다. 10개가 모두 정상 동기화되면 최초 태그 5개를 검증하고 인프라 상태를 재확인한 뒤 [서비스별 Application](../../gitops/argocd/applications/eks/services/) 중 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 서비스가 모두 정상화되면 평가 실행기를 등록합니다.
+평가 실행기 준비 후 [MySQL 백업 전용 Application](../../gitops/argocd/applications/eks/mysql-backup/)이 `deploy/eks/mysql-backup`의 [EKS Overlay](../../gitops/reliability/overlays/eks/)를 동기화합니다. 백업은 웹 전환용 15개 Application과 별도로 관리합니다.
 제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과

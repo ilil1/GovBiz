@@ -18,7 +18,8 @@ from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, ident
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import (
-    DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
+    ARCHIVE_BRANCH, ARCHIVE_PATH, DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH,
+    RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
     ROLLOUTS_BRANCH, ROLLOUTS_PATH,
     GRAFANA_BRANCH, GRAFANA_PATH, PROMETHEUS_BRANCH, PROMETHEUS_PATH, publish_eks_source, verify_profiles,
 )
@@ -26,6 +27,8 @@ from infrastructure.gitops.scripts.release.platform_release import (
 ROOT = gitops.ROOT
 FOUNDATION = ROOT / FOUNDATION_PATH
 FOUNDATION_APP = "govbiz-eks-foundation"
+ARCHIVE_APP = "govbiz-mysql-backup"
+ARCHIVE = ROOT / ARCHIVE_PATH / "overlays/eks"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
@@ -173,7 +176,8 @@ def create_once(row, installation):
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
 REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", **{n: "services/" + n for n in gitops.ORDER},
                       "autoscaler": "platform/cluster-autoscaler", "grafana": "platform/grafana",
-                      "rollouts": "platform/argo-rollouts", "prometheus": "platform/prometheus"}
+                      "rollouts": "platform/argo-rollouts", "prometheus": "platform/prometheus",
+                      "mysql-backup": "mysql-backup"}
 
 
 def registration_state(row, installation):
@@ -247,7 +251,7 @@ def ready(rows, revision=None, *, pending_claims=False):
         if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
         if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
-                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler",
+                or name in gitops.APPS.values() or name in (ARCHIVE_APP, "govbiz-api-gateway", "govbiz-cluster-autoscaler",
                                                             "govbiz-argo-rollouts", "govbiz-grafana",
                                                             "govbiz-prometheus")) and phase != "Succeeded":
             return False
@@ -402,14 +406,20 @@ def sync_release_rbac(installation, sha):
 def check_foundation(claims, installation, *, registered, required=False):
     namespaces = list(yaml.safe_load_all((FOUNDATION / "namespaces.yaml").read_text()))
     storage = yaml.safe_load((FOUNDATION / "storage-class.yaml").read_text())
-    for row in [*namespaces, storage, *claims]:
+    check_managed_resources([*namespaces, storage, *claims], FOUNDATION_APP, installation,
+                            registered=registered, required=required)
+
+
+def check_managed_resources(rows, application, installation, *, registered, required=False):
+    """Only accept objects from this installation or the registered Application."""
+    for row in rows:
         meta = row["metadata"]
         ns = ["-n", meta["namespace"]] if "namespace" in meta else []
         resource = row["kind"].lower() + "/" + meta["name"]
         raw = kube(*ns, "get", resource, "--ignore-not-found", "-o", "json")
         if not raw:
             if required:
-                raise ValueError("Missing foundation resource: " + resource)
+                raise ValueError(f"Missing {application} resource: " + resource)
             continue
         live = json.loads(raw)
         current = live["metadata"]
@@ -419,12 +429,14 @@ def check_foundation(claims, installation, *, registered, required=False):
         # Cluster-scoped tracking IDs may use the Application destination namespace.
         scopes = [meta["namespace"]] if ns else ["", MSA]
         managed = registered and tracking in {
-            f"{FOUNDATION_APP}:{group}/{row['kind']}:{scope}/{meta['name']}" for scope in scopes
+            f"{application}:{group}/{row['kind']}:{scope}/{meta['name']}" for scope in scopes
         }
         if (current.get("deletionTimestamp") or owner not in (None, installation)
                 or (tracking and not managed) or (owner != installation and not managed)
                 or (required and not managed)):
-            raise ValueError("Unmanaged or deleting foundation resource: " + resource)
+            raise ValueError(f"Unmanaged or deleting {application} resource: " + resource)
+        if row["kind"] == "ConfigMap" and (not live.get("immutable") or live.get("data") != row["data"]):
+            raise ValueError("Conflicting backup script: " + resource)
         if row["kind"] == "StorageClass":
             if any(live.get(key) != row[key] for key in (
                 "provisioner", "parameters", "reclaimPolicy", "volumeBindingMode", "allowVolumeExpansion"
@@ -434,7 +446,7 @@ def check_foundation(claims, installation, *, registered, required=False):
             spec = live["spec"]
             size = spec["resources"]["requests"]["storage"]
             desired = row["spec"]["resources"]["requests"]["storage"]
-            if size != desired and (required or not re.fullmatch(r"[0-9]+Gi", size)
+            if size != desired and (required or application == ARCHIVE_APP or not re.fullmatch(r"[0-9]+Gi", size)
                                     or not re.fullmatch(r"[0-9]+Gi", desired)
                                     or int(size[:-2]) >= int(desired[:-2])):
                 raise ValueError("Unexpected PVC capacity: " + resource)
@@ -525,41 +537,6 @@ def register_services(installation, revision):
     wait_for(lambda: synced(gitops.RUNNER), "Check Argo CD " + gitops.APPS[gitops.RUNNER], timeout=7200)
 
 
-RELIABILITY = ROOT / "infrastructure/gitops/reliability/eks"
-
-
-def archive_objects(account):
-    if not re.fullmatch(r"[0-9]{12}", account):
-        raise ValueError("Invalid archive account")
-    script = (RELIABILITY / "mysql.py").read_text()
-    key = "mysql-archive-" + hashlib.sha256(script.encode()).hexdigest()[:12]
-    for name in ("mysql-archive", "mysql-restore"):
-        yield {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": name, "namespace": MSA}}
-    yield {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": key, "namespace": MSA},
-           "immutable": True, "data": {"mysql.py": script}}
-    for offset, service in enumerate(("core", "catalog", "ops")):
-        host = service + "-mysql"
-        name = host + "-archive"
-        meta = {"name": name, "namespace": MSA}
-        yield {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": dict(meta),
-               "spec": {"storageClassName": "govbiz-ebs-gp3", "accessModes": ["ReadWriteOnce"],
-                        "resources": {"requests": {"storage": "50Gi"}}}}
-        cron = yaml.safe_load((RELIABILITY / "backup.yaml").read_text())
-        cron["metadata"] = meta
-        cron["spec"]["schedule"] = f"{offset * 3}-59/10 * * * *"
-        pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        volumes = {item["name"]: item for item in pod["volumes"]}
-        volumes["archive"]["persistentVolumeClaim"]["claimName"] = name
-        volumes["scripts"]["configMap"]["name"] = key
-        env = {e["name"]: e for e in pod["initContainers"][0]["env"]}
-        env["SCHEMA"]["value"] = "govbiz_" + service
-        env["MYSQL_HOST"]["value"] = host
-        env["MYSQL_ROOT_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] = host + "-runtime"
-        dest = next(e for e in pod["containers"][0]["env"] if e["name"] == "DEST")
-        dest["value"] = f"s3://govbiz-eks-mysql-{account}-ap-southeast-2/mysql/{service}"
-        yield cron
-
-
 def check_reliability_prerequisites(account):
     for service in gitops.CANARY_SERVICES:
         if kube("-n", MSA, "get", "deployment/" + service, "--ignore-not-found", "-o", "name"):
@@ -575,8 +552,14 @@ def check_reliability_prerequisites(account):
     for service in ("mysql-archive", "mysql-restore"):
         associations = json.loads(command("aws", "eks", "list-pod-identity-associations", *cluster,
                                           "--namespace", MSA, "--service-account", service, "--output", "json"))
-        if not associations["associations"]:
-            raise ValueError("Install the Pod Identity for " + service)
+        links = associations["associations"]
+        if len(links) != 1:
+            raise ValueError("Expected one Pod Identity for " + service)
+        link = json.loads(command("aws", "eks", "describe-pod-identity-association", *cluster,
+                                  "--association-id", links[0]["associationId"], "--output", "json"))["association"]
+        if (link["namespace"] != MSA or link["serviceAccount"] != service or link.get("targetRoleArn")
+                or link["roleArn"] != f"arn:aws:iam::{account}:role/govbiz-eks-{service}"):
+            raise ValueError("Unexpected Pod Identity for " + service)
 
 
 ROLLOUTS_CRDS = tuple("crd/" + name + ".argoproj.io" for name in (
@@ -639,13 +622,20 @@ def install_prometheus(installation, sha):
     wait_for(lambda: ready(rows, [version, revision]), "Check Prometheus chart and discovery sync")
 
 
-def install_archive(installation, account):
-    for row in archive_objects(account):
-        if row["kind"] == "CronJob" and not needs_creation(row, installation):
-            row["metadata"]["labels"] = {"govbiz.io/bootstrap": installation}
-            kube("-n", MSA, "apply", "--server-side", "-f", "-", data=json.dumps(row))
-        else:
-            create_once(row, installation)
+def sync_archive(installation, sha):
+    rows = registration_names([ARCHIVE_APP])
+    states = [registration_state(row, installation) for row in rows]
+    # Render only to identify the live objects, including the content-addressed script.
+    resources = gitops.build(ARCHIVE)
+    check_managed_resources(resources, ARCHIVE_APP, installation, registered=states[1] is not None)
+    check_source(sha)
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha), ARCHIVE_BRANCH, ARCHIVE_PATH)
+    if states != ["registered", "registered"]:
+        create_registrations("mysql-backup", rows, installation)
+    # WaitForFirstConsumer can leave the last PVC Pending until its first scheduled Job.
+    wait_for(lambda: ready(rows, revision), "Check MySQL backup sync and first PVC bindings",
+             timeout=gitops.PLATFORM_SYNC_TIMEOUT)
+    check_managed_resources(resources, ARCHIVE_APP, installation, registered=True, required=True)
 
 
 def installation_id(config):
@@ -749,7 +739,7 @@ def provision(config, account):
             install_rollouts(installation, sha)
             install_grafana(installation, sha)
             install_prometheus(installation, sha)
-        install_archive(installation, account)
+        sync_archive(installation, sha)
         install_autoscaler(installation, sha, account)
         if not installed:
             install_grafana(installation, sha)

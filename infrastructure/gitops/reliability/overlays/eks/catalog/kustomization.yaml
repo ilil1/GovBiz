@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../base
+namePrefix: catalog-
+patches:
+  - patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: mysql-archive
+      spec:
+        schedule: "3-59/10 * * * *"
+        jobTemplate:
+          spec:
+            template:
+              spec:
+                initContainers:
+                  - name: dump
+                    env:
+                      - {name: MYSQL_HOST, value: catalog-mysql}
+                      - {name: SCHEMA, value: govbiz_catalog}
+                      - name: MYSQL_ROOT_PASSWORD
+                        valueFrom:
+                          secretKeyRef: {name: catalog-mysql-runtime, key: MYSQL_ROOT_PASSWORD}
+                containers:
+                  - name: upload
+                    env:
+                      - {name: SERVICE, value: catalog}

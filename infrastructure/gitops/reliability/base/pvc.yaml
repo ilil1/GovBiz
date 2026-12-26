@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-archive
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  storageClassName: govbiz-ebs-gp3
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 50Gi

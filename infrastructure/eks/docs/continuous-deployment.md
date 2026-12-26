@@ -132,7 +132,7 @@ flowchart LR
 재사용을 입증하지 못하면 병합 시 전체 검사를 실행한다. 이후 배포 시점에 검증 기록이 바뀌거나 누락되면 배포를 차단한다.
 PR 이벤트 자체는 배포를 시작할 수 없다. 배포 기록·이미지·태그·자동 복구는 계속 최종 `main` SHA를 기준으로 처리한다.
 
-`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
+`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [MySQL 백업 설정](reliability.md#mysql-정기-백업의-gitops-관리), [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
 
 | EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
 | --- | --- | --- |

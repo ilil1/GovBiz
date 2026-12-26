@@ -17,6 +17,11 @@ REQUIRED = (
     *(f"cluster/eks/{file}" for file in ("Kustomization", "namespaces.yaml", "storage-class.yaml", "claims.yaml")),
     *(f"argocd/{kind}/eks/foundation/{file}" for kind in ("applications", "projects")
       for file in ("Kustomization", "govbiz-eks-foundation.yaml")),
+    *(f"argocd/{kind}/eks/mysql-backup/{file}" for kind in ("applications", "projects")
+      for file in ("Kustomization", "govbiz-mysql-backup.yaml")),
+    *(f"reliability/base/{file}" for file in ("kustomization.yaml", "cronjob.yaml", "pvc.yaml")),
+    *(f"reliability/overlays/eks/{file}" for file in ("kustomization.yaml", "mysql.py", "service-accounts.yaml")),
+    *(f"reliability/overlays/eks/{service}/kustomization.yaml" for service in ("core", "catalog", "ops")),
     "argocd/release-rbac/Kustomization",
     "argocd/release-rbac/release-rbac.yaml",
     *(f"argocd/{kind}/eks/release-rbac/{file}" for kind in ("applications", "projects")

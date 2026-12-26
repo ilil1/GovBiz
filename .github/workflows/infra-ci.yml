@@ -264,6 +264,16 @@ jobs:
         run: |
           helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
           python -B tests/eks-grafana.py
+      - name: Check MySQL backup GitOps inputs and isolated restore commands
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch reliability/base/{kustomization,cronjob,pvc}.yaml \
+            reliability/overlays/eks/{kustomization.yaml,service-accounts.yaml,mysql.py} \
+            reliability/overlays/eks/{core,catalog,ops}/kustomization.yaml \
+            ../eks/scripts/{restore_mysql,recover_programs,selective_restore}.py \
+            tests/{test_eks_reliability.py,test_selective_restore.py,eks-mysql.sh} >/dev/null
+          # The registration and workload policy tests render both Kustomizations in unittest discovery.
+          python -B ../eks/scripts/restore_mysql.py --help
       - name: Verify MySQL 8.4 backup, GTID recovery, read-only candidate listing and selective Core and Catalog recovery
         run: |
           python -B ../eks/scripts/recover_programs.py --help
