@@ -42,7 +42,19 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_joint_rollback_lab.py",
             "infrastructure/eks/scripts/rollback_watch.py",
             "infrastructure/gitops/tests/test_eks_rollback_watch.py",
-            "infrastructure/eks/cloudformation/release-stack.yaml",
+            "infrastructure/eks/terraform/release.tf",
+            "infrastructure/eks/terraform/argocd/providers.tf",
+            "infrastructure/eks/terraform/argocd/argocd.tf",
+            "infrastructure/eks/terraform/argocd/.terraform.lock.hcl",
+            "infrastructure/eks/terraform/argocd/tests/argocd.tftest.hcl",
+            "infrastructure/eks/terraform/argocd/tests/render.tf",
+            "infrastructure/eks/terraform/argocd/tests/compare.py",
+            "infrastructure/gitops/argocd/argocd-config.yaml",
+            "infrastructure/eks/terraform/.terraform.lock.hcl",
+            "infrastructure/eks/terraform/tests/sydney.tftest.hcl",
+            "infrastructure/eks/terraform/viewer/api.js.tftpl",
+            "infrastructure/eks/terraform/viewer/langfuse.js.tftpl",
+            "infrastructure/eks/scripts/check_terraform.sh",
             "infrastructure/eks/scripts/release.py",
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
@@ -90,6 +102,17 @@ class InfraToolchainTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn("kubernetes-manifests", affected_jobs([path])["infra-ci.yml"])
 
+    def test_terraform_check_required_without_deployment_credentials(self):
+        steps = self.workflow["jobs"]["kubernetes-manifests"]["steps"]
+        checks = [s for s in steps if "../eks/scripts/check_terraform.sh" in s.get("run", "")]
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0].get("continue-on-error"))
+        self.assertNotIn("if", checks[0])
+        self.assertNotIn("secrets.", checks[0]["run"])
+        guard = next(step for step in steps if step.get("name") == "Verify pinned Helm version")
+        self.assertLess(steps.index(guard), steps.index(checks[0]))
+        subprocess.run(["bash", "-n"], input=checks[0]["run"], text=True, check=True)
+
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
             ("kubernetes-manifests", "tests/observability_placement.py tests/test_{prometheus,grafana,argocd_helm,rollouts_chart,cluster_autoscaler,ai_canary}.py"),
@@ -106,7 +129,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "applications/base/$service/kustomization.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/eks/api-gateway"),
             ("kubernetes-manifests", "applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml"),
-            ("kubernetes-manifests", "../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml"),
+            ("kubernetes-manifests", "../eks/terraform/autoscaler.tf official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml"),
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),
             ("kubernetes-manifests", "argocd/applications/eks/services/$service"),

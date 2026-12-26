@@ -2,7 +2,7 @@
 
 [자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/official-charts/argo-cd/eks/values.yaml)
 
-[EKS 설치 도구](bootstrap.md)가 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
+[EKS용 Terraform](../terraform/argocd/)이 공식 차트 10.9.6으로 Argo CD 3.5.3과 대시보드 서버를 하나의 Helm 릴리스에 설치한다.
 `govbiz-gitops`에는 Argo CD Pod 5개(동기화 엔진 4개와 대시보드 1개)와 Argo Rollouts 컨트롤러 1개가 있다.
 대시보드는 EKS에서 계속 실행하고, 관리자는 허용된 IPv4에서 CloudFront의 HTTPS 주소로 접속한다.
 [개인 kind](../../gitops/docs/local-auto-sync.md#개인-kind에-argo-cd와-대시보드-설치)는 같은 차트에 로컬 설정을 적용하고 루프백 포트 포워딩으로 접속한다.
@@ -92,9 +92,8 @@ DB와 외부 솔루션의 PDB는 해당 제품의 Application에서 확인한다
    비밀값을 명령 인자·Git·로그에 남기지 않는다. Secret이 없는 환경에서는 Argo 경로만 `403`이고 기존 API는 동작한다.
 2. [Gateway 구성](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml)의 Argo CD 동기화를 확인한다. Secret을 나중에 추가하거나 교체하면 Gateway Pod를 순차적으로 재시작해 새 값을 반영한다.
    기존 `/api` 프록시 인증과 Core·Ops 라우팅은 유지한다.
-3. 기존 `govbiz-api-edge` 스택을 [CloudFront 템플릿](../cloudformation/api-cloudfront.yaml)으로 갱신한다.
-   `ArgoAllowedIpv4`에는 CIDR 없는 관리자 IPv4 하나를, `ArgoOriginSecret`에는 Secret과 같은 값을 전달한다.
-   `ArgoOriginSecret`은 `NoEcho` 파라미터다. 기존 ALB 파라미터는 유지한다.
+3. [Terraform](../terraform/README.md)에서 `enable_api_edge = true`를 유지하고 `argo_allowed_ipv4`에 CIDR 없는 관리자 IPv4 하나를 설정한다.
+   `argo_origin_secret`에는 Gateway Secret과 같은 값을 비공개로 전달한다. 값이 저장되는 계획과 상태 파일의 접근을 제한한다.
 4. CloudFront 배포가 완료되면 허용 IP의 HTML·정적 파일·로그인·Application 조회,
    비로그인 API 거절과 비허용 IP 거절을 확인한다. 기존 Vercel API도 확인한다.
 
@@ -120,7 +119,7 @@ kubectl --kubeconfig $targetKube -n govbiz-gitops port-forward --address 127.0.0
 서버 Ready와 HTTPS 응답을 확인하고, 비로그인 Application 조회 및 허용되지 않은 IP의 접속이 거절되는지 검증한다.
 로그인 후 서비스별 Application을 조회한다. 오프라인 렌더링만으로 실제 접속 여부를 확인할 수 없다.
 
-외부 접속을 중지하려면 CloudFront의 `ArgoAllowedIpv4`를 비우고 접근이 차단되는지 확인한다.
+외부 접속을 중지하려면 CloudFront의 `argo_allowed_ipv4`를 비우고 접근이 차단되는지 확인한다.
 `helm uninstall argocd`는 동기화 엔진도 함께 제거하므로 접속 차단에 사용하지 않는다.
 
 공식 근거: [3.5.3 설치 정의](https://github.com/argoproj/argo-cd/blob/v3.5.3/manifests/install.yaml) ·

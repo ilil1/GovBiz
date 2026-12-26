@@ -683,66 +683,6 @@ class EksReleaseTests(unittest.TestCase):
         config = json.loads((ROOT / "frontend/web/vercel.json").read_text())
         self.assertIs(config["git"]["deploymentEnabled"]["main"], False)
 
-    def test_stack_uses_connection_runner_and_scoped_service_role_without_oidc(self):
-        stack = yaml.load(
-            (ROOT / "infrastructure/eks/cloudformation/release-stack.yaml").read_text(),
-            Loader=yaml.BaseLoader,
-        )
-        resources = stack["Resources"]
-        self.assertNotIn("GitHubReleaseRole", resources)
-        self.assertNotIn("ReleaseBucket", resources)
-        self.assertNotIn("GitHubOidcProviderArn", stack["Parameters"])
-        self.assertEqual(stack["Parameters"]["EnableWebhook"]["Default"], "false")
-        project = resources["DeployProject"]["Properties"]
-        self.assertEqual(project["ConcurrentBuildLimit"], "2")
-        self.assertEqual(project["TimeoutInMinutes"], "195")
-        self.assertEqual(project["Environment"]["ComputeType"], "BUILD_GENERAL1_MEDIUM")
-        self.assertEqual(project["Environment"]["PrivilegedMode"], "true")
-        self.assertIn("VpcConfig", project)
-        self.assertEqual(project["Source"]["Type"], "GITHUB")
-        self.assertEqual(
-            project["Source"]["Location"], f"https://github.com/{release.SOURCE}.git"
-        )
-        self.assertEqual(project["Source"]["Auth"]["Type"], "CODECONNECTIONS")
-        self.assertEqual(project["SourceVersion"], "refs/heads/main")
-        self.assertIn("exit 1", project["Source"]["BuildSpec"])
-        conditional = project["Triggers"]["FilterGroups"]
-        self.assertEqual(conditional[0], "WebhookEnabled")
-        self.assertEqual(conditional[2], "AWS::NoValue")
-        filters = conditional[1]
-        self.assertEqual(
-            len(filters), 1
-        )  # Conditions are ANDed, never separate OR groups.
-        self.assertEqual(
-            {f["Type"]: f["Pattern"] for f in filters[0]},
-            {
-                "EVENT": "WORKFLOW_JOB_QUEUED",
-                "WORKFLOW_NAME": "^EKS and Vercel release$",
-                "ACTOR_ACCOUNT_ID": "^${GitHubActorId}$",
-            },
-        )
-        role = resources["DeployRole"]["Properties"]
-        trust = role["AssumeRolePolicyDocument"]["Statement"][0]
-        self.assertEqual(trust["Principal"], {"Service": "codebuild.amazonaws.com"})
-        self.assertIn("aws:SourceArn", trust["Condition"]["ArnEquals"])
-        statements = role["Policies"][0]["PolicyDocument"]["Statement"]
-        publish = next(r for r in statements if "ecr:PutImage" in r["Action"])
-        self.assertEqual(len(publish["Resource"]), 5)
-        connection = next(
-            r for r in statements if "codeconnections:GetConnectionToken" in r["Action"]
-        )
-        self.assertEqual(connection["Resource"], "GitHubConnectionArn")
-        self.assertFalse(
-            any(
-                "iam:*" in r["Action"] or "sts:AssumeRoleWithWebIdentity" in r["Action"]
-                for r in statements
-            )
-        )
-        self.assertEqual(
-            resources["DeployAccess"]["Properties"]["KubernetesGroups"],
-            ["govbiz-eks-release"],
-        )
-
     def test_release_rbac_exact_roles_bindings_and_scope(self):
         argo = ROOT / "infrastructure/gitops/argocd"
         def render(path):
@@ -792,6 +732,48 @@ class EksReleaseTests(unittest.TestCase):
 
 class VercelPromotionTests(unittest.TestCase):
     url = "https://govbiz-test-team.vercel.app"
+
+    def test_web_source_stamps_only_the_vercel_archive_with_the_approved_revision(self):
+        original = ROOT / "frontend/web/index.html"
+        content = original.read_text()
+
+        def archive(sha, paths, destination):
+            self.assertEqual(sha, SHA)
+            index = destination / "frontend/web/index.html"
+            index.parent.mkdir(parents=True)
+            index.write_text(content)
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(release, "archive", archive):
+            destination = Path(directory) / "web"
+            release.web_source(SHA, destination)
+            self.check.assert_called_once_with(SHA)
+            html = (destination / "frontend/web/index.html").read_text()
+            self.assertIn(f'<meta name="govbiz-release" content="{SHA}">', html.split("</head>")[0])
+            self.assertEqual(original.read_text(), content)
+
+    def test_verify_public_browser_only_around_the_existing_web_switch(self):
+        jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        build, promote = jobs["web-build"], jobs["web-promote"]
+        before, after = build["steps"], promote["steps"]
+
+        def position(steps, needle):
+            return next(i for i, step in enumerate(steps) if needle in step.get("run", ""))
+
+        self.assertLess(position(before, "vercel deploy"), position(before, "web_browser.mjs before"))
+        self.assertIn("github.run_attempt", build["outputs"]["baseline"])
+        self.assertIn("needs.web-build.outputs.baseline", str(after))
+        self.assertLess(position(after, "release.py web-promote"), position(after, "web_browser.mjs after"))
+        self.assertIn("always()", after[-1]["if"])
+        self.assertIn("web-browser", after[-1]["with"]["name"])
+        for job in (build, promote):
+            self.assertNotIn("VERCEL_TOKEN", job["env"])
+            self.assertNotIn("GH_TOKEN", job["env"])
+            self.assertIn("--frozen-lockfile", str(job["steps"]))
+            self.assertIn("playwright-core install", str(job["steps"]))
+            self.assertEqual(sum("web_browser.mjs" in str(step) for step in job["steps"]), 1)
+        frontend = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]["frontend"]
+        self.assertLess(position(frontend["steps"], "govbiz-web build"),
+                        position(frontend["steps"], "test_web_browser.mjs"))
 
     def setUp(self):
         self.project = {"id": "prj_Test", "accountId": "team_Test"}

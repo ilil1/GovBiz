@@ -4,22 +4,20 @@
 
 시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core 또는 AI Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
 
-1. [클러스터](../cluster/cluster.yaml)의 EBS CSI와 Pod Identity 에이전트가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
-2. 관리자 계정과 리전을 확인하고 저장소 루트에서 [백업 스택](../cloudformation/mysql-archive.yaml)을 만든다. 아래 명령은 유료 AWS 리소스를 생성한다.
+1. [Terraform](../terraform/README.md) 적용 후 [EBS CSI 및 Pod Identity 에이전트](../terraform/identity.tf)가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
+2. [백업 설정](../terraform/archive.tf)은 시드니 계정의 비공개 S3와 쓰기·복원용 Pod Identity를 함께 만든다. 저장소 루트에서 아래 명령으로 실제 버킷 이름과 소유자를 확인한다.
 
 ```sh
-aws sts get-caller-identity
-aws cloudformation deploy --stack-name govbiz-mysql-archive \
-  --template-file infrastructure/eks/cloudformation/mysql-archive.yaml \
-  --capabilities CAPABILITY_IAM --region ap-southeast-2
+bucket="$(terraform -chdir=infrastructure/eks/terraform output -raw archive_bucket)"
+aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_ID" --region ap-southeast-2
 ```
 
-3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eks-podidentityassociation.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
+3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html) 두 개를 확인한다. Argo CD를 통해 Argo Rollouts v1.8.3의 동기화를 확인하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
 4. 각 DB의 첫 전체 백업과 다음 증분 업로드를 확인한다. CronJob 등록만으로 백업 성공을 판단하지 않는다. S3 저장·요청 비용, 백업용 gp3 볼륨 50Gi 3개, 복구 시 별도 볼륨과 노드 여유 공간을 고려한다.
 
 ## Argo Rollouts 설치와 보존 정책
 
-- [전용 Application](../../gitops/argocd/applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml)은 [Argo 공식 차트](https://github.com/argoproj/argo-helm/tree/argo-rollouts-2.40.5/charts/argo-rollouts) 2.40.5와 `deploy/eks/argo-rollouts/2.40.5` 브랜치의 [EKS values](../../gitops/official-charts/argo-rollouts/eks/values.yaml)를 함께 읽는다. 설치 도구가 Argo CD 설치 시 만든 `govbiz-gitops`에 AppProject·Application을 등록하고 Argo CD가 서버 측 적용으로 리소스를 관리한다.
+- [전용 Application](../../gitops/argocd/applications/eks/platform/argo-rollouts/govbiz-argo-rollouts.yaml)은 [Argo 공식 차트](https://github.com/argoproj/argo-helm/tree/argo-rollouts-2.40.5/charts/argo-rollouts) 2.40.5와 `deploy/eks/argo-rollouts/2.40.5` 브랜치의 [EKS values](../../gitops/official-charts/argo-rollouts/eks/values.yaml)를 함께 읽는다. 설치 도구가 [Terraform](../terraform/argocd/)으로 준비한 `govbiz-gitops`에 AppProject·Application을 등록하고 Argo CD가 서버 측 적용으로 리소스를 관리한다.
 - 설치 도구는 배포 검증용 RBAC 동기화 이후, 최초 배포 워크플로 호출 전에 차트 버전과 Git 리비전, Succeeded·Synced·Healthy, CRD 5개의 Established 상태와 컨트롤러 준비를 확인한다. 등록이 중단되면 같은 설치 입력으로 재시도한다.
 - 컨트롤러 1개는 Argo CD와 함께 [관측 노드를 우선](autoscaling.md#관측-노드-우선-배치)한다. 재배치 중에는 Canary 분석과 배포 제어가 잠시 지연될 수 있다. 기존 계정과 메트릭 서비스 `argo-rollouts-metrics:8090`을 유지한다. 기존 권한과 일치하도록 Contour·Gloo Platform·Gateway API 권한을 끈다. 자동 동기화는 최대 5회 재시도하고 prune과 selfHeal은 끈다. CRD에는 Helm의 keep과 Argo CD의 Prune=false,Delete=false를 설정한다. 직접 삭제까지 차단하는 정책은 아니다.
 - 기존 직접 설치본은 Deployment의 변경 불가능한 selector가 다르다. 최초 등록 전에 아래 명령으로 기존 소유자를 확인한다. 동일 이름의 관리 밖 리소스가 있으면 설치를 중단한다. 실행 중인 컨트롤러나 CRD를 자동으로 삭제하거나 인수하지 않는다. 기존 직접 설치본의 전환은 별도 작업으로 취급한다.

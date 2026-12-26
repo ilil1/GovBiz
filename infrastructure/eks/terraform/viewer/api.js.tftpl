@@ -1,0 +1,12 @@
+function handler(event) {
+  var request = event.request;
+  // Never trust a viewer-supplied marker, including on normalized paths.
+  delete request.headers['x-govbiz-argo-access'];
+  delete request.headers['x-govbiz-argo-host'];
+  var allowedIp = '${allowed_ipv4}';
+  if (allowedIp !== '' && event.viewer.ip === allowedIp) {
+    request.headers['x-govbiz-argo-access'] = {value: 'allowed'};
+    request.headers['x-govbiz-argo-host'] = {value: request.headers.host.value};
+  }
+  return request;
+}

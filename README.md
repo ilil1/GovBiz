@@ -109,6 +109,8 @@ flowchart LR
 
 | 배포 대상 | 구성 방식 | 관리 단위 |
 |---|---|---|
+| [AWS 기반 인프라](infrastructure/eks/terraform/) | Terraform | 시드니 VPC·EKS·노드·IAM·ECR·CodeBuild·백업 S3·CloudFront의 변경 계획을 검토 후 적용 |
+| [Argo CD와 대시보드](infrastructure/eks/terraform/argocd/) | Terraform·공식 Helm 차트 | EKS에 배포 관리 도구를 설치하고 서비스별 Application은 Argo CD가 동기화 |
 | [EKS 업무 서비스와 평가 실행기](infrastructure/gitops/applications/overlays/eks/) | Kustomize | [Application 5개](infrastructure/gitops/argocd/applications/eks/services/)가 각자의 태그에서 서비스별 Overlay를 직접 읽어 변경된 서비스만 배포 |
 | [로컬 업무 서비스와 웹](infrastructure/gitops/applications/overlays/local/) | Kustomize | 웹을 포함한 6개 Deployment를 한 Application으로 관리 |
 | [EKS API Gateway](infrastructure/gitops/applications/overlays/eks/api-gateway/) | Kustomize | 독립 Application에서 Core·Ops 라우팅 검증 후 배포하고 실패 시 [직전 정상 버전으로 복구](infrastructure/eks/docs/continuous-deployment.md#api-gateway-자동-롤백) |

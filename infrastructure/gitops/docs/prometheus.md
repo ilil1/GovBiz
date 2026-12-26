@@ -49,7 +49,7 @@ EKS Overlay에서 `GOVBIZ_CANARY_METRICS=true`로 설정한 Pod가 수집 대상
 Langfuse의 기본 차단 정책은 유지한다. [Prometheus 정책](../official-charts/prometheus/eks/networkpolicy.yaml)은 같은 네임스페이스의 Grafana와 `govbiz-gitops`의 Argo Rollouts 컨트롤러에서 들어오는 TCP 9090 요청을 허용한다. 두 클라이언트는 `http://core-prometheus.govbiz-observability.svc:9090`을 조회한다.
 
 - Core(8080)와 AI(8000) 수집 대상은 계속 `govbiz-msa`의 준비된 Pod다. 두 서비스의 Rollout과 AnalysisTemplate도 그대로 둔다.
-- DNS는 kube-system의 CoreDNS로 보낸다. Pod 탐색을 위한 Kubernetes API 통신은 [EKS VPC](../../eks/cluster/cluster.yaml) 내부 대역 `10.80.0.0/16`의 TCP 443을 허용한다. 이는 API 서버 단일 IP 제한보다 넓다. 네트워크 정책을 적용하는 환경에서는 Service 주소 변환 후 실제 API 엔드포인트까지 연결되는지 점검한다.
+- DNS는 kube-system의 CoreDNS로 보낸다. Pod 탐색을 위한 Kubernetes API 통신은 [EKS VPC](../../eks/terraform/network.tf) 내부 대역 `10.80.0.0/16`의 TCP 443을 허용한다. 이는 API 서버 단일 IP 제한보다 넓다. 네트워크 정책을 적용하는 환경에서는 Service 주소 변환 후 실제 API 엔드포인트까지 연결되는지 점검한다.
 
 ## 기존 설치 전환
 

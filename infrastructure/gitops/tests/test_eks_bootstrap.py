@@ -288,8 +288,7 @@ class BootstrapTests(unittest.TestCase):
         ):
             fresh.ready([app])
 
-    @patch.object(fresh, "install_argocd")
-    def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self, core):
+    def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
         for fail in (False, True):
             with (
                 patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
@@ -319,8 +318,6 @@ class BootstrapTests(unittest.TestCase):
                     sleep.assert_not_called()
                     first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
-                core.assert_called_once_with("id")
-                core.reset_mock()
                 rollouts.assert_called_once_with("id", "sha")
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
@@ -468,8 +465,7 @@ class BootstrapTests(unittest.TestCase):
                 fresh.register_services("ours", "revision")
             self.assertNotIn(fresh.gitops.RUNNER, [c.args[0] for c in create.call_args_list])
 
-    @patch.object(fresh, "install_argocd")
-    def test_foreign_runner_stops_install_before_release_or_service_registration(self, core):
+    def test_foreign_runner_stops_install_before_release_or_service_registration(self):
         targets = [r["kind"].lower() + "/" + r["metadata"]["name"] for r in self.rows["apps"]]
         checked = []
 
@@ -491,8 +487,7 @@ class BootstrapTests(unittest.TestCase):
         dispatch.assert_not_called()
         create.assert_not_called()
 
-    @patch.object(fresh, "install_argocd")
-    def test_retry_with_existing_application_never_requests_initial_release(self, core):
+    def test_retry_with_existing_application_never_requests_initial_release(self):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install_rollouts"),
@@ -514,8 +509,7 @@ class BootstrapTests(unittest.TestCase):
             platform.assert_called_once_with("sha", None)
             self.assertEqual(dispatch.call_args_list, [call("platform")])
 
-    @patch.object(fresh, "install_argocd")
-    def test_first_release_failure_leaves_services_unregistered(self, core):
+    def test_first_release_failure_leaves_services_unregistered(self):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install_rollouts"),
@@ -553,6 +547,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "plan", return_value=self.rows) as plan,
             patch.object(fresh, "dispatch") as workflow,
             patch.object(fresh, "start_bootstrap") as start,
+            patch.object(fresh, "check_argocd", side_effect=[TimeoutError, None, None]) as argo,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "check_reliability_prerequisites") as prerequisites,
             patch.object(fresh, "install_rollouts") as rollouts,
@@ -561,20 +556,25 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
+            with self.assertRaises(TimeoutError):
+                fresh.provision(self.inputs, account)
+            install.assert_not_called()
+            rbac.assert_not_called()
             fresh.provision(self.inputs, account)
             grafana.assert_called_once()
             prometheus.side_effect = lambda *_: self.assertEqual(grafana.call_count, 2)
             fresh.provision(self.inputs, account)
+        self.assertEqual(argo.call_args_list, [call(install.call_args.args[1])] * 3)
         self.assertEqual(prerequisites.call_args_list, [call(account)] * 2)
         rollouts.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(backup.call_count, 2)
         prometheus.assert_called_once_with(install.call_args.args[1], sha)
         self.assertEqual(grafana.call_args_list, [call(install.call_args.args[1], sha)] * 2)
-        self.assertEqual(plan.call_args_list, [call(self.inputs), call(self.inputs)])
+        self.assertEqual(plan.call_args_list, [call(self.inputs)] * 3)
         self.assertEqual(autoscaler.call_args_list, [call(install.call_args.args[1], sha, account)] * 2)
         workflow.assert_not_called()
         start.assert_not_called()
-        self.assertEqual(ci.call_args_list, [call(sha), call(sha)])
+        self.assertEqual(ci.call_args_list, [call(sha)] * 3)
         install.assert_called_once_with(self.rows, install.call_args.args[1], sha, account)
         rbac.assert_called_once_with(install.call_args.args[1], sha)
 
@@ -913,8 +913,7 @@ class FoundationTests(unittest.TestCase):
                 else:
                     create.assert_called_once_with("foundation", rows, "ours")
 
-    @patch.object(fresh, "install_argocd")
-    def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self, core):
+    def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self):
         repo = {"kind": "Secret", "metadata": {"namespace": "govbiz-gitops"}}
         stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
         with (patch.object(fresh, "kube"), patch.object(fresh, "create_once") as create,
@@ -944,8 +943,7 @@ class ReleaseRbacTests(unittest.TestCase):
                     create.assert_not_called()
                     verify.assert_called_once_with(required=True)
 
-    @patch.object(fresh, "install_argocd")
-    def test_rbac_failure_blocks_both_workflow_paths(self, core):
+    def test_rbac_failure_blocks_both_workflow_paths(self):
         with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
               patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,

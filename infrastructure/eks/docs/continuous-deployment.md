@@ -21,7 +21,7 @@ GitHub의 AWS OIDC·장기 AWS 키·계정 플랜 변경 없이 CodeBuild 서비
 웹 배포를 조율하고, CodeBuild는 VPC 안에서 이미지 빌드·ECR 발행·Git 배포 태그 발행과 상태 조회를 수행한다.
 EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행하고 동기화 결과를 조회한다.
 
-연결·스택 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
+연결·AWS 리소스 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
 끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 release-plan과 계획에 필요한 빌드·배포 및 웹 전환 작업이 성공했는지 확인한다.
 2026년 10월의 [수동 배포 기록](sydney-demo.md#2026-10-12-수동-배포-기록)은 당시 환경을 기준으로 한다.
 
@@ -116,11 +116,14 @@ flowchart LR
     X -->|복구 또는 동기화 대기| Z[15초 후 전체 재조회 · 최대 30분]
     Z --> HEALTH
     X -->|성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
-    K --> AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
+    K --> BEFORE[Playwright · 현재 운영 홈과 로그인 화면 캡처]
+    BEFORE --> AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
     AC -->|비정상 또는 조회 실패| AB
     AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
     AD -->|검증 성공| AE[운영 도메인 전환 후 배포 ID 확인]
     AD -->|검증 실패| AB
+    AE --> AFTER[Playwright · 운영 HTML과 화면 및 콘솔 확인]
+    AFTER --> EVIDENCE[전후 화면과 차이 이미지 및 검사 결과 저장]
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
@@ -236,11 +239,38 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
-1. `release-plan`의 검증 모드가 `web`이고 `release-check`가 성공하고 워크플로가 취소되지 않은 경우에만 `web-build`가 시작된다. `web-build`는 `gate`가 전달한 SHA의 최신 CI를 다시 확인하고 GitHub 실행기에서 해당 소스를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
+1. `release-plan`의 검증 모드가 `web`이고 `release-check`가 성공하고 워크플로가 취소되지 않은 경우에만 `web-build`가 시작된다. `web-build`는 최신 CI를 다시 확인하고 배포용 HTML에 승인된 SHA를 표시한 뒤 Vercel에 `--prod --skip-domain`으로 배포한다. 운영 주소에서 전환 전 화면을 캡처하고 배포 URL과 이번 실행의 캡처 아티팩트 이름을 전달한다.
 2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
 3. `web-promote`는 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태를 먼저 확인한다. 최신 main과 필수 CI는 전환 직전과 운영 배포 ID 일치 확인 후에 각각 검증한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
+4. 전환을 확인한 직후 같은 운영 주소에서 Playwright 검사를 실행한다. 검사에 실패해도 도메인 전환 기록과 화면 검사 결과는 각각 저장한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
+
+### 운영 웹 화면 검증
+
+[브라우저 검사](../scripts/web_browser.mjs)는 웹을 전환하는 배포에서만 실행한다. 매번 로그인 이력이 없는 Chromium으로 [홈](https://govbiz.vercel.app/)과 [로그인](https://govbiz.vercel.app/login)을 PC 1440×900, 모바일 390×844 크기로 각각 연다. 운영 주소의 GET 요청만 허용한다. 비밀번호 입력, 폼 제출, AI 요청은 하지 않는다.
+
+| 검사 | 판정 |
+| --- | --- |
+| 전환 전 | 기존 사이트가 응답하지 않으면 경고를 남기고 전환 후 검사는 진행한다. 캡처가 없으면 해당 화면은 비교 불가로 표시한다. |
+| 전환 후 | HTML의 `govbiz-release`가 승인된 SHA와 다르거나 경로가 달라지면 실패한다. 홈 검색창과 로그인 이메일·비밀번호·제출 버튼의 표시와 활성화, 가로 넘침도 확인한다. |
+| 오류 | 콘솔 오류, 처리되지 않은 예외, 리소스 요청 실패, HTTP 4xx·5xx는 전환 후 검사 실패로 처리한다. 익명 세션 조회 `GET /api/v1/auth/me`의 401과 해당 브라우저 메시지만 제외한다. |
+| 화면 차이 | 같은 크기의 첫 화면을 비교한다. RGB 중 한 채널이라도 차이가 16을 넘는 픽셀을 붉게 표시하고 전체 픽셀 대비 비율을 계산한다. 의도한 UI 변경도 있으므로 차이만으로 배포를 실패시키지 않는다. |
+
+Actions 요약에서 화면별 오류와 변경률을 확인한다. `web-browser-<실행 ID>-<시도 번호>`에 `before/`, `after/`의 PNG·`report.json`과 `diff/`의 강조 이미지를 7일간 보관한다. 콘솔 원문이나 세션 쿠키는 보고서에 기록하지 않는다. 전환 전 자료를 전달하는 `web-baseline-…`은 1일, Vercel 전환 기록 `vercel-release`는 30일간 보관한다.
+
+**전환 후 실패** 시 `web-promote`가 실패해도 이미 전환한 운영 도메인은 유지된다. 이 결과로 EKS 자동 롤백을 시작하지 않는다. 보고서에서 오류가 발생한 화면과 SHA를 확인하고 수정한다. 웹 입력이 그대로인 상태에서 다시 배포해 확인하려면 `workflow_dispatch`에서 `target=all`, `force_web=true`를 선택한다.
+
+**로컬 재현**은 저장소 루트에서 Node 24와 고정된 pnpm 버전으로 실행한다. [웹 CI](../../../.github/workflows/ci.yml)도 같은 빌드와 [테스트](../../gitops/tests/test_web_browser.mjs)를 사용한다. 실제 React 빌드를 임시 로컬 서버에서 제공하고 익명 API 응답을 재현한다. 운영 접속이나 클러스터가 필요하지 않다.
+
+```bash
+pnpm install --frozen-lockfile
+VITE_CORE_API_BASE_URL=/ pnpm --filter govbiz-web build
+pnpm --dir frontend/web exec playwright-core install --only-shell chromium
+node --test infrastructure/gitops/tests/test_web_browser.mjs
+```
+
+이미 Chrome이 설치돼 있으면 Chromium 설치를 생략하고 마지막 명령 앞에 `GOVBIZ_BROWSER_CHANNEL=chrome`을 붙인다.
 
 ### 배포 실행 환경
 
@@ -252,9 +282,9 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
   클러스터에는 지정한 Application·Rollout·Deployment의 조회 권한만 가진다.
   `gitops.py build`, `deploy`, `verify-unchanged`는 모두 과도한 쓰기 권한을 차단한다. 배포 전에는 앱이 정지됐는지도 확인한다.
-  Docker 빌드 때문에 privileged 모드를 사용한다. [CloudFormation 스택](../cloudformation/release-stack.yaml)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
+  Docker 빌드 때문에 privileged 모드를 사용한다. [Terraform 배포 설정](../terraform/release.tf)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
   일반 배포의 `backend-build`와 `backend-deploy`는 각각 최대 195분이다. `platform-rollout`은 조건부 복구와 나머지 플랫폼 확인을 합쳐 최대 170분, 최초 설치의 `bootstrap-backend`는 165분이다.
-  기존 프로젝트는 워크플로 적용 전에 스택을 업데이트하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
+  기존 프로젝트는 워크플로 적용 전에 Terraform 변경 계획을 확인하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
   같은 작업 안에서 [release.py](../scripts/release.py)가 Docker 빌드 최대 2개와 ECR 업로드 최대 2개를 동시에 진행한다.
   예를 들어 Core를 빌드하는 동안 먼저 완성된 Catalog 이미지를 올리면서 다음 서비스의 빌드를 시작할 수 있다.
   상시 실행하는 EC2 GitHub runner나 두 번째 배포용 CodeBuild 프로젝트, S3 소스 ZIP은 만들지 않는다.
@@ -488,8 +518,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 ## 최초 연결 순서
 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
-`bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
-첫 설치는 Argo CD를 설치하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
+[Terraform으로 Argo CD와 대시보드](../terraform/argocd/)를 설치한다.
+`bootstrap.py --install`은 Argo CD 소유권과 준비 상태를 확인하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
 이 실행은 업무 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
@@ -500,11 +530,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 2. 시드니 CodeConnections에서 GitHub 연결을 생성하고, AWS 콘솔의 **보류 중인 연결 업데이트**로
    GitHub 설치를 승인한다. 허용 저장소는 `ilil1/GovBiz`으로 제한한다.
    연결 상태가 `Available`인지 AWS API로 확인한다. CLI 로그인은 브라우저 콘솔 로그인을 대신하지 않는다.
-3. [`release-stack.yaml`](../cloudformation/release-stack.yaml)의 CloudFormation 변경 세트를 검토하고 적용한다.
-   입력은 `ClusterName`, `VpcId`, `PrivateSubnetIds`, `ClusterSecurityGroupId`,
-   `GitHubConnectionArn`, `GitHubActorId`, `EnableWebhook`이다.
-   최초에는 `EnableWebhook=false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry만 준비한다.
-   새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
+3. [Terraform 설정](../terraform/README.md)에 연결 ARN, 운영자 숫자 ID, AWS 계정과 관리 IP를 지정한다. VPC ID, 사설 서브넷 ID와 클러스터 보안 그룹은 [CodeBuild 설정](../terraform/release.tf)에서 직접 참조한다.
+   처음에는 `enable_webhook = false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry를 준비한다. 동명 자원이 남아 있으면 삭제하지 말고 인수 절차를 확인한다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
    CodeBuild 그룹은 지정한 Core·AI Rollout 2개와 Deployment 3개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
@@ -521,8 +548,8 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    미연결 Ops의 기본 503 차단은 CD 추가만으로 해제되지 않는다.
 7. CodeBuild의 읽기 전용 preflight로 GitHub 연결, Docker·Python·GitHub CLI·kubectl,
    AWS 계정, EKS 사설 API 연결과 제한된 RBAC를 확인한다. 이 단계에서는 이미지를 발행하거나
-   애플리케이션을 교체하지 않는다. GitHub 변수 `EKS_DEPLOY_PROJECT`는 스택 출력과 일치시킨다.
-8. preflight 통과 후 `EnableWebhook=true`로 스택을 갱신하고 webhook의 운영자·workflow
+   애플리케이션을 교체하지 않는다. GitHub 변수 `EKS_DEPLOY_PROJECT`는 `terraform output -raw deploy_project_name`과 일치시킨다.
+8. 기존 설치는 7단계를 통과한 뒤, 빈 클러스터는 2·3·5·6단계 준비 후 `enable_webhook = true`로 Terraform 변경을 적용하고 webhook의 운영자·workflow
    필터를 실제 조회한다. 이때 `EKS_RELEASE_ENABLED=false`를 유지한다.
    새 workflow·배포 코드가 main에 병합되고 필수 CI가 모두 통과한 뒤에만
    repository variable `EKS_RELEASE_ENABLED=true`로 활성화한다.
@@ -598,7 +625,7 @@ Vercel 프로젝트 생성·요금제 선택은 개인 계정에서 진행한다
 | Repository variable | `EKS_RELEASE_ENABLED` | 최초 연결 완료 전 `false`, 완료 후 `true` |
 | `eks-production` variable | `AWS_ACCOUNT_ID` | 실제 AWS 계정 ID |
 | 같은 위치 | `EKS_CLUSTER_NAME` | 생성한 EKS 이름 |
-| Repository variable | `EKS_DEPLOY_PROJECT` | 스택 출력 `DeployProjectName`; runner 선택 전에 필요 |
+| Repository variable | `EKS_DEPLOY_PROJECT` | Terraform 출력 `deploy_project_name`을 runner 선택 전에 등록 |
 | `eks-production` variable | `VERCEL_ORG_ID` | Vercel 소유 팀·계정 ID |
 | 같은 위치 | `VERCEL_PROJECT_ID` | 위에서 만든 웹 프로젝트 ID |
 | 같은 environment의 Secret | `VERCEL_TOKEN` | 해당 프로젝트 배포 권한의 토큰. Git·채팅에 기록하지 않음 |
@@ -649,8 +676,8 @@ Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.
 실제 MySQL 8.4 감사 이력·트랜잭션 검증은 Ops CI에서 실행한다.
 기존 Infra CI의 `test_*.py` 탐색에 포함되며, 공통 CI gate의 회귀 테스트는 기존 GovBiz CI에서도 수행한다.
-Infra CI는 `cfn-lint==1.46.0`으로 CloudFormation 타입·참조·IAM 구문도 오프라인 검사한다.
-CloudFormation 구문 검사·단위 테스트는 실제 AWS 역할 인수, ECR push, 사설망 접속, MySQL migration,
+Infra CI는 [Terraform 검사](../scripts/check_terraform.sh)로 포맷, 스키마, [AWS 모의 계획](../terraform/tests/sydney.tftest.hcl)의 권한과 연결 조건, [Argo CD 소유권 보호](../terraform/argocd/tests/argocd.tftest.hcl)와 Helm 후처리 결과를 확인한다.
+모의 계획과 단위 테스트는 실제 AWS 역할 인수, ECR push, 사설망 접속, MySQL migration,
 Vercel 프로젝트 배포를 대신하지 않는다. 최초 실배포 후 정확한 SHA의 배포 이력을 별도로 확인해야 한다.
 
 참고: [CodeConnections GitHub 연결](https://docs.aws.amazon.com/codebuild/latest/userguide/connections-github-app.html),

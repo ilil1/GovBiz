@@ -15,9 +15,8 @@ from pathlib import Path
 
 import gitops
 from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
-from infrastructure.gitops.scripts.helm import argocd, official_charts as official
+from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
-from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
     ROLLOUTS_BRANCH, ROLLOUTS_PATH,
@@ -130,10 +129,10 @@ def plan(config):
             "apps": registration_names(gitops.APPS.values())}
 
 
-def command(*args, data=None, timeout=90, env=None):
+def command(*args, data=None, timeout=90):
     # Avoid echoing manifests, environment or command stderr into logs.
     return subprocess.run(args, input=data, capture_output=True, check=True,
-                          cwd=ROOT, text=True, timeout=timeout, env=env).stdout.strip()
+                          cwd=ROOT, text=True, timeout=timeout).stdout.strip()
 
 
 def kube(*args, **kwargs):
@@ -649,19 +648,21 @@ def install_archive(installation, account):
             create_once(row, installation)
 
 
-def install_argocd(installation):
-    args = argocd.chart_args("eks")
-    env = argocd.helm_env()
-    if command("helm", "version", "--template", "{{.Version}}", env=env) != HELM_VERSION:
-        raise ValueError(f"Use Helm {HELM_VERSION} for the Argo CD post-renderer")
-    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "govbiz-gitops"}}, installation)
-    owner = "govbiz.io/bootstrap=" + installation
-    lookup = ("helm", "list", "-n", "govbiz-gitops", "--filter", "^argocd$", "--short")
-    if command(*lookup, env=env) and command(*lookup, "--selector", owner, env=env) != "argocd":
-        raise ValueError("Refusing to replace a foreign Argo CD Helm release")
-    # No --take-ownership or force replacement of a non-Helm Core installation.
-    command("helm", "upgrade", "--install", *args, "--labels", owner,
-            "--server-side=true", "--wait", "--timeout", "5m", env=env, timeout=360)
+def installation_id(config):
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def check_argocd(installation):
+    """Validate the Terraform installation before writing Secrets or registering apps."""
+    if needs_creation({"kind": "Namespace", "metadata": {"name": "govbiz-gitops"}}, installation):
+        raise ValueError("Install Argo CD with Terraform before registering GovBiz")
+    service = kube("-n", "govbiz-gitops", "get", "service/argocd-server", "--ignore-not-found", "-o", "json")
+    meta = json.loads(service or "{}").get("metadata", {})
+    annotations = meta.get("annotations", {})
+    if (meta.get("deletionTimestamp") or meta.get("labels", {}).get("govbiz.io/bootstrap") != installation
+            or annotations.get("meta.helm.sh/release-name") != "argocd"
+            or annotations.get("meta.helm.sh/release-namespace") != "govbiz-gitops"):
+        raise ValueError("Missing or foreign Argo CD release. Check the Terraform installation")
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
          "crd/applicationsets.argoproj.io", "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server",
@@ -670,7 +671,6 @@ def install_argocd(installation):
 
 
 def install(stages, installation, sha, account):
-    install_argocd(installation)
     # Private repositories must be accessible before the first Argo sync.
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] == "govbiz-gitops":
@@ -737,7 +737,8 @@ def provision(config, account):
         if enabled != "true":
             raise ValueError("EKS_RELEASE_ENABLED is not true")
         stages = plan(config)
-        installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
+        installation = installation_id(config)
+        check_argocd(installation)
         check_reliability_prerequisites(account)
         installed = core_installed(stages, installation)
         if not installed:
@@ -894,6 +895,7 @@ def main():
     parser.add_argument("config", type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--init", action="store_true")
+    action.add_argument("--installation-id", action="store_true", help="Print only the owner ID for EKS Terraform")
     action.add_argument("--install", metavar="AWS_ACCOUNT_ID")
     args = parser.parse_args()
     if args.config.resolve().is_relative_to(ROOT) or args.config.is_symlink():
@@ -905,7 +907,10 @@ def main():
     if args.config.stat().st_mode & 0o077:
         raise ValueError("Restrict the input file to its owner (0600)")
     config = json.loads(args.config.read_text())
-    if args.install:
+    if args.installation_id:
+        plan(config)  # Reject incomplete private inputs before binding the namespace to an ID.
+        print(installation_id(config))
+    elif args.install:
         provision(config, args.install)
         print("Core EKS applications synced and healthy. Web promotion was excluded.")
     else:
