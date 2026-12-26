@@ -28,6 +28,9 @@ class GatewayRoutes(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 g.gateway_contract(self.rows, services)
 
+    def test_watch_prefixes_cover_exactly_the_backend_targets(self):
+        self.assertEqual(g.rollback_watch.APPS, {**g.APPS, "api-gateway": g.GATEWAY_PREFIX.rstrip("/")})
+
     def test_wrong_route_prefix_egress_ingress_and_unpinned_image(self):
         for kind, change in (
             ("ConfigMap", lambda r: r["data"].update({
@@ -64,7 +67,8 @@ class GatewayRelease(unittest.TestCase):
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
         ref = "refs/tags/" + g.GATEWAY_PREFIX + "v1.41.1"
         git_bytes(self.root, "update-ref", ref, self.old)
-        git_bytes(self.root, "push", "--quiet", self.remote, ref)
+        git_bytes(self.root, "push", "--quiet", self.remote, ref, self.sha + ":refs/heads/main",
+                  *(self.old + ":refs/tags/" + g.APPS[n] + "/v1.41.1" for n in ("core-service", g.OPS)))
         self.units = rendered_units("eks")
         self.upstream = self.old
         self.enterContext(patch.object(g, "read_application", side_effect=self.read))
@@ -85,8 +89,70 @@ class GatewayRelease(unittest.TestCase):
         g.deploy_gateway(self.sha, self.receipt, timeout=0)
 
     def tags(self):
-        return {ref.split("/")[-1]: sha for sha, ref in
-                (line.split() for line in git_bytes(self.root, "ls-remote", "--tags", self.remote).decode().splitlines())}
+        rows = git_bytes(self.root, "ls-remote", "--tags", self.remote, "refs/tags/" + g.GATEWAY_PREFIX + "v1.*")
+        return {ref.split("/")[-1]: sha for sha, ref in (line.split() for line in rows.decode().splitlines())}
+
+    def interrupt_rollback(self, *, before=False):
+        os.environ["GITHUB_RUN_ATTEMPT"] = "1"
+        failed = self.app(self.sha, "Failed")
+        # Interrupt before revalidating the failed operation or while observing the restored one.
+        self.steps = iter([self.app(self.old), failed] + ([] if before else [failed]))
+        original = self.read
+
+        def read(*args):
+            try:
+                return original(*args)
+            except StopIteration:
+                raise KeyboardInterrupt
+
+        with patch.object(g, "read_application", side_effect=read), self.assertRaises(KeyboardInterrupt):
+            g.deploy_gateway(self.sha, self.receipt)
+        self.receipt.unlink()
+        os.environ.update(GITHUB_RUN_ATTEMPT="2", GITHUB_TRIGGERING_ACTOR="github-actions[bot]")
+
+    def test_platform_only_resume_before_push_rerenders_routes_and_restores_original_tag(self):
+        self.interrupt_rollback(before=True)
+        self.assertNotIn("v1.42.2", self.tags())
+        self.route.reset_mock()
+        with self.assertRaisesRegex(ValueError, "promotion blocked"):
+            self.deploy(self.app(self.sha, "Failed"), self.app(self.old))
+        self.assertEqual(self.route.call_count, 2)
+        self.assertEqual(self.tags(), {"v1.41.1": self.old, "v1.42.1": self.sha, "v1.42.2": self.old})
+        self.assertEqual(json.loads(self.receipt.read_bytes())["state"], "restored")
+
+    def test_combined_gateway_resume_after_push_never_redeploys_services(self):
+        self.interrupt_rollback()
+        self.steps = iter([self.app(self.old)])
+        original = self.tags()
+        with (patch.object(g, "deploy_services") as deploy, self.assertRaisesRegex(g.GitOpsDiagnosticError,
+                "ROLLBACK_VERIFIED")):
+            g.deploy(self.sha, self.root / "release.json", {
+                "sourceSha": self.sha, "deploy": [], "gateway": {"changed": True, "sha": self.old},
+            })
+        deploy.assert_not_called()
+        self.assertEqual(original, self.tags())
+        self.assertEqual(json.loads(self.receipt.read_bytes())["state"], "restored")
+
+    def test_interrupted_gateway_refuses_changed_upstreams_and_bot_fallback(self):
+        self.interrupt_rollback(before=True)
+        self.upstream = self.sha
+        with self.assertRaisesRegex(ValueError, "upstream"):
+            self.deploy()
+        self.assertNotIn("v1.42.2", self.tags())
+        os.environ["GITHUB_RUN_ATTEMPT"] = "3"
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            self.deploy()
+        self.assertEqual(len(self.tags()), 2)
+
+    def test_interrupted_gateway_rejects_unobserved_new_core_tag(self):
+        self.interrupt_rollback(before=True)
+        def change_after_checkpoint(sha):
+            if self.ci.call_count == 4:
+                git_bytes(self.root, "push", "--quiet", self.remote, sha + ":refs/tags/govbiz-core/v1.43.1")
+        self.ci.side_effect = change_after_checkpoint
+        with self.assertRaisesRegex(ValueError, "upstream"):
+            self.deploy(self.app(self.sha, "Failed"), self.app(self.old))
+        self.assertNotIn("v1.42.2", self.tags())
 
     def test_upstream_drift_after_group_success_blocks_gateway_before_publication(self):
         with (patch.object(g, "connect") as connect, patch.object(g, "check_checkout") as checkout,

@@ -268,8 +268,19 @@ jobs:
         run: |
           python -B ../eks/scripts/recover_programs.py --help
           bash tests/eks-mysql.sh
+      - name: Check standalone rollback watcher stops after two retries without credentials
+        run: |
+          set -euo pipefail
+          export GITHUB_EVENT_PATH="$RUNNER_TEMP/rollback-attempt-3.json"
+          cat > "$GITHUB_EVENT_PATH" <<'JSON'
+          {"repository":{"full_name":"ilil1/GovBiz"},"workflow_run":{
+            "id":123,"run_attempt":3,"head_branch":"main","head_repository":{"full_name":"ilil1/GovBiz"},
+            "head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":".github/workflows/eks-release.yml",
+            "event":"workflow_run","status":"completed","conclusion":"failure"}}
+          JSON
+          python3 -I -S -B ../eks/scripts/rollback_watch.py | grep -Fx 'No eligible interrupted rollback'
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, releases, Gateway routing, interrupted joint rollback and web promotion
+      - name: Test EKS releases, interrupted service, joint and Gateway rollbacks and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

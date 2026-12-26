@@ -172,6 +172,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py"),
             ("kubernetes-manifests", "../../.github/workflows/eks-release.yml tests/test_eks_release.py"),
             ("kubernetes-manifests", "../../.github/workflows/eks-rollback-watch.yml ../eks/scripts/rollback_watch.py tests/test_eks_rollback_watch.py"),
+            ("kubernetes-manifests", "python3 -I -S -B ../eks/scripts/rollback_watch.py"),
             ("kubernetes-manifests", "tests/test_eks_image_builds.py ../eks/scripts/release.py ../eks/scripts/gitops.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
