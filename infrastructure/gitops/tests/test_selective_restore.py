@@ -1,5 +1,5 @@
 """Offline checks for the operator-only support program recovery path."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
 import json
@@ -99,6 +99,46 @@ class SelectiveRestore(unittest.TestCase):
         for token in ("", "yes", "a" * 65):
             with self.assertRaises(ValueError):
                 recover_programs.recovery_pod("core", NAME, self.job, KEYS, token)
+
+    def test_list_without_program_ids_uses_read_only_mode_and_matches_completion(self):
+        for cursor, phase, logs, success in (
+            ([], "Succeeded", "CANDIDATES 0 govbiz_core", True),
+            (["142"], "Succeeded", 'CANDIDATE {"program": "MSIT:P-1"}\nCANDIDATES 1 govbiz_core', True),
+            ([], "Succeeded", "CANDIDATES 1 govbiz_core", False),
+            ([], "Succeeded", 'CANDIDATE {"program": "MSIT:P-1"}', False),
+            ([], "Failed", "CANDIDATES 0 govbiz_core", False),
+            ([], "Succeeded", "CANDIDATES 0 govbiz_catalog", False),
+            ([], "Succeeded", "PLAN " + "a" * 64, False),
+        ):
+            command = ["recover_programs.py", "123456789012", "core", NAME, "--list-candidates", *cursor]
+            output = io.StringIO()
+            with self.subTest(logs=logs, phase=phase), patch.object(sys, "argv", command), \
+                    patch.object(restore_mysql, "configure_cluster"), redirect_stdout(output), \
+                    patch.object(recover_programs.b, "kube", side_effect=[
+                        json.dumps(self.job), "", phase, logs, phase, ""
+                    ]) as kube:
+                if success:
+                    recover_programs.main()
+                    self.assertIn(logs, output.getvalue())
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+                        recover_programs.main()
+                    self.assertNotIn(logs, output.getvalue())
+                pod = json.loads(kube.call_args_list[1].kwargs["data"])
+                env = {item["name"]: item.get("value") for item in pod["spec"]["containers"][0]["env"]}
+                self.assertEqual(env["LIST_AFTER_ID"], cursor[0] if cursor else "0")
+                self.assertNotIn("PROGRAM_KEYS", env)
+                self.assertNotIn("APPLY_PLAN", env)
+
+    def test_listing_cannot_select_any_program_or_authorize_writes(self):
+        for extra in ([], ["--apply", "a" * 64], ["--list-candidates", "--apply", "a" * 64],
+                      ["--list-candidates", "--program", KEYS[0]], ["--list-candidates", "-1"],
+                      ["--list-candidates", str(2**64)]):
+            command = ["recover_programs.py", "123456789012", "core", NAME, *extra]
+            with self.subTest(extra=extra), patch.object(sys, "argv", command), redirect_stderr(io.StringIO()), \
+                    patch.object(restore_mysql, "configure_cluster") as configure, self.assertRaises(SystemExit):
+                recover_programs.main()
+            configure.assert_not_called()
 
     def test_pod_does_not_expand_identifiers_as_secret_variables(self):
         selection = ["BIZINFO:$(MYSQL_PASSWORD)"]

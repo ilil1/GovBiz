@@ -264,9 +264,10 @@ jobs:
         run: |
           helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
           python -B tests/eks-grafana.py
-      - name: Verify MySQL 8.4 backup, GTID recovery and selective Core and Catalog recovery
+      - name: Verify MySQL 8.4 backup, GTID recovery, read-only candidate listing and selective Core and Catalog recovery
         run: |
           python -B ../eks/scripts/recover_programs.py --help
+          bash -n tests/eks-mysql.sh
           bash tests/eks-mysql.sh
       - name: Check standalone rollback watcher stops after two retries without credentials
         run: |

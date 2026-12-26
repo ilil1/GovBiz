@@ -1,4 +1,4 @@
-"""MySQL Shell worker. Read one verified PITR copy, insert missing notices only."""
+"""Compare a verified PITR copy with live data. Insert only explicitly reviewed notices."""
 import hashlib
 import json
 import os
@@ -19,6 +19,21 @@ COLUMNS = (
 FIELDS = ", ".join(f"CAST({name} AS CHAR CHARACTER SET utf8mb4)" for name in COLUMNS)
 IDENTITY = "source_code = ? AND source_program_id = ?"
 INSERT = f"INSERT INTO support_program ({', '.join(COLUMNS)}) VALUES ({', '.join('?' for _ in COLUMNS)})"
+PAGE_SIZE = 100
+# The databases are on different servers. Send just a batch of keys to live MySQL
+# so the same unique-index collation used at INSERT also detects case variants.
+MISSING_IDS = """
+SELECT candidate.id
+FROM JSON_TABLE(?, '$[*]' COLUMNS (
+    id BIGINT UNSIGNED PATH '$[0]',
+    source_code VARCHAR(64) PATH '$[1]',
+    source_program_id VARCHAR(255) PATH '$[2]'
+)) AS candidate
+WHERE NOT EXISTS (SELECT 1 FROM support_program p WHERE p.id = candidate.id)
+  AND NOT EXISTS (SELECT 1 FROM support_program p
+                  WHERE p.source_code = candidate.source_code
+                    AND p.source_program_id = candidate.source_program_id)
+"""
 
 
 def keys(selection):
@@ -34,6 +49,18 @@ def keys(selection):
     if len(set(result)) != len(result):
         raise ValueError("Duplicate notice")
     return sorted(result)
+
+
+def request_keys(selection, approval, list_after):
+    if list_after is not None:
+        if selection is not None or approval is not None:
+            raise ValueError("Cannot combine candidate listing with selection or approval")
+        if not 0 <= list_after < 2**64:
+            raise ValueError("Invalid candidate cursor")
+        return None
+    if approval is not None and not re.fullmatch("[a-f0-9]{64}", approval):
+        raise ValueError("Use the exact PLAN from a successful preview")
+    return keys(selection)
 
 
 def one(db, query, *params):
@@ -101,8 +128,49 @@ def verify_boundary(copy, live, stop):
     return copy_id, live_id
 
 
-def recover(copy, live, schema, stop, selection, approval):
-    selected = keys(selection)
+def list_candidates(copy, live, schema, after_id):
+    eligible = {}
+    candidates = []
+    while len(candidates) <= PAGE_SIZE:
+        batch = copy.run_sql(
+            "SELECT id, source_code, source_program_id FROM support_program "
+            "WHERE id > ? AND is_source_present = 1 ORDER BY id LIMIT 256", [after_id]
+        ).fetch_all()
+        if not batch:
+            break
+        after_id = batch[-1][0]
+        payload = json.dumps([list(row) for row in batch])
+        missing = {row[0] for row in live.run_sql(MISSING_IDS, [payload]).fetch_all()}
+        for number, code, identifier in batch:
+            if number not in missing:
+                continue
+            label = f"{code}:{identifier}"
+            try:
+                keys([label])
+                row = program(copy, (code, identifier))
+                validate(row, (code, identifier))
+            except ValueError:
+                print(f"SKIPPED id={number} invalid recovery row")
+                continue
+            if code not in eligible:
+                eligible[code] = publication(copy, schema, code, "") == publication(live, schema, code, "")
+                if not eligible[code]:
+                    print(f"SKIPPED {code} publication changed; reconcile with the provider")
+            if not eligible[code]:
+                continue
+            candidates.append({"program": label, "id": number, "title": row["title"],
+                               "last_seen_at": row["last_seen_at"]})
+            if len(candidates) > PAGE_SIZE:
+                break
+    for item in candidates[:PAGE_SIZE]:
+        print("CANDIDATE " + json.dumps(item, ensure_ascii=False))
+    if len(candidates) > PAGE_SIZE:
+        print(f"Next page: --list-candidates {candidates[PAGE_SIZE - 1]['id']}")
+    print(f"CANDIDATES {min(len(candidates), PAGE_SIZE)} {schema}")
+
+
+def recover(copy, live, schema, stop, selection, approval, list_after=None):
+    selected = request_keys(selection, approval, list_after)
     if schema not in ("govbiz_core", "govbiz_catalog"):
         raise ValueError("Unsupported service")
     for db in (copy, live):
@@ -116,6 +184,11 @@ def recover(copy, live, schema, stop, selection, approval):
         ddl = definition(copy)
         if ddl != definition(live):
             raise ValueError("Schema mismatch")
+        if list_after is not None:
+            print(f"\nRead-only comparison {schema} at {stop}")
+            list_candidates(copy, live, schema, list_after)
+            live.run_sql("ROLLBACK")
+            return
         lock = " FOR UPDATE" if approval else ""
         versions = {}
         rows = []
@@ -166,7 +239,8 @@ def main():
                               "user": env["SCHEMA"], "password": env["MYSQL_PASSWORD"]})
     try:
         recover(globals.session, live, env["SCHEMA"], env["STOP_AFTER"],
-                json.loads(env["PROGRAM_KEYS"]), env.get("APPLY_PLAN"))
+                json.loads(env.get("PROGRAM_KEYS", "null")), env.get("APPLY_PLAN") or None,
+                int(env["LIST_AFTER_ID"]) if "LIST_AFTER_ID" in env else None)
     finally:
         live.close()
 

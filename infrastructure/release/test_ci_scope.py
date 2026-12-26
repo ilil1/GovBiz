@@ -87,6 +87,7 @@ class AffectedJobsTests(unittest.TestCase):
         for path in ("infrastructure/eks/scripts/recover_programs.py",
                      "infrastructure/gitops/reliability/eks/selective_restore.py",
                      "infrastructure/gitops/tests/eks-mysql.sh",
+                     "infrastructure/gitops/tests/test_selective_restore.py",
                      "backend/core-service/src/main/resources/db/migration/V99__program.sql",
                      "backend/catalog-service/src/main/resources/db/migration/V4__program.sql"):
             with self.subTest(path=path):

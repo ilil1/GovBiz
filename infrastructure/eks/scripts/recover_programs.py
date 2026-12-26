@@ -1,8 +1,9 @@
-"""Preview selected missing notices on Sydney EKS. Only --apply PLAN permits an insert."""
+"""List or preview missing notices on Sydney EKS. Only --program with --apply PLAN permits inserts."""
 import argparse
 import json
 import re
 import secrets
+import sys
 import tempfile
 
 import yaml
@@ -12,10 +13,8 @@ import restore_mysql
 from infrastructure.gitops.reliability.eks import selective_restore
 
 
-def recovery_pod(service, name, job, selection, approval):
-    selective_restore.keys(selection)
-    if approval is not None and not re.fullmatch("[a-f0-9]{64}", approval):
-        raise ValueError("Use the exact PLAN from a successful preview")
+def recovery_pod(service, name, job, selection, approval, list_after=None):
+    selective_restore.request_keys(selection, approval, list_after)
     status = job.get("status", {})
     spec = job["spec"]["template"]["spec"]
     if (service not in ("core", "catalog") or not re.fullmatch("restore-[a-f0-9]{12}", name)
@@ -52,10 +51,15 @@ def recovery_pod(service, name, job, selection, approval):
             "name": host + "-runtime", "key": "MYSQL_PASSWORD"}}},
         {"name": "SCHEMA", "value": "govbiz_" + service},
         {"name": "STOP_AFTER", "value": stop},
-        # Kubernetes expands $(VAR) in environment values. Keep identifiers literal.
-        {"name": "PROGRAM_KEYS", "value": json.dumps(selection, ensure_ascii=False).replace("$", r"\u0024")},
-        {"name": "APPLY_PLAN", "value": approval or ""},
     ]
+    if list_after is not None:
+        shell["env"].append({"name": "LIST_AFTER_ID", "value": str(list_after)})
+    else:
+        # Kubernetes expands $(VAR) in environment values. Keep identifiers literal.
+        shell["env"].extend([
+            {"name": "PROGRAM_KEYS", "value": json.dumps(selection, ensure_ascii=False).replace("$", r"\u0024")},
+            {"name": "APPLY_PLAN", "value": approval or ""},
+        ])
     return {"apiVersion": "v1", "kind": "Pod",
             "metadata": {"name": "recover-programs-" + secrets.token_hex(6), "namespace": b.MSA},
             "spec": {"restartPolicy": "Never", "activeDeadlineSeconds": 300,
@@ -68,15 +72,23 @@ def main():
     parser.add_argument("account")
     parser.add_argument("service", choices=("core", "catalog"))
     parser.add_argument("restore", help="Completed restore-xxxxxxxxxxxx Job")
-    parser.add_argument("--program", action="append", required=True, metavar="SOURCE_CODE:ID")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--list-candidates", nargs="?", type=int, const=0, metavar="AFTER_ID",
+                      help="Compare read-only. Use the printed cursor for the next page.")
+    mode.add_argument("--program", action="append", metavar="SOURCE_CODE:ID",
+                      help="Preview an explicit selection. Repeat for up to 100 notices.")
     parser.add_argument("--apply", metavar="PLAN", help="Reviewed preview digest for this exact selection")
     args = parser.parse_args()
     if not re.fullmatch("restore-[a-f0-9]{12}", args.restore):
         parser.error("Invalid restore Job name")
+    try:
+        selective_restore.request_keys(args.program, args.apply, args.list_candidates)
+    except ValueError as exc:
+        parser.error(str(exc))
     with tempfile.TemporaryDirectory() as tmp:
         restore_mysql.configure_cluster(args.account, tmp)
         job = json.loads(b.kube("-n", b.MSA, "get", "job/" + args.restore, "-o", "json"))
-        pod = recovery_pod(args.service, args.restore, job, args.program, args.apply)
+        pod = recovery_pod(args.service, args.restore, job, args.program, args.apply, args.list_candidates)
         resource = "pod/" + pod["metadata"]["name"]
         b.kube("create", "-f", "-", data=json.dumps(pod))
         print(resource, flush=True)
@@ -86,12 +98,23 @@ def main():
 
             b.wait_for(finished, "Check " + resource, timeout=360)
             logs = b.kube("-n", b.MSA, "logs", resource)
-            print(logs)
-            expected = (f"RESTORED {len(args.program)} govbiz_{args.service} {args.apply}" if args.apply
-                        else r"PLAN [0-9a-f]{64}")
+            if args.list_candidates is not None:
+                count = sum(line.startswith("CANDIDATE ") for line in logs.split("\n"))
+                expected = f"CANDIDATES {count} govbiz_{args.service}"
+            elif args.apply:
+                expected = f"RESTORED {len(args.program)} govbiz_{args.service} {args.apply}"
+            else:
+                expected = r"PLAN [0-9a-f]{64}"
             if (b.kube("-n", b.MSA, "get", resource, "-o", "jsonpath={.status.phase}") != "Succeeded"
                     or not re.search("^" + expected + "$", logs, re.MULTILINE)):
+                if args.list_candidates is not None:
+                    for line in logs.split("\n"):
+                        if not line.startswith(("CANDIDATE ", "CANDIDATES ", "PLAN ", "RESTORED ")):
+                            print(line, file=sys.stderr)
+                    raise RuntimeError("Candidate listing not confirmed. Discard partial results and retry.")
+                print(logs)
                 raise RuntimeError("Recovery not confirmed. Inspect current rows before retrying.")
+            print(logs)
         finally:
             b.kube("-n", b.MSA, "delete", resource, "--wait=false")
 

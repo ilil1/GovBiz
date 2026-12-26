@@ -87,21 +87,47 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
 
 예를 들어 오전 10시에 공고 A가 삭제되고 10시 5분에 공고 B가 등록됐다면, 운영 DB는 계속 사용하면서 10시 직전의 복원본에서 A만 가져온다. B와 다른 사용자의 변경은 그대로 남는다.
 
-1. 바이너리 로그와 작업 이력으로 실수로 삭제한 공고의 **제공처와 원본 ID**를 확정한다. 단순히 현재 DB에 없다는 사실만으로 삭제 의도를 판별할 수 없다. 정상 철회, 비활성화, 최신 수집에서 제외된 공고는 대상에서 뺀다.
-2. 영향을 받은 DB에 대해 위의 `restore_mysql.py`를 실행한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB의 내부 번호와 GTID는 서로 다르다. 양쪽 모두 손상됐다면 각 DB의 복원본과 계획을 따로 만들고 각각 검증한다. Ops에는 이 절차를 사용하지 않는다.
-3. 해당 제공처의 수집·Core 반영과 스키마 변경을 잠시 멈추고 복원본을 수정하지 않는다. 복원 Job이 성공한 뒤 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. 기존 EKS 설치 도구와 동일하게 PyYAML이 있는 Python, AWS CLI, kubectl을 사용한다. 아래 예시의 계정, 복원 이름, 공고 ID는 실제 확인한 값으로 교체한다. 복구 Job을 읽고 Pod를 생성·조회·삭제하며 로그를 확인할 권한이 필요하다.
+### 1. 공고 ID 없이 복구 후보 조회
+
+바이너리 로그와 작업 이력에서 삭제 직전의 GTID를 확인하고 위의 `restore_mysql.py`로 해당 DB를 별도 인스턴스에 복원한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB가 모두 손상됐다면 DB별로 GTID를 확인하고 각각 복원·조회·승인한다. Ops에는 공고 선택 복구를 적용하지 않는다.
+
+복원 Job이 성공하면 저장소 루트에서 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. PyYAML을 설치한 Python, AWS CLI, kubectl과 복원 Job 조회, Pod 생성·조회·삭제 및 로그 조회 권한이 필요하다. 아래 예시의 계정과 `restore-*` 이름은 실제 값으로 바꾼다.
 
 ```bash
 account='123456789012'
-request=(python3 infrastructure/eks/scripts/recover_programs.py "$account" core restore-abcdef000123
-         --program BIZINFO:P-1 --program MSIT:P-1)
+recover=(python3 infrastructure/eks/scripts/recover_programs.py "$account" core restore-abcdef000123)
+"${recover[@]}" --list-candidates
+```
+
+두 DB를 읽기 전용으로 비교한다. 복원 시점에 활성 상태였고 운영 DB에 같은 제공처·원본 ID 조합과 같은 내부 번호가 모두 없는 공고를 찾는다. 운영 DB에 비활성 상태로 남은 행이나 대소문자 차이로 키가 충돌하는 행도 제외한다. 출력 예시는 다음과 같다.
+
+```text
+CANDIDATE {"program": "BIZINFO:P-1", "id": 125, "title": "수출기업 지원사업", "last_seen_at": "2026-01-23 09:30:00.000000"}
+CANDIDATES 1 govbiz_core
+```
+
+- `program`이 선택에 쓰는 **제공처와 원본 ID**다. `id`는 해당 DB의 내부 번호, `last_seen_at`은 마지막 수집 시각이다. 삭제 시각은 바이너리 로그에서 확인한다.
+- 한 페이지에 최대 100건을 내부 번호순으로 출력한다. 다음 페이지가 있으면 출력된 안내에 따라 같은 명령에 마지막 번호를 붙인다. 예를 들어 `"${recover[@]}" --list-candidates 125`는 125 다음부터 비교한다. 페이지마다 새로 조회하므로 중간에 동기화가 진행되면 처음부터 다시 확인한다.
+- `SKIPPED`는 제공처의 공개 버전이 바뀌었거나 원본 행 검증에 실패해 제외한 대상이다. `CANDIDATES 0`은 해당 페이지에 복구 가능한 후보가 없다는 뜻이다. 조회 결과에는 승인용 `PLAN`이 없고 `--program` 또는 `--apply`와 조회를 함께 실행할 수 없다.
+
+### 2. 실수로 삭제한 공고 선택 및 미리보기
+
+목록만으로는 삭제 의도를 판단할 수 없다. 작업 이력과 제공처 원문을 확인해 정상 철회·수집 제외 건을 빼고, 해당 제공처 수집·Core 반영과 스키마 변경을 잠시 멈춘다. 복원본은 수정하지 않는다. 공고를 1~100건까지 직접 지정한다. 공고 ID를 이미 알면 복원 완료 후 위의 `recover` 명령을 정의하고 목록 조회만 생략할 수 있다.
+
+```bash
+request=("${recover[@]}" --program 'BIZINFO:P-1')
 "${request[@]}"
 ```
 
-기본 실행은 두 DB에서 읽기 전용이다. 한 번에 1~100건을 지정한다. 출력된 GTID, 공고 ID, 기존 내부 번호와 마지막 수집 시각을 대조한다. 승인할 때만 출력된 `PLAN` 뒤의 64자리 값을 사용한다.
+여러 공고를 선택하려면 `--program 'MSIT:P-1'`처럼 옵션을 반복한다. 미리보기도 읽기 전용이다. 출력된 GTID, 공고 ID, 기존 내부 번호와 마지막 수집 시각을 대조한다.
+
+### 3. 검토한 공고만 적용
+
+선택이 맞으면 미리보기 결과의 `PLAN` 뒤에 있는 64자리 값만 입력한다. 선택을 바꾸면 다시 미리본다. **이 명령에서만 운영 DB에 공고를 삽입한다.**
 
 ```bash
-read -r -p '검토한 PLAN 값 입력 ' plan
+printf '%s' '검토한 PLAN 값 입력 '
+read -r plan
 "${request[@]}" --apply "$plan"
 ```
 
@@ -123,4 +149,4 @@ read -r -p '검토한 PLAN 값 입력 ' plan
 
 [AI Canary 실증](../../gitops/docs/ai-canary.md)은 운영용 AI 분석 쿼리와 지표 수집 코드를 격리된 kind에서 실행한다. [Core 실증](../../gitops/docs/core-canary.md)과 별도 실행할 수 있다.
 
-저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 실제 삭제 직전 복원과 선택 복구를 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.
+저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 삭제 직전 복원, 후보 조회·페이지 이동, 선택 복구와 이후 변경 보존을 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.

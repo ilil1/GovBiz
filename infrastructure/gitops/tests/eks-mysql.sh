@@ -27,7 +27,7 @@ run_shell() {
     -v "$PWD/mysql.py:/scripts/mysql.py:ro" -e SCHEMA=govbiz_core -e ARCHIVE_DATE="$(date -u +%F)" -e STOP_AFTER \
     --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED -uroot -h "$id-$1" --passwords-from-stdin --py -f /scripts/mysql.py
 }
-unset STOP_AFTER
+unset STOP_AFTER LIST_AFTER_ID
 export MYSQL_PASSWORD="$(openssl rand -hex 24)"
 for service in core catalog; do
   schema="govbiz_$service"
@@ -54,6 +54,12 @@ PY
             UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7) ids;
     UPDATE support_program SET is_source_present=0 WHERE id=7;"
 done
+# A deletion larger than one page must remain discoverable without knowing the IDs.
+sql source "USE govbiz_core;
+  INSERT INTO support_program (id,source_code,source_program_id,title,organization,summary,categories,
+    regions,target_description,application_period_raw,source_url)
+    WITH RECURSIVE ids(n) AS (SELECT 101 UNION ALL SELECT n+1 FROM ids WHERE n<200)
+    SELECT n,'MSIT',CONCAT('PAGE-',n),'추가 공고','기관','요약','[]','[]','기업','기간','url' FROM ids;"
 sql source 'CREATE TABLE govbiz_core.items(id INT PRIMARY KEY); INSERT INTO govbiz_core.items VALUES(1)'
 run_shell source
 sql source 'INSERT INTO govbiz_core.items VALUES(2)'
@@ -65,7 +71,7 @@ sql source "START TRANSACTION;
 point=$(sql source "SELECT CONCAT(@@server_uuid,':',SUBSTRING_INDEX(@@gtid_executed,'-',-1))")
 sql source 'START TRANSACTION;
   DELETE FROM govbiz_core.items;
-  DELETE FROM govbiz_core.support_program WHERE id IN (1,2,3,4,5,7);
+  DELETE FROM govbiz_core.support_program WHERE id IN (1,2,3,4,5,7) OR id BETWEEN 101 AND 200;
   DELETE FROM govbiz_catalog.support_program WHERE id IN (1,2);
   COMMIT;'
 run_shell source
@@ -78,7 +84,7 @@ test "$(sql target 'SELECT GROUP_CONCAT(id ORDER BY id) FROM govbiz_core.items')
 recover() {
   printf '%s\n' "$MYSQL_ROOT_PASSWORD" | docker run --rm -i --network "$id" \
     -v "$PWD/selective_restore.py:/scripts/selective_restore.py:ro" -e STOP_AFTER -e SCHEMA="govbiz_$1" \
-    -e TARGET_HOST="$id-source" -e MYSQL_PASSWORD -e PROGRAM_KEYS="$2" -e APPLY_PLAN="${3:-}" \
+    -e TARGET_HOST="$id-source" -e MYSQL_PASSWORD -e LIST_AFTER_ID -e PROGRAM_KEYS="$2" -e APPLY_PLAN="${3:-}" \
     --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED \
     -uroot -h "$id-target" --passwords-from-stdin --py -f /scripts/selective_restore.py
 }
@@ -94,6 +100,10 @@ rejected() {
 }
 one='["BIZINFO:P-1"]'
 pair='["BIZINFO:P-1","BIZINFO:P-2"]'
+LIST_AFTER_ID=0 rejected 'Cannot combine' core "$one" "$(printf '%064d' 1)"
+catalog_candidates=$(LIST_AFTER_ID=0 recover catalog null)
+grep -Fxq 'CANDIDATES 2 govbiz_catalog' <<< "$catalog_candidates"
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_catalog.support_program WHERE id<=2')" = 0
 plan=$(preview core "$one")
 pair_plan=$(preview core "$pair")
 test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.support_program')" = 1
@@ -105,6 +115,23 @@ sql source "USE govbiz_core;
     FROM (SELECT 3 n,'NEW' k UNION ALL SELECT 9,'p-4' UNION ALL SELECT 10,'P-2') fresh;
   UPDATE support_program SET is_source_present=0 WHERE id=10;"
 current=$(sql source 'SELECT * FROM govbiz_core.support_program ORDER BY id')
+# Inactive, re-created, case-equivalent and reused IDs must not appear. A matching
+# ID at another provider is independent. Listing must not generate an approval.
+first=$(LIST_AFTER_ID=0 recover core null)
+second=$(LIST_AFTER_ID=198 recover core null)
+grep -Fxq 'CANDIDATES 100 govbiz_core' <<< "$first"
+grep -Fq -- '--list-candidates 198' <<< "$first"
+grep -Fxq 'CANDIDATES 2 govbiz_core' <<< "$second"
+python3 - "$first" "$second" <<'PY'
+import json
+import sys
+lines = (sys.argv[1] + "\n" + sys.argv[2]).splitlines()
+assert not any(line.startswith(("PLAN ", "RESTORED ")) for line in lines)
+rows = [json.loads(line.removeprefix("CANDIDATE ")) for line in lines if line.startswith("CANDIDATE ")]
+assert [row["program"] for row in rows] == ["BIZINFO:P-1", "BIZINFO:P-5"] + [f"MSIT:PAGE-{n}" for n in range(101, 201)]
+assert rows[0]["title"] == "삭제 직전" and rows[0]["last_seen_at"] == "2026-01-01 12:34:56.123456"
+PY
+test "$(sql source 'SELECT * FROM govbiz_core.support_program ORDER BY id')" = "$current"
 rejected 'identity conflict' core "$pair" "$pair_plan"
 rejected 'identity conflict' core '["BIZINFO:P-3"]'
 rejected 'identity conflict' core '["BIZINFO:P-4"]'
@@ -128,11 +155,17 @@ test "$(sql source 'SELECT COUNT(*) FROM govbiz_catalog.support_program WHERE id
 sql source "ALTER USER 'govbiz_catalog'@'%' WITH MAX_UPDATES_PER_HOUR 0"
 recover catalog "$pair" "$catalog_plan"
 test "$(sql source 'SELECT * FROM govbiz_catalog.support_program ORDER BY id')" = "$(sql target 'SELECT * FROM govbiz_catalog.support_program ORDER BY id')"
+grep -Fxq 'CANDIDATES 0 govbiz_catalog' <<< "$(LIST_AFTER_ID=0 recover catalog null)"
 remaining='["BIZINFO:P-5"]'
 last_plan=$(preview core "$remaining")
 sql source "INSERT INTO govbiz_core.support_program_sync_status (source_code,published_generation) VALUES ('BIZINFO',12)"
 rejected 'Publication changed' core "$remaining" "$last_plan"
+changed=$(LIST_AFTER_ID=0 recover core null)
+grep -Fq 'SKIPPED BIZINFO' <<< "$changed"
+grep -Fxq 'CANDIDATES 100 govbiz_core' <<< "$changed"
+if grep -Fq 'BIZINFO:P-5' <<< "$changed"; then exit 1; fi
 sql source 'ALTER TABLE govbiz_core.support_program MODIFY title VARCHAR(501) NOT NULL'
 rejected 'Schema mismatch' core "$remaining" "$last_plan"
+LIST_AFTER_ID=0 rejected 'Schema mismatch' core null
 test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.support_program WHERE id=5')" = 0
-printf '%s\n' 'Verified GTID recovery, selective Core/Catalog inserts and preservation of subsequent writes.'
+printf '%s\n' 'Verified GTID recovery, read-only candidate discovery, selective Core/Catalog inserts and preservation of subsequent writes.'
