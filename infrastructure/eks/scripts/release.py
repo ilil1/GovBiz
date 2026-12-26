@@ -525,26 +525,17 @@ def web_required(sha):
     ))
 
 
-def promote_web(sha, deployment_url):
-    team, project_id, token = vercel_credentials()
-    url = urlsplit(deployment_url)
+def staged_deployment_id(sha, deployment_url, team, project_id, token):
+    """Only the project's unique production build URL may receive the browser check."""
+    require(gate.valid_sha(sha), "Invalid web source SHA")
     require(
-        url.scheme == "https"
-        and re.fullmatch(r"[a-z0-9-]+\.vercel\.app", url.netloc)
-        and url.path in ("", "/")
-        and not url.query
-        and not url.fragment,
+        re.fullmatch(r"https://[a-z0-9-]+\.vercel\.app/?", deployment_url)
+        and deployment_url.rstrip("/") != "https://govbiz.vercel.app",
         "Expected one Vercel deployment URL",
     )
+    url = urlsplit(deployment_url)
     deployment = vercel_api(
         "/v13/deployments/" + quote(url.netloc, safe=""), team, token
-    )
-    # Vercel omits lastAliasRequest unless rollbackInfo is explicitly requested.
-    project_path = "/v9/projects/" + project_id + "?rollbackInfo=true"
-    project = vercel_api(project_path, team, token)
-    require(
-        project.get("id") == project_id and project.get("accountId") == team,
-        "Vercel project does not belong to the configured team",
     )
     require(
         deployment.get("projectId") == project_id, "Vercel deployment project mismatch"
@@ -562,6 +553,23 @@ def promote_web(sha, deployment_url):
     deployment_id = deployment.get("id", "")
     require(
         re.fullmatch(r"dpl_[A-Za-z0-9]+", deployment_id), "Invalid Vercel deployment ID"
+    )
+    return deployment_id
+
+
+def promote_web(sha, deployment_url):
+    team, project_id, token = vercel_credentials()
+    deployment_id = staged_deployment_id(sha, deployment_url, team, project_id, token)
+    require(
+        deployment_id == os.environ.get("VERIFIED_DEPLOYMENT_ID"),
+        "Only the deployment verified by Playwright can be promoted",
+    )
+    # Vercel omits lastAliasRequest unless rollbackInfo is explicitly requested.
+    project_path = "/v9/projects/" + project_id + "?rollbackInfo=true"
+    project = vercel_api(project_path, team, token)
+    require(
+        project.get("id") == project_id and project.get("accountId") == team,
+        "Vercel project does not belong to the configured team",
     )
     check(sha)  # Main or required CI may change during the Vercel reads.
     # A promotion-only rerun or a delayed runner must not reuse an old health check.
@@ -609,7 +617,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("gate", "check", "publish", "web-plan", "verification-mode", "web-source", "web-promote"),
+        choices=("gate", "check", "publish", "web-plan", "verification-mode", "web-source", "web-candidate", "web-promote"),
     )
     parser.add_argument("--sha")
     parser.add_argument("--output", type=Path)
@@ -635,6 +643,13 @@ def main():
             print("verification_mode=" + mode, file=output)
     elif args.command == "web-source":
         web_source(args.sha, args.output)
+    elif args.command == "web-candidate":
+        require(args.deployment_url_file, "Deployment URL file is required")
+        url = args.deployment_url_file.read_text().strip()
+        deployment_id = staged_deployment_id(args.sha, url, *vercel_credentials())
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("deployment_url=" + url.rstrip("/"), file=output)
+            print("deployment_id=" + deployment_id, file=output)
     else:
         require(
             args.deployment_url_file and args.output,

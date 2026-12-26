@@ -83,10 +83,13 @@ def fixture_api(runs, comparisons, jobs=None):
 
 
 class AffectedJobsTests(unittest.TestCase):
-    def test_browser_verifier_and_its_tests_select_web_ci(self):
-        for path in ("infrastructure/eks/scripts/web_browser.mjs",
-                     "infrastructure/gitops/tests/test_web_browser.mjs"):
-            self.assertIn("frontend", policy.affected_jobs([path])["ci.yml"])
+    def test_web_candidate_changes_require_browser_and_release_workflow_checks(self):
+        for path in (".github/workflows/eks-release.yml", "infrastructure/eks/scripts/release.py",
+                     "infrastructure/eks/scripts/web_browser.mjs", "infrastructure/gitops/tests/test_web_browser.mjs"):
+            with self.subTest(path=path):
+                jobs = policy.affected_jobs([path])
+                self.assertIn("frontend", jobs["ci.yml"])
+                self.assertIn("kubernetes-manifests", jobs["infra-ci.yml"])
 
     def test_gradle_dockerfiles_also_require_parallel_image_checks(self):
         for service in ("core-service", "catalog-service"):

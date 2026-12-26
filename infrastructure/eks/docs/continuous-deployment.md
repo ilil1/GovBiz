@@ -115,11 +115,13 @@ flowchart LR
     X -->|조회 실패 · 차단 상태 · 기한 초과| AB[웹 전환 차단]
     X -->|복구 또는 동기화 대기| Z[15초 후 전체 재조회 · 최대 30분]
     Z --> HEALTH
-    X -->|성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
-    K --> BEFORE[Playwright · 현재 운영 홈과 로그인 화면 캡처]
-    BEFORE --> AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
+    X -->|성공| BEFORE[web-build · 현재 운영 홈과 로그인 화면 캡처]
+    BEFORE --> K[Vercel 신규 버전 빌드 · 고유 URL과 배포 ID 확인]
+    K --> CANDIDATE{Playwright · 신규 버전 화면 4개와 SHA 일치}
+    CANDIDATE -->|실패 · 검사 결과 보관| AB
+    CANDIDATE -->|통과| AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
     AC -->|비정상 또는 조회 실패| AB
-    AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
+    AC -->|모두 Healthy| AD[web-promote · 검사한 배포 ID와 SHA · 최신 CI · 검사 시각 확인]
     AD -->|검증 성공| AE[운영 도메인 전환 후 배포 ID 확인]
     AD -->|검증 실패| AB
     AE --> AFTER[Playwright · 운영 HTML과 화면 및 콘솔 확인]
@@ -239,25 +241,30 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
-1. `release-plan`의 검증 모드가 `web`이고 `release-check`가 성공하고 워크플로가 취소되지 않은 경우에만 `web-build`가 시작된다. `web-build`는 최신 CI를 다시 확인하고 배포용 HTML에 승인된 SHA를 표시한 뒤 Vercel에 `--prod --skip-domain`으로 배포한다. 운영 주소에서 전환 전 화면을 캡처하고 배포 URL과 이번 실행의 캡처 아티팩트 이름을 전달한다.
+1. `release-plan`의 검증 모드가 `web`이고 `release-check`가 성공하고 워크플로가 취소되지 않은 경우에만 `web-build`가 시작된다. 최신 CI를 다시 확인하고 배포용 HTML에 승인된 SHA를 표시한다. 기존 운영 화면을 캡처한 뒤 Vercel에 `--prod --skip-domain`으로 배포한다. [배포 스크립트](../scripts/release.py)의 `web-candidate`가 CLI가 반환한 고유 URL을 Vercel API로 조회해 프로젝트, URL, SHA, Production 대상, `READY` 상태와 배포 ID를 확인한다. 이 URL에서 Playwright 검사가 성공해야 `verified_deployment_id`를 다음 작업에 전달한다.
 2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
-3. `web-promote`는 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태를 먼저 확인한다. 최신 main과 필수 CI는 전환 직전과 운영 배포 ID 일치 확인 후에 각각 검증한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
+3. `web-promote`는 고유 URL을 다시 조회한다. 같은 커밋을 다시 빌드했더라도 배포 ID가 Playwright를 통과한 ID와 다르거나 검사 기록이 없으면 전환하지 않는다. 프로젝트·소스 SHA·준비 상태를 확인하고 전환 직전에 최신 main, 필수 CI와 최종 검사 시각을 확인한다. 최종 검사는 현재 워크플로 실행 회차에서 5분 이내에 완료돼야 한다. 전환 후 실제 운영 배포 ID를 대조하고 최신 main과 필수 CI를 다시 검증한다.
 4. 전환을 확인한 직후 같은 운영 주소에서 Playwright 검사를 실행한다. 검사에 실패해도 도메인 전환 기록과 화면 검사 결과는 각각 저장한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
 
 ### 운영 웹 화면 검증
 
-[브라우저 검사](../scripts/web_browser.mjs)는 웹을 전환하는 배포에서만 실행한다. 매번 로그인 이력이 없는 Chromium으로 [홈](https://govbiz.vercel.app/)과 [로그인](https://govbiz.vercel.app/login)을 PC 1440×900, 모바일 390×844 크기로 각각 연다. 운영 주소의 GET 요청만 허용한다. 비밀번호 입력, 폼 제출, AI 요청은 하지 않는다.
+[브라우저 검사](../scripts/web_browser.mjs)는 웹을 배포할 때만 실행한다. 매번 로그인 이력이 없는 Chromium으로 홈(`/`)과 로그인(`/login`)을 PC 1440×900, 모바일 390×844 크기로 각각 연다. GET 요청만 허용하며 비밀번호 입력, 폼 제출, AI 요청은 하지 않는다.
 
 | 검사 | 판정 |
 | --- | --- |
-| 전환 전 | 기존 사이트가 응답하지 않으면 경고를 남기고 전환 후 검사는 진행한다. 캡처가 없으면 해당 화면은 비교 불가로 표시한다. |
-| 전환 후 | HTML의 `govbiz-release`가 승인된 SHA와 다르거나 경로가 달라지면 실패한다. 홈 검색창과 로그인 이메일·비밀번호·제출 버튼의 표시와 활성화, 가로 넘침도 확인한다. |
-| 오류 | 콘솔 오류, 처리되지 않은 예외, 리소스 요청 실패, HTTP 4xx·5xx는 전환 후 검사 실패로 처리한다. 익명 세션 조회 `GET /api/v1/auth/me`의 401과 해당 브라우저 메시지만 제외한다. |
+| 기존 운영 화면 `before` | [운영 주소](https://govbiz.vercel.app/)를 비교 기준으로 캡처한다. 기존 화면의 오류는 경고로 남기고 신규 배포 검사로 진행한다. 캡처가 없으면 해당 화면은 비교 불가로 표시한다. |
+| 신규 배포 `candidate` | [Vercel 배포 고유 URL](https://vercel.com/docs/deployments/promoting-a-deployment)에서 네 화면을 검사한다. 한 화면이라도 실패하면 `web-build`가 실패하고 최종 상태 확인과 도메인 전환을 생략한다. |
+| 전환 후 `after` | 운영 주소에서 네 화면을 다시 검사한다. 이때는 실제 운영 미들웨어를 거쳐 API에 연결하고 전환 전 운영 화면과 비교한다. |
+| 신규 배포와 전환 후의 통과 조건 | HTML의 `govbiz-release`가 승인된 SHA와 일치하고 주소가 유지돼야 한다. 홈 검색창과 로그인 이메일·비밀번호·제출 버튼이 보이고 활성화돼야 한다. 가로 넘침, 캡처 실패, 콘솔 오류, 처리되지 않은 예외, 리소스 요청 실패, HTTP 4xx·5xx가 있으면 실패한다. 익명 세션 조회 `GET /api/v1/auth/me`의 401과 해당 브라우저 메시지만 제외한다. |
 | 화면 차이 | 같은 크기의 첫 화면을 비교한다. RGB 중 한 채널이라도 차이가 16을 넘는 픽셀을 붉게 표시하고 전체 픽셀 대비 비율을 계산한다. 의도한 UI 변경도 있으므로 차이만으로 배포를 실패시키지 않는다. |
 
-Actions 요약에서 화면별 오류와 변경률을 확인한다. `web-browser-<실행 ID>-<시도 번호>`에 `before/`, `after/`의 PNG·`report.json`과 `diff/`의 강조 이미지를 7일간 보관한다. 콘솔 원문이나 세션 쿠키는 보고서에 기록하지 않는다. 전환 전 자료를 전달하는 `web-baseline-…`은 1일, Vercel 전환 기록 `vercel-release`는 30일간 보관한다.
+[웹 미들웨어](../../../frontend/web/middleware.ts)는 운영 주소에서만 API를 허용한다. 신규 배포 검사에서는 HTML과 정적 파일을 고유 URL에서 받아 실행한다. 브라우저가 요청한 `/api/v1/plan-usage`, `/api/v1/support-programs/readiness`, `/api/v1/auth/me`만 검사 스크립트가 운영 주소에 익명으로 조회해 화면에 전달한다. 쿠키와 인증 헤더는 전달하지 않는다. 다른 API, 외부 호스트, 리디렉션은 차단한다. 이 단계에서 운영 API가 응답하지 않아도 전환을 중단한다. 신규 미들웨어의 실제 연결은 전환 후 검사에서 확인한다.
+
+배포 고유 URL에 Vercel 인증이 필요한 경우에만 [자동화용 보호 키](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)를 아래 GitHub 환경에 등록한다. 키는 신규 검사 단계에서 확인한 배포 호스트의 요청 헤더에만 사용한다. 접근이 거부되거나 인증 화면으로 이동하면 검사에 실패한다.
+
+Actions 요약에서 화면별 오류와 변경률을 확인한다. `web-candidate-<실행 ID>-<시도 번호>`에는 검사에 실패한 경우에도 생성된 PNG와 `report.json`을 7일간 보관한다. `web-browser-<실행 ID>-<시도 번호>`에는 `before/`, `after/`의 PNG·`report.json`과 `diff/`의 강조 이미지를 7일간 보관한다. 콘솔 원문이나 세션 쿠키는 보고서에 기록하지 않는다. 전환 전 자료를 전달하는 `web-baseline-…`은 1일, Vercel 전환 기록 `vercel-release`는 30일간 보관한다.
 
 **전환 후 실패** 시 `web-promote`가 실패해도 이미 전환한 운영 도메인은 유지된다. 이 결과로 EKS 자동 롤백을 시작하지 않는다. 보고서에서 오류가 발생한 화면과 SHA를 확인하고 수정한다. 웹 입력이 그대로인 상태에서 다시 배포해 확인하려면 `workflow_dispatch`에서 `target=all`, `force_web=true`를 선택한다.
 
@@ -316,7 +323,7 @@ node --test infrastructure/gitops/tests/test_web_browser.mjs
 - EKS에서는 코드나 최종 배포 설정이 변경된 서비스만 갱신한다.
   `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
-  운영 주소 전환을 보류한다. 빌드 후 필수 Application 15개의 상태와 main SHA, 필수 CI를 다시 검사한 뒤 `promote`한다.
+  운영 주소 전환을 보류한다. 고유 URL에서 Playwright 검사를 통과하면 필수 Application 15개의 상태와 main SHA, 필수 CI를 다시 검사한 뒤 같은 배포 ID를 `promote`한다.
   [`vercel.json`](../../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
 
@@ -554,7 +561,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 workflow·배포 코드가 main에 병합되고 필수 CI가 모두 통과한 뒤에만
    repository variable `EKS_RELEASE_ENABLED=true`로 활성화한다.
 9. main에서 첫 workflow dispatch를 실행한다. CodeBuild job 기동 → 고정 digest ECR 발행 →
-   Kustomize 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel 빌드 → 필수 인프라 최종 검사 → 운영 전환까지 확인한다.
+   Kustomize 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel 빌드 → 신규 화면 검사 → 필수 인프라 최종 검사 → 운영 전환 → 운영 화면 검사까지 확인한다.
    이후 main 병합의 CI 완료 이벤트가 같은 경로를 실행한다. 오래된 SHA는 배포하지 않는다.
 
 `workflow_run`의 실행 주체가 허용한 GitHub ID와 다르면 CodeBuild가 시작되지 않을 수 있다.
@@ -629,6 +636,7 @@ Vercel 프로젝트 생성·요금제 선택은 개인 계정에서 진행한다
 | `eks-production` variable | `VERCEL_ORG_ID` | Vercel 소유 팀·계정 ID |
 | 같은 위치 | `VERCEL_PROJECT_ID` | 위에서 만든 웹 프로젝트 ID |
 | 같은 environment의 Secret | `VERCEL_TOKEN` | 해당 프로젝트 배포 권한의 토큰. Git·채팅에 기록하지 않음 |
+| 같은 environment의 Secret | `VERCEL_AUTOMATION_BYPASS_SECRET` | 고유 URL이 보호된 경우에만 필요한 프로젝트의 자동화용 키. Playwright 신규 배포 검사 단계에만 전달 |
 
 리전은 이 시연의 `ap-southeast-2`로 고정한다. CodeBuild·ECR·로그와 Vercel 이용량은
 기존 EKS 노드 비용 외에 발생할 수 있으므로 시연 예산에 추가한다.

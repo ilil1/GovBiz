@@ -647,12 +647,15 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("vercel promote", steps)
         self.assertNotIn("web-promote", steps)
         self.assertEqual(web["outputs"]["deployment_url"], "${{ steps.stage.outputs.deployment_url }}")
-        self.assertIn('echo "deployment_url=$url" >> "$GITHUB_OUTPUT"', steps)
+        self.assertIn('release.py web-candidate --sha "$SOURCE_SHA"', steps)
+        self.assertEqual(web["outputs"]["verified_deployment_id"],
+                         "${{ steps.candidate.outcome == 'success' && steps.stage.outputs.deployment_id || '' }}")
         self.assertEqual(final["needs"], ["gate", "web-build"])
         self.assertEqual(final["runs-on"], backend["runs-on"])
         self.assertEqual(final["permissions"], {"contents": "read", "actions": "read"})
         self.assertNotIn("VERCEL_TOKEN", final["env"])
         self.assertIn("needs.web-build.result == 'success'", final["if"])
+        self.assertIn("needs.web-build.outputs.verified_deployment_id != ''", final["if"])
         health, = [s for s in final["steps"] if s.get("id") == "health"]
         self.assertNotIn("if", health)
         for step in (final, health):
@@ -669,6 +672,7 @@ class EksReleaseTests(unittest.TestCase):
             self.assertEqual(job["environment"], "eks-production")
         switch, = [s for s in promote["steps"] if "release.py web-promote" in s.get("run", "")]
         self.assertEqual(switch["env"]["DEPLOYMENT_URL"], "${{ needs.web-build.outputs.deployment_url }}")
+        self.assertEqual(switch["env"]["VERIFIED_DEPLOYMENT_ID"], "${{ needs.web-build.outputs.verified_deployment_id }}")
         for env, key in (("FINAL_HEALTH_ATTEMPT", "attempt"), ("FINAL_HEALTH_TIMESTAMP", "checked_at")):
             self.assertEqual(switch["env"][env], "${{ needs.final-health-check.outputs." + key + " }}")
             self.assertEqual(final["outputs"][key], "${{ steps.health.outputs." + key + " }}")
@@ -751,7 +755,7 @@ class VercelPromotionTests(unittest.TestCase):
             self.assertIn(f'<meta name="govbiz-release" content="{SHA}">', html.split("</head>")[0])
             self.assertEqual(original.read_text(), content)
 
-    def test_verify_public_browser_only_around_the_existing_web_switch(self):
+    def test_candidate_is_mandatory_before_final_health_and_operating_domain_check(self):
         jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
         build, promote = jobs["web-build"], jobs["web-promote"]
         before, after = build["steps"], promote["steps"]
@@ -759,18 +763,40 @@ class VercelPromotionTests(unittest.TestCase):
         def position(steps, needle):
             return next(i for i, step in enumerate(steps) if needle in step.get("run", ""))
 
-        self.assertLess(position(before, "vercel deploy"), position(before, "web_browser.mjs before"))
+        self.assertLess(position(before, "web_browser.mjs before"), position(before, "vercel deploy"))
+        stage = before[position(before, "vercel deploy")]
+        self.assertLess(stage["run"].index("vercel deploy"), stage["run"].index("release.py web-candidate"))
+        self.assertLess(position(before, "vercel deploy"), position(before, "web_browser.mjs candidate"))
+        candidate = before[position(before, "web_browser.mjs candidate")]
+        self.assertEqual(candidate["id"], "candidate")
+        self.assertNotIn("if", candidate)
+        self.assertNotIn("continue-on-error", candidate)
+        self.assertEqual(candidate["env"]["DEPLOYMENT_URL"], "${{ steps.stage.outputs.deployment_url }}")
+        self.assertEqual(candidate["env"]["VERCEL_AUTOMATION_BYPASS_SECRET"],
+                         "${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}")
+        self.assertEqual([s for job in jobs.values() for s in job["steps"]
+                          if "VERCEL_AUTOMATION_BYPASS_SECRET" in str(s)], [candidate])
+        evidence, = [s for s in before if "web-browser/candidate" in str(s.get("with", {}))]
+        self.assertIn("steps.candidate.outcome == 'failure'", evidence["if"])
+        self.assertIn("!cancelled()", evidence["if"])
+        self.assertIn("github.run_attempt", evidence["with"]["name"])
+        self.assertIn("needs.web-build.result == 'success'", promote["if"])
+        self.assertIn("needs.final-health-check.result == 'success'", promote["if"])
         self.assertIn("github.run_attempt", build["outputs"]["baseline"])
         self.assertIn("needs.web-build.outputs.baseline", str(after))
         self.assertLess(position(after, "release.py web-promote"), position(after, "web_browser.mjs after"))
         self.assertIn("always()", after[-1]["if"])
         self.assertIn("web-browser", after[-1]["with"]["name"])
-        for job in (build, promote):
+        for job, count in ((build, 2), (promote, 1)):
             self.assertNotIn("VERCEL_TOKEN", job["env"])
             self.assertNotIn("GH_TOKEN", job["env"])
             self.assertIn("--frozen-lockfile", str(job["steps"]))
             self.assertIn("playwright-core install", str(job["steps"]))
-            self.assertEqual(sum("web_browser.mjs" in str(step) for step in job["steps"]), 1)
+            browsers = [step for step in job["steps"] if "web_browser.mjs" in step.get("run", "")]
+            self.assertEqual(len(browsers), count)
+            for step in browsers:
+                for key in ("VERCEL_TOKEN", "GH_TOKEN"):
+                    self.assertNotIn(key, step.get("env", {}))
         frontend = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]["frontend"]
         self.assertLess(position(frontend["steps"], "govbiz-web build"),
                         position(frontend["steps"], "test_web_browser.mjs"))
@@ -792,6 +818,7 @@ class VercelPromotionTests(unittest.TestCase):
                     "VERCEL_ORG_ID": "team_Test",
                     "VERCEL_PROJECT_ID": "prj_Test",
                     "VERCEL_TOKEN": "test-token",
+                    "VERIFIED_DEPLOYMENT_ID": "dpl_Test",
                     "GITHUB_RUN_ATTEMPT": "2",
                     "FINAL_HEALTH_ATTEMPT": "2",
                     "FINAL_HEALTH_TIMESTAMP": str(int(release.time.time())),
@@ -811,6 +838,32 @@ class VercelPromotionTests(unittest.TestCase):
             "lastAliasRequest": {"toDeploymentId": "dpl_Test", "jobStatus": status},
             "targets": {"production": {"id": "dpl_Test"}},
         }
+
+    def test_candidate_outputs_only_validated_canonical_url_and_id_without_promoting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target, output = Path(tmp) / "url", Path(tmp) / "out"
+            target.write_text(self.url + "/\n")
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
+                patch.object(release.sys, "argv", [
+                    "release.py", "web-candidate", "--sha", SHA, "--deployment-url-file", str(target),
+                ]),
+                patch.object(release, "vercel_api", return_value=self.deployment) as api,
+            ):
+                release.main()
+            self.assertEqual(output.read_text().splitlines(), ["deployment_url=" + self.url, "deployment_id=dpl_Test"])
+            api.assert_called_once_with("/v13/deployments/govbiz-test-team.vercel.app", "team_Test", "test-token")
+
+    def test_unverified_or_replaced_deployment_cannot_be_promoted_even_at_same_sha(self):
+        for verified in ("", "dpl_Other"):
+            with (
+                self.subTest(verified=verified),
+                patch.dict(os.environ, VERIFIED_DEPLOYMENT_ID=verified),
+                patch.object(release, "vercel_api", side_effect=[self.deployment, self.project]) as api,
+                self.assertRaisesRegex(ValueError, "Playwright"),
+            ):
+                release.promote_web(SHA, self.url)
+            self.assertFalse(any("POST" in call.args for call in api.call_args_list))
 
     def test_web_plan_compares_production_with_full_web_inputs(self):
         from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -986,6 +1039,10 @@ class VercelPromotionTests(unittest.TestCase):
         with patch.object(release, "vercel_api") as api:
             for url in (
                 "http://govbiz-test.vercel.app",
+                "https://govbiz.vercel.app",
+                "https://govbiz-test.vercel.app/other",
+                "https://govbiz-test.vercel.app:443",
+                "https://govbiz-test.vercel.app@other.vercel.app",
                 "https://evil.example",
                 self.url + "?token=x",
                 self.url + "\n" + self.url,
