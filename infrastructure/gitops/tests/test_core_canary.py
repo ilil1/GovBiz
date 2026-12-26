@@ -39,6 +39,8 @@ class CoreCanaryTests(unittest.TestCase):
             pod = rollout["spec"]["template"]["spec"]
             core, proxy = pod["containers"]
             self.assertEqual(core["imagePullPolicy"], "Never")
+            self.assertIn({"name": "GOVBIZ_CANARY_METRICS", "value": "true"}, core["env"])
+            self.assertEqual({port["port"] for port in preview["spec"]["ports"]}, {8080, 9091})
             self.assertEqual(core["readinessProbe"], base["spec"]["template"]["spec"]["containers"][0]["readinessProbe"])
             self.assertFalse(pod["enableServiceLinks"])
             self.assertEqual(proxy["env"][0]["value"], case)
@@ -49,6 +51,17 @@ class CoreCanaryTests(unittest.TestCase):
             self.assertIn("duration", pause["pause"])
             self.assertEqual(check["analysis"]["args"][0]["value"], case)
             self.assertEqual(check["analysis"]["templates"][0]["templateName"], analysis["metadata"]["name"])
+
+    def test_core_scrape_uses_the_application_port_in_addition_to_the_fault_probe(self):
+        resources = []
+        with patch.object(lab, "runtime_secret"), patch.object(lab, "pod"), patch.object(lab, "source"), \
+                patch.object(lab, "apply", resources.append), patch.object(lab, "init_repo"):
+            lab.setup()
+        config, = [r["data"]["prometheus.yml"] for r in resources if r["metadata"]["name"] == "metrics"]
+        jobs = {j["job_name"]: j for j in yaml.safe_load(config)["scrape_configs"]}
+        self.assertEqual(jobs["core"]["metrics_path"], "/internal/core-metrics")
+        self.assertEqual(jobs["core"]["static_configs"], [{"targets": ["preview:8080"]}])
+        self.assertEqual(jobs["core-canary"]["static_configs"], [{"targets": ["preview:9091"]}])
 
     def test_metrics_must_not_pass_with_no_samples(self):
         metric = lab.manifests("good", "local:trial")[2]["spec"]["metrics"][0]
@@ -111,6 +124,7 @@ class CoreCanaryTests(unittest.TestCase):
         script = LAB / "run.sh"
         subprocess.run(["bash", "-n", script], check=True)
         workflow = yaml.load((ROOT / ".github/workflows/core-canary.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertIn("backend/core-service/*.gradle", workflow["on"]["pull_request"]["paths"])
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertIn(str(script.relative_to(ROOT)), str(workflow["jobs"]))
         self.assertIn("trap cleanup EXIT", script.read_text())

@@ -22,7 +22,7 @@ JDK 21의 `JAVA_HOME`을 지정하면 Gradle로 현재 Core bootJar를 빌드한
 1. Argo CD Core와 Argo Rollouts를 설치하고, [Core Base](../applications/base/core-service/deployment.yaml)의 Pod 설정을 사용해 테스트용 Rollout을 만든다. 실서비스 연동을 위해 필요한 운영 자격 증명은 가져오지 않는다. 공고 동기화와 Langfuse 연동을 끄고 세션 키는 무작위로 만든다.
 2. 임시 Git의 `govbiz-core/v1.*` 태그를 Argo CD가 감지하고 자동 동기화한다. 정상 버전이 `Synced` 및 `Healthy`가 되면 다음 태그를 발행한다.
 3. 복제본 2개 중 후보 1개를 배치하고 45초 동안 대기한다. 별도 라우터 없이 복제본 수 기준으로 50%를 설정한다. 실제 요청 비율을 보장하지 않는다. 검사용 요청 100건은 후보 전용 Service로 전송한다.
-4. [테스트 프록시](../scripts/smoke/core_canary/probe.py)는 같은 Pod의 Core `/api/v1/health`를 호출하고 응답을 검사한다. Prometheus가 2초마다 후보의 누적 건수, 오류 건수, 2초 초과 건수를 읽는다. [AnalysisTemplate](../scripts/smoke/core_canary/analysis.yaml)은 오류율과 2초 초과 비율 중 큰 값이 5% 이하일 때만 승격한다. 표본이 100건 미만이거나 지표가 없으면 통과시키지 않는다.
+4. Prometheus는 2초마다 후보 Pod의 두 경로를 읽는다. [테스트 프록시](../scripts/smoke/core_canary/probe.py)는 Core의 `/api/v1/health`를 호출하고 장애를 주입한 결과를 `preview:9091/metrics`에 제공한다. 실제 Core의 `preview:8080/internal/core-metrics`에서는 상태 확인과 수집 요청을 제외하므로 네 카운터가 모두 0이어야 한다. [실증용 분석](../scripts/smoke/core_canary/analysis.yaml)은 Core 수집이 실패하거나 지표가 빠지면 무효값 `-1`을 반환한다. 프록시 표본이 100건 이상이고 오류율과 지연율이 모두 5% 이하일 때만 승격한다.
 5. 실패하면 Rollouts가 승격을 중단한다. 실험 실행기가 10초간 정상화 여부를 관찰하고 해당 리비전의 Degraded 상태를 확인한 뒤 [기존 Git 롤백 함수](../../eks/scripts/gitops.py#L1401)를 호출한다. 복구 태그는 이전 버전의 앱 파일을 그대로 담고 더 높은 버전 번호를 사용한다. Argo CD가 복구 태그를 동기화한 뒤 실제 Core 이미지 ID와 API 응답 10건을 확인한다.
 
 | 시나리오 | 후보 요청 | 통과 조건 |

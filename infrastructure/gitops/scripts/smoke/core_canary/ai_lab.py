@@ -64,10 +64,12 @@ def manifests(case, image):
 
 
 def counters(kube, revision):
-    selector = '{__name__=~"govbiz_ai_(requests|errors|slow)_total",job="ai",revision="' + revision + '"}'
+    expected = {"govbiz_ai_requests_total", "govbiz_ai_errors_total", "govbiz_ai_slow_total",
+                "govbiz_ai_duration_seconds_total"}
+    selector = '{__name__=~"govbiz_ai_.*_total",job="ai",revision="' + revision + '"}'
     proxy = "/api/v1/namespaces/govbiz-observability/services/core-prometheus:9090/proxy/api/v1/query?query="
     rows = json.loads(kube("get", "--raw", proxy + quote(selector, safe="")))["data"]["result"]
-    if len(rows) != 3:
+    if len(rows) != len(expected) or {row["metric"]["__name__"] for row in rows} != expected:
         return {}
     return {row["metric"]["__name__"]: float(row["value"][1]) for row in rows}
 
