@@ -264,10 +264,38 @@ jobs:
         run: |
           helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
           python -B tests/eks-grafana.py
-      - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
-        run: bash tests/eks-mysql.sh
+      - name: Check MySQL backup GitOps inputs and isolated restore commands
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch reliability/base/{kustomization,cronjob,pvc}.yaml \
+            reliability/overlays/eks/{kustomization.yaml,service-accounts.yaml,mysql.py,deletions.py} \
+            reliability/overlays/eks/{core,catalog,ops}/kustomization.yaml \
+            ../eks/scripts/{restore_mysql,recover_programs,selective_restore}.py \
+            tests/{test_eks_reliability.py,test_mysql_deletions.py,test_selective_restore.py,eks-mysql.sh} >/dev/null
+          # The registration and workload policy tests render both Kustomizations in unittest discovery.
+          python -B ../eks/scripts/restore_mysql.py --help
+      - name: Verify MySQL 8.4 PITR, individual recovery and atomic recovery of one 150-notice deletion
+        run: |
+          set -euo pipefail
+          help=$(python -B ../eks/scripts/recover_programs.py --help)
+          for option in --transaction --list-candidates --program --apply; do
+            grep -Fq -- "$option" <<< "$help"
+          done
+          bash -n tests/eks-mysql.sh
+          bash tests/eks-mysql.sh
+      - name: Check standalone rollback watcher stops after two retries without credentials
+        run: |
+          set -euo pipefail
+          export GITHUB_EVENT_PATH="$RUNNER_TEMP/rollback-attempt-3.json"
+          cat > "$GITHUB_EVENT_PATH" <<'JSON'
+          {"repository":{"full_name":"ilil1/GovBiz"},"workflow_run":{
+            "id":123,"run_attempt":3,"head_branch":"main","head_repository":{"full_name":"ilil1/GovBiz"},
+            "head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":".github/workflows/eks-release.yml",
+            "event":"workflow_run","status":"completed","conclusion":"failure"}}
+          JSON
+          python3 -I -S -B ../eks/scripts/rollback_watch.py | grep -Fx 'No eligible interrupted rollback'
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, releases, Gateway routing, interrupted joint rollback and web promotion
+      - name: Test EKS releases, interrupted service, joint and Gateway rollbacks and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

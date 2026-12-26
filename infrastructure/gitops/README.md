@@ -21,6 +21,8 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 
 [Core 데이터 및 서비스 복구 실증](docs/core-recovery.md)은 임시 kind에서 MySQL 삭제 직전 시점 복구, Pod 교체와 Service 연결 복구를 공고 상세 API로 확인합니다.
 
+[공고 복구 검증](tests/eks-mysql.sh)은 격리된 MySQL 8.4에서 [삭제 기록](reliability/overlays/eks/deletions.py)으로 찾은 시점과 수동 GTID로 복원한 결과를 비교합니다. [개별 선택](../eks/docs/reliability.md#삭제된-공고만-선택-복구)의 후보 조회·페이지 이동·충돌 검증과 [일괄 복구](../eks/docs/reliability.md#선택한-삭제-트랜잭션-일괄-복구)를 함께 검사합니다. 한 트랜잭션에서 삭제한 150건 중 이미 복구한 2건과 별도로 삭제한 공고를 건드리지 않고 나머지 148건을 복구하는지, 승인 대상 변경이나 삽입 실패 시 일부만 저장되지 않는지 확인합니다.
+
 [AI Canary와 자동 롤백 실증](docs/ai-canary.md)은 별도 kind에서 Gov 에이전트 API의 503 오류와 지연, 정상 승격을 검증합니다.
 
 [Core Canary와 자동 롤백 실증](docs/core-canary.md)은 별도 kind 클러스터에서 Prometheus와 Argo Rollouts로 오류·지연·정상 응답을 판정합니다. 개발용 로컬 배포는 기존 방식을 유지합니다. [EKS 운영 설정](../eks/docs/reliability.md)은 Core·AI Rollout과 MySQL 백업·복구를 별도로 구성합니다.
@@ -89,6 +91,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | [EKS 업무 서비스 4개·평가 실행기·PDB 5개](../eks/docs/argo-cd.md#서비스별-배포) | Kustomize, Application 5개 | `govbiz-ops/`, `govbiz-catalog/`, `govbiz-ai/`, `govbiz-core/`, `govbiz-evaluation-runner/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](applications/overlays/eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
+| [EKS MySQL 정기 백업](reliability/overlays/eks/) | [백업 전용 Application](argocd/applications/eks/mysql-backup/) 1개와 Kustomize, [복구 절차](../eks/docs/reliability.md) | `deploy/eks/mysql-backup` |
 | [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |
 | [Redis](charts/govbiz-redis/) · [Elasticsearch](charts/govbiz-elasticsearch/) · [RabbitMQ](charts/govbiz-rabbitmq/) | 제품별 독립 Helm 차트 | `govbiz-data-<환경>/<제품>/` |
 | [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |

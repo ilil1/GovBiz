@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-mysql-backup
+  namespace: govbiz-gitops
+spec:
+  sourceRepos:
+    - https://github.com/ilil1/GovBiz.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: govbiz-msa
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: batch, kind: CronJob}
+    - {group: "", kind: PersistentVolumeClaim}
+    - {group: "", kind: ServiceAccount}
+    - {group: "", kind: ConfigMap}

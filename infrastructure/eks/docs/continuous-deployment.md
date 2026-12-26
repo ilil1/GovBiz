@@ -132,7 +132,7 @@ flowchart LR
 재사용을 입증하지 못하면 병합 시 전체 검사를 실행한다. 이후 배포 시점에 검증 기록이 바뀌거나 누락되면 배포를 차단한다.
 PR 이벤트 자체는 배포를 시작할 수 없다. 배포 기록·이미지·태그·자동 복구는 계속 최종 `main` SHA를 기준으로 처리한다.
 
-`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
+`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [MySQL 백업 설정](reliability.md#mysql-정기-백업의-gitops-관리), [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
 
 | EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
 | --- | --- | --- |
@@ -354,7 +354,7 @@ node --test infrastructure/gitops/tests/test_web_browser.mjs
 
 공동 배포를 포함한 다섯 서비스의 일반 배포 태그는 `v1.RUN.PATCH`에서 실행 회차별로 홀수 번호를 쓰고 다음 짝수 번호를 복구용으로 예약한다. 예를 들어 `govbiz-core/v1.123.1`이 실패하면 `govbiz-core/v1.123.2`로 복구한다. 같은 Actions 실행의 2회차는 `govbiz-core/v1.123.3`부터 시작한다. 최초 설치는 기존 태그 규칙을 유지한다.
 
-`eks-release` 아티팩트의 `rollback-<서비스>.json`은 복구 사유와 실패·기준 리비전, 복구 커밋·태그 및 마지막 단계를 기록한다. `verified`만 복구 확인 완료를 뜻한다. `skipped`는 해당 실패를 다시 확인할 수 없거나 더 최신 태그가 있는 경우다. `preparing` 또는 `published`에서 중단됐다면 로그와 실제 Argo 상태를 확인한다.
+`eks-release` 아티팩트의 `rollback-<서비스>.json`은 복구 사유와 실패·기준 리비전, 복구 커밋·태그 및 마지막 단계를 기록한다. `verified`만 복구 확인 완료를 뜻한다. `skipped`는 해당 실패를 다시 확인할 수 없거나 더 최신 태그가 있는 경우다. 중단 시에는 [Git에 남은 복구 기록](#단독-롤백-도중-actions가-중단된-경우)과 실제 Argo 상태를 확인한다.
 
 최초 설치와 로컬 배포는 자동 롤백 대상에서 제외한다. Helm 배포는 아래 조건을 따른다. 단순 조회 오류, 다른 서비스 장애, 웹 검사 실패는 복구 사유가 아니다. DB 스키마·데이터·Secret 값은 복구하지 않으며 `prune: false`이므로 실패한 버전에서 새로 만든 리소스가 남을 수 있다. API와 DB는 직전 버전과 호환되도록 변경한다.
 
@@ -403,7 +403,33 @@ node --test infrastructure/gitops/tests/test_web_browser.mjs
 2. 직전 및 신규 Gateway와 현재 Core·Ops의 Kustomize 결과를 검사한다. Ingress의 `/api` 경로가 Gateway로 연결되고 NGINX가 `/api/v1/ops`와 하위 경로를 Ops로, 그 외 API를 Core로 전달해야 한다. Service DNS와 포트, Pod 선택자와 대상 포트, NetworkPolicy의 송신 규칙, NGINX 이미지 digest를 확인한다. 호환되지 않으면 새 태그를 발행하지 않는다. 이 검사는 실제 HTTP 응답이나 API 본문의 호환성까지 보장하지 않는다.
 3. `govbiz-platform-eks/api-gateway/v1.RUN.PATCH`의 홀수 회차 태그로 배포한다. 해당 리비전의 동기화가 `Failed` 또는 `Error`로 종료되거나, 동기화 성공 후 최대 30분을 기다려도 `Degraded`, `Progressing`, `Missing`이면 복구를 시도한다. 실행 중인 작업이나 리비전이 다른 실패는 건드리지 않는다.
 4. 최신 main과 필수 CI, Gateway 태그와 실패 상태, Core·Ops의 정상 상태와 리비전을 다시 확인한다. 조건이 유지되면 다음 짝수 태그를 직전 정상 커밋에 붙인다. Argo CD가 해당 커밋의 고정 NGINX 이미지, 설정, Ingress, Service, HPA와 NetworkPolicy를 함께 반영한다. Core·Ops는 그대로 유지한다.
-5. 최대 30분간 복구를 확인한다. `gateway-<시도 번호>` 아티팩트의 `gateway.json`에 이전·신규 커밋과 이미지, 업무 서비스 리비전, 태그와 진행 상태를 남긴다. `restored`여도 배포 작업은 실패로 끝나며 웹 전환은 차단된다. 복구가 중단되면 태그와 Argo CD의 작업 이력, 이전 이미지 사용 가능 여부, 남은 ConfigMap을 확인한다. 자동 복구를 반복하거나 기존 리소스를 강제로 삭제하지 않는다.
+5. 최대 30분간 복구를 확인한다. `gateway-<시도 번호>` 아티팩트의 `gateway.json`에 이전·신규 커밋과 이미지, 업무 서비스 리비전, 태그와 진행 상태를 남긴다. `restored`여도 배포 작업은 실패로 끝나며 웹 전환은 차단된다. 일반 배포와 `target=platform` 모두 중단된 Gateway 복구를 이어갈 수 있다. 복구 리비전 자체의 동기화가 실패하면 자동 재실행을 멈춘다.
+
+#### 단독 롤백 도중 Actions가 중단된 경우
+
+Core·Catalog·AI·Ops·평가 실행기를 각각 배포할 때와 API Gateway를 배포할 때 적용한다. 예를 들어 Core와 Catalog 복구 중 Core가 먼저 끝난 뒤 러너가 중단되면 새 러너는 Catalog 복구만 이어간다. 기존 Ops·평가 실행기 공동 롤백은 [별도의 순서](#공동-롤백-도중-actions가-중단된-경우)를 유지한다. 최초 설치, 로컬 배포, Helm 기반 플랫폼과 웹 배포는 이 재실행 대상에서 제외한다.
+
+[`eks-rollback-watch.yml`](../../../.github/workflows/eks-rollback-watch.yml)은 원본 저장소의 `main` 배포가 종료되고 `backend-deploy`가 실패하거나 시간 초과됐을 때 동작한다. [감시기](../scripts/rollback_watch.py)는 로그나 아티팩트가 없어도 원격 Git 태그로 대상별 진행 상태를 확인한다. 현재 시도에 미완료 대상이 하나 이상이면 같은 실행의 `backend-deploy` 재실행을 한 번 요청한다. **실행 ID당 최대 두 번**으로, 1회차와 2회차가 끝날 때만 요청한다. 수동 재시도도 같은 시도 번호를 사용한다.
+
+진행 태그는 `govbiz-rollback/<실행 ID>/<시도 번호>/<대상>/` 아래에 저장한다. Argo CD가 추적하는 배포 태그와 경로가 다르므로 진행 태그를 추가해도 Pod가 바뀌지 않는다.
+
+| Git에서 확인한 상태 | 새 러너의 처리 |
+| --- | --- |
+| `pending/<소스 SHA>/<실패 패치 번호>/<실패 사유>` | 실패한 서비스 커밋과 직전 정상 태그를 대조한다. 이전 ECR 이미지와 배포 설정을 검증하고 복구 커밋을 준비한다. |
+| `prepared`가 있고 서비스 복구 태그가 없음 | 저장된 복구 커밋의 파일 전체를 재구성한 결과와 비교한다. 원래 실패가 여전히 확인될 때만 예약된 짝수 태그를 발행한다. |
+| 복구 태그가 이미 발행됨 | 같은 리비전의 동기화와 실제 이미지·소스 SHA·필수 훅을 확인한다. 새 이미지나 배포 태그를 만들지 않는다. |
+| Gateway의 `pending` | 이 태그는 직전 정상 Gateway 커밋을 가리키며 경로 끝에 당시 Core·Ops 리비전을 기록한다. 두 서비스의 상태와 라우팅을 재검사한다. 기존 커밋을 그대로 사용하므로 `prepared`가 필요 없다. |
+| `verified` 또는 `blocked` | 복구가 확인됐거나 검증이 거부된 대상은 건너뛴다. |
+
+예를 들어 `govbiz-core/v1.123.1`이 실패했다면 2회차에서도 원래 복구 태그 `govbiz-core/v1.123.2`를 사용한다. 진행 기록만 새 시도 번호에 남긴다. Ops 또는 평가 실행기를 단독으로 복구할 때는 상대 서비스의 정상 리비전과 이미지, 접수 중지 ID도 확인한다. 이미 발행한 복구 훅을 다시 실행하지 않는다.
+
+취소된 실행, 진행 태그가 없거나 모호한 대상, 더 최신 배포가 있는 대상은 자동 재실행하지 않는다. 새 러너는 최신 main과 필수 CI를 다시 확인한다. 복구 검증이 끝나면 `ROLLBACK_VERIFIED`를 남기고 원래 배포는 실패로 유지해 웹 전환을 차단한다. GitHub가 종료를 감지하고 새 러너가 준비돼야 재개할 수 있다. 진행 태그 발행 전 중단, `blocked` 또는 횟수 소진 시에는 운영자가 Argo CD 상태와 배포 이력을 확인한다.
+
+실행 ID가 123이면 다음 명령으로 모든 시도의 단독 복구 기록을 조회할 수 있다.
+
+```bash
+git ls-remote --refs origin 'refs/tags/govbiz-rollback/123/*'
+```
 
 #### Ops와 평가 실행기 공동 복구
 
@@ -419,6 +445,7 @@ node --test infrastructure/gitops/tests/test_web_browser.mjs
 2. Ops 복구 PreSync는 접수 중지와 활성 평가만 확인한다. 실패한 배포가 남긴 접수 중지는 원래 ID로 유지한다. 실행기 PostSync가 이미 성공했다면 복구 ID로 새로 중지한다. 운영자의 중지·변경은 보호한다.
 3. 두 서비스가 변경된 경우 Ops에는 PreSync만 둔다. Ops 복구 태그의 동기화, 훅, 이미지, 소스 SHA, 정상 상태와 최신 태그를 확인한 뒤에만 실행기 복구 태그를 발행한다. 실행기 PostSync가 평가 환경과 Prefect 등록을 확인한 뒤 접수를 이전 상태로 되돌린다.
 4. 같은 Actions 실행에서 최초 공동 배포가 `v1.123.1`이면 각 서비스의 복구 태그는 `v1.123.2`다. Ops 성공 후 중단돼 2회차에서 원래 실행기 태그 발행을 이어가다가 실패하면 원래 접수 ID를 확인하고 `v1.123.4`로 복구한다.
+
 #### 공동 롤백 도중 Actions가 중단된 경우
 
 [격리형 GitHub Actions·kind 실증 절차와 측정 기준](../../gitops/scripts/smoke/joint_rollback/README.md)에서 Ops 복구 후 실행기 복구 직전에 일회성 러너 컨테이너를 강제 종료하고 자동 재시도와 평가 접수 복원을 확인한다. 별도 비공개 저장소에서만 실행한다.
@@ -463,6 +490,7 @@ Ops가 변경되지 않은 실행기 배포에 적용한다. 같은 워크플로
 
 ### 부분 실패와 재시도
 
+- 중단된 롤백이 있으면 같은 실행에서는 미완료 복구부터 처리한다. 복구 검증을 통과해도 해당 시도에서 신규 배포를 이어가지 않는다.
 - `platform-publish`, `release-plan`의 업무 계획 단계 또는 필요한 `backend-build`가 실패하거나 취소되면 `backend-deploy`는 생략된다. 업무 계획이 성공하고 Vercel 조회만 실패하면 업무 빌드와 배포는 진행할 수 있다. 이때 워크플로는 실패하며 웹을 전환하지 않는다. 빌드나 업로드 실패 시 대기 중인 이미지 작업을 중지한다.
 - 배포 도중 실패하면 후속 태그 발행과 웹 전환을 차단한다. 이미 발행된 태그의 동기화는 계속될 수 있다. 일부 서비스가 반영돼 설치 기준이 달라졌다면 전체 워크플로를 다시 실행해 배포 계획을 갱신한다.
 - 같은 최신 main 커밋으로 배포를 다시 실행하면 서비스별 최신 태그의 배포 기록을 실제 동기화 커밋과 대조한다. 반영된 서비스는 건너뛰고 ECR에 남은 이미지는 재사용한다. 새 이미지가 필요한 서비스만 다시 빌드한다.
@@ -663,6 +691,8 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 - 자동 prune·selfHeal은 비활성이다. 리소스 삭제·설치된 기반 도구 업그레이드·데이터 이전은 별도 절차다.
 
 ## 검증 범위
+
+`test_eks_rollback_watch.py`는 GitHub API 응답을 모의해 대상별 진행 태그, 로그 유실, 재실행 한도와 중복 요청 방지를 검사한다. `test_eks_incremental.py`와 `test_eks_gateway_rollback.py`는 임시 Git 원격 저장소에서 복구 태그 발행 전후의 중단, 완료 대상 제외, 기존 태그 재사용과 변경된 배포 기준 거부를 검사한다. Infra CI는 감시기를 외부 패키지 없이 실행해 세 번째 시도 종료 후 추가 요청이 없는지도 확인한다. 단독 복구 검증에는 실제 GitHub 재실행이나 EKS 배포가 포함되지 않는다.
 
 `test_eks_release.py`는 허용 저장소·브랜치·CI·ECR·소스 archive·workflow/IAM과 직접 배포 차단을 검사한다.
 `test_eks_image_builds.py`는 먼저 완성된 이미지부터 업로드하고 빌드 2개와 업로드 2개를 동시에 처리하는지 검사한다.
