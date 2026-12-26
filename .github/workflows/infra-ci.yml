@@ -264,8 +264,10 @@ jobs:
         run: |
           helm lint official-charts/grafana/*.tgz --strict -n govbiz-observability -f official-charts/grafana/eks/values.yaml
           python -B tests/eks-grafana.py
-      - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
-        run: bash tests/eks-mysql.sh
+      - name: Verify MySQL 8.4 backup, GTID recovery and selective Core and Catalog recovery
+        run: |
+          python -B ../eks/scripts/recover_programs.py --help
+          bash tests/eks-mysql.sh
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
       - name: Test EKS registration, releases, Gateway routing, interrupted joint rollback and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'

@@ -2,6 +2,7 @@
 # Real MySQL 8.4 source and empty restore target. No host ports or AWS credentials.
 set -euo pipefail
 cd "$(dirname "$0")/../reliability/eks"
+test -f selective_restore.py
 id="govbiz-drill-$(openssl rand -hex 8)"
 export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
 docker network create --internal "$id" >/dev/null
@@ -15,7 +16,7 @@ for role in source target; do
     --performance-schema=OFF --gtid-mode=ON --enforce-gtid-consistency=ON >/dev/null
 done
 sql() {
-  docker exec "$id-$1" sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -h127.0.0.1 -BN -e "$1"' sh "$2"
+  docker exec -i "$id-$1" sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -h127.0.0.1 --default-character-set=utf8mb4 -BN' <<< "$2"
 }
 for role in source target; do
   for i in {1..90}; do if sql "$role" 'SELECT 1' >/dev/null 2>&1; then break; fi; sleep 2; done
@@ -27,15 +28,111 @@ run_shell() {
     --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED -uroot -h "$id-$1" --passwords-from-stdin --py -f /scripts/mysql.py
 }
 unset STOP_AFTER
-sql source 'CREATE DATABASE govbiz_core; CREATE TABLE govbiz_core.items(id INT PRIMARY KEY); INSERT INTO govbiz_core.items VALUES(1)'
+export MYSQL_PASSWORD="$(openssl rand -hex 24)"
+for service in core catalog; do
+  schema="govbiz_$service"
+  migrations="../../../../backend/$service-service/src/main/resources/db/migration"
+  # Use the real Flyway schemas, in version order, on the disposable server.
+  ddl=$(python3 - "$migrations" <<'PY'
+from pathlib import Path
+import sys
+for path in sorted(Path(sys.argv[1]).glob("V*__*.sql"), key=lambda p: int(p.name[1:].split("__")[0])):
+    print(path.read_text(encoding="utf-8"))
+PY
+  )
+  sql source "CREATE DATABASE $schema; USE $schema;
+    CREATE USER '$schema'@'%' IDENTIFIED BY '$MYSQL_PASSWORD';
+    GRANT ALL ON $schema.* TO '$schema'@'%';
+    $ddl
+    INSERT INTO support_program
+      (id,source_code,source_program_id,title,organization,summary,categories,regions,
+       target_description,application_period_raw,source_url,first_seen_at,last_seen_at,application_end_date)
+    SELECT n, IF(n=6,'MSIT','BIZINFO'), IF(n=6,'P-1',CONCAT('P-',n)), CONCAT('공고 ',n),
+           '기관','한글 ''인용'' 🎯',JSON_ARRAY('교육'),JSON_ARRAY('서울'),'기업','기간',
+           'https://example.org','2025-12-31','2026-01-01 12:34:56.123456',NULL
+      FROM (SELECT 1 n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4
+            UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7) ids;
+    UPDATE support_program SET is_source_present=0 WHERE id=7;"
+done
+sql source 'CREATE TABLE govbiz_core.items(id INT PRIMARY KEY); INSERT INTO govbiz_core.items VALUES(1)'
 run_shell source
 sql source 'INSERT INTO govbiz_core.items VALUES(2)'
 run_shell source
-sql source 'UPDATE govbiz_core.items SET id=3 WHERE id=2'
+sql source "START TRANSACTION;
+  UPDATE govbiz_core.items SET id=3 WHERE id=2;
+  UPDATE govbiz_core.support_program SET title='삭제 직전' WHERE id=1;
+  COMMIT;"
 point=$(sql source "SELECT CONCAT(@@server_uuid,':',SUBSTRING_INDEX(@@gtid_executed,'-',-1))")
-sql source 'DELETE FROM govbiz_core.items'
+sql source 'START TRANSACTION;
+  DELETE FROM govbiz_core.items;
+  DELETE FROM govbiz_core.support_program WHERE id IN (1,2,3,4,5,7);
+  DELETE FROM govbiz_catalog.support_program WHERE id IN (1,2);
+  COMMIT;'
 run_shell source
 run_shell source # idle interval must not invalidate the archive
 export STOP_AFTER="$point"
 run_shell target
 test "$(sql target 'SELECT GROUP_CONCAT(id ORDER BY id) FROM govbiz_core.items')" = 1,3
+
+# "target" is the isolated PITR copy. Only "source" receives selected rows.
+recover() {
+  printf '%s\n' "$MYSQL_ROOT_PASSWORD" | docker run --rm -i --network "$id" \
+    -v "$PWD/selective_restore.py:/scripts/selective_restore.py:ro" -e STOP_AFTER -e SCHEMA="govbiz_$1" \
+    -e TARGET_HOST="$id-source" -e MYSQL_PASSWORD -e PROGRAM_KEYS="$2" -e APPLY_PLAN="${3:-}" \
+    --user 999:999 -e HOME=/tmp --entrypoint mysqlsh "$shell_image" --mysql --ssl-mode=REQUIRED \
+    -uroot -h "$id-target" --passwords-from-stdin --py -f /scripts/selective_restore.py
+}
+preview() {
+  recover "$@" | tee /dev/stderr | sed -nE 's/^PLAN ([a-f0-9]{64})$/\1/p' | grep -E '^[a-f0-9]{64}$'
+}
+rejected() {
+  local output
+  if output=$(recover "${@:2}" 2>&1) || ! grep -Fq "$1" <<< "$output"; then
+    printf '%s\n' "Expected recovery refusal: $1" "$output" >&2
+    exit 1
+  fi
+}
+one='["BIZINFO:P-1"]'
+pair='["BIZINFO:P-1","BIZINFO:P-2"]'
+plan=$(preview core "$one")
+pair_plan=$(preview core "$pair")
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.support_program')" = 1
+sql source "USE govbiz_core;
+  UPDATE support_program SET title='더 최근에 수정' WHERE id=6;
+  INSERT INTO support_program (id,source_code,source_program_id,title,organization,summary,categories,
+    regions,target_description,application_period_raw,source_url)
+    SELECT n,'BIZINFO',k,'신규 공고','기관','요약','[]','[]','기업','기간','url'
+    FROM (SELECT 3 n,'NEW' k UNION ALL SELECT 9,'p-4' UNION ALL SELECT 10,'P-2') fresh;
+  UPDATE support_program SET is_source_present=0 WHERE id=10;"
+current=$(sql source 'SELECT * FROM govbiz_core.support_program ORDER BY id')
+rejected 'identity conflict' core "$pair" "$pair_plan"
+rejected 'identity conflict' core '["BIZINFO:P-3"]'
+rejected 'identity conflict' core '["BIZINFO:P-4"]'
+rejected 'invalid recovery row' core '["BIZINFO:P-7"]'
+rejected 'invalid recovery row' core '["BIZINFO:p-1"]'
+rejected 'invalid recovery row' core '["BIZINFO:absent"]'
+rejected 'plan changed' core '["BIZINFO:P-5"]' "$plan"
+rejected 'plan changed' catalog "$one" "$plan"
+test "$(sql source 'SELECT * FROM govbiz_core.support_program ORDER BY id')" = "$current"
+recover core "$one" "$plan"
+test "$(sql source 'SELECT * FROM govbiz_core.support_program WHERE id=1')" = "$(sql target 'SELECT * FROM govbiz_core.support_program WHERE id=1')"
+test "$(sql source 'SELECT * FROM govbiz_core.support_program WHERE id<>1 ORDER BY id')" = "$current"
+rejected 'identity conflict' core "$one" "$plan"
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.items')" = 0
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_catalog.support_program WHERE id<=2')" = 0
+catalog_plan=$(preview catalog "$pair")
+# Only the first INSERT is permitted. The second must fail inside the transaction.
+sql source "ALTER USER 'govbiz_catalog'@'%' WITH MAX_UPDATES_PER_HOUR 1"
+rejected '1226' catalog "$pair" "$catalog_plan"
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_catalog.support_program WHERE id<=2')" = 0
+sql source "ALTER USER 'govbiz_catalog'@'%' WITH MAX_UPDATES_PER_HOUR 0"
+recover catalog "$pair" "$catalog_plan"
+test "$(sql source 'SELECT * FROM govbiz_catalog.support_program ORDER BY id')" = "$(sql target 'SELECT * FROM govbiz_catalog.support_program ORDER BY id')"
+remaining='["BIZINFO:P-5"]'
+last_plan=$(preview core "$remaining")
+sql source "INSERT INTO govbiz_core.support_program_sync_status (source_code,published_generation) VALUES ('BIZINFO',12)"
+rejected 'Publication changed' core "$remaining" "$last_plan"
+sql source 'ALTER TABLE govbiz_core.support_program MODIFY title VARCHAR(501) NOT NULL'
+rejected 'Schema mismatch' core "$remaining" "$last_plan"
+test "$(sql source 'SELECT COUNT(*) FROM govbiz_core.support_program WHERE id=5')" = 0
+printf '%s\n' 'Verified GTID recovery, selective Core/Catalog inserts and preservation of subsequent writes.'

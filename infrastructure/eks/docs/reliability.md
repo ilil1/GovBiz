@@ -71,7 +71,7 @@ aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account -
 
 ## 삭제 직전으로 복원
 
-운영 쓰기를 중지하고 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다. 다음은 예시이며 실제 날짜와 GTID로 교체한다.
+전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다. 공고만 복구할 때는 아래의 [선택 복구 절차](#삭제된-공고만-선택-복구)를 따른다. 두 경우 모두 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다. 다음은 예시이며 실제 날짜와 GTID로 교체한다.
 
 ```sh
 python3 infrastructure/eks/scripts/restore_mysql.py \
@@ -81,10 +81,46 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
 
 [복구 도구](../scripts/restore_mysql.py)는 `core`, `catalog`, `ops` 중 하나를 새 `restore-*` Pod와 50Gi PVC에 복원한다. 다운로드용 임시 디스크도 확보한다. [복원 코드](../../gitops/reliability/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 [stopAfter](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)까지 재생한다. 대상 GTID 포함, 다음 번호 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
 
-운영 Service와 PVC는 변경하지 않는다. 복구 후 업무 데이터, DB 간 정합성, 애플리케이션 계정 권한을 확인한다. 전체 덤프의 사용자 계정은 자동 복원하지 않는다. 전환은 관리자가 별도로 결정한다. 검증 후 출력된 이름에 해당하는 Job·Pod·Service·Secret·PVC와 Retain 정책으로 남는 PV·EBS를 점검한다.
+운영 Service와 PVC는 변경하지 않는다. 복구 후 업무 데이터, DB 간 정합성, 애플리케이션 계정 권한을 확인한다. 전체 덤프의 사용자 계정은 자동 복원하지 않는다. 복원본으로 연결을 바꾸면 복구 시점 이후의 정상 변경이 서비스에서 사라질 수 있다. 전체 전환은 이후 데이터를 대조하고 보존 방법을 정한 뒤 관리자가 별도로 결정한다.
+
+## 삭제된 공고만 선택 복구
+
+예를 들어 오전 10시에 공고 A가 삭제되고 10시 5분에 공고 B가 등록됐다면, 운영 DB는 계속 사용하면서 10시 직전의 복원본에서 A만 가져온다. B와 다른 사용자의 변경은 그대로 남는다.
+
+1. 바이너리 로그와 작업 이력으로 실수로 삭제한 공고의 **제공처와 원본 ID**를 확정한다. 단순히 현재 DB에 없다는 사실만으로 삭제 의도를 판별할 수 없다. 정상 철회, 비활성화, 최신 수집에서 제외된 공고는 대상에서 뺀다.
+2. 영향을 받은 DB에 대해 위의 `restore_mysql.py`를 실행한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB의 내부 번호와 GTID는 서로 다르다. 양쪽 모두 손상됐다면 각 DB의 복원본과 계획을 따로 만들고 각각 검증한다. Ops에는 이 절차를 사용하지 않는다.
+3. 해당 제공처의 수집·Core 반영과 스키마 변경을 잠시 멈추고 복원본을 수정하지 않는다. 복원 Job이 성공한 뒤 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. 기존 EKS 설치 도구와 동일하게 PyYAML이 있는 Python, AWS CLI, kubectl을 사용한다. 아래 예시의 계정, 복원 이름, 공고 ID는 실제 확인한 값으로 교체한다. 복구 Job을 읽고 Pod를 생성·조회·삭제하며 로그를 확인할 권한이 필요하다.
+
+```bash
+account='123456789012'
+request=(python3 infrastructure/eks/scripts/recover_programs.py "$account" core restore-abcdef000123
+         --program BIZINFO:P-1 --program MSIT:P-1)
+"${request[@]}"
+```
+
+기본 실행은 두 DB에서 읽기 전용이다. 한 번에 1~100건을 지정한다. 출력된 GTID, 공고 ID, 기존 내부 번호와 마지막 수집 시각을 대조한다. 승인할 때만 출력된 `PLAN` 뒤의 64자리 값을 사용한다.
+
+```bash
+read -r -p '검토한 PLAN 값 입력 ' plan
+"${request[@]}" --apply "$plan"
+```
+
+[MySQL Shell 작업](../../gitops/reliability/eks/selective_restore.py)은 기존 백업 이미지와 TLS를 사용한다. 복원본은 해당 복구용 Secret으로 조회하고 운영 DB에는 기존 업무 계정으로 접속한다. 일회성 Pod는 PVC를 연결하지 않으며 실패 시 자동 재시도하지 않는다.
+
+| 검사 시점 | 동작 |
+| --- | --- |
+| 미리보기와 적용 | 원본 서버 UUID와 복원 GTID 경계, InnoDB 테이블 정의와 키, 제공처별 공개 상태 및 Catalog 버전이나 Core 반영 기록을 대조한다. 공고의 정확한 복합 키, 활성 상태, 필수 값과 목록 형식도 확인한다. |
+| 적용 직전 | 선택한 키와 내부 번호를 잠금 조회하고 복원 데이터와 버전을 포함한 계획값을 다시 계산한다. 이미 존재하는 행은 비활성 상태여도 보호한다. 대소문자만 다른 ID, 내부 번호 재사용, 버전 변경, 계획 불일치 중 하나라도 발견하면 전체 요청을 중단한다. |
+| 적용 중 | 같은 DB의 선택 공고를 한 트랜잭션에서 기존 내부 번호로 `INSERT`한다. 저장한 모든 열을 복원본과 다시 비교하고 일치해야 커밋한다. 일부 삽입이나 대조가 실패하면 모두 취소한다. |
+
+**복구 범위**는 각 DB의 `support_program` 행으로 한정한다. 두 DB에 걸친 원자적 복구는 지원하지 않는다. 저장한 공고 등 사용자별 연결, 원문 문서, 동기화 기록, 검색 색인은 변경하지 않는다. 제공처 버전이 진행됐다면 최신 원본과 먼저 대조하고 정상 수집·반영 절차를 사용한다. 과거 버전을 강제로 덮어쓰지 않는다.
+
+**사후 확인**에서 `RESTORED` 건수와 공고 상세 조회, 최근에 바뀐 다른 공고, Catalog 공개 건수와 지문, Core 반영 및 검색 결과를 점검한다. 같은 제공처에 누락된 공고가 더 있으면 공개 건수나 지문이 일치할 때까지 Catalog 스냅샷을 읽지 못할 수 있다. 필요한 수집·색인 작업은 별도로 확인하고 중지했던 작업을 재개한다. 응답 유실이나 시간 초과가 발생하면 현재 행과 로그를 먼저 확인한다. 이미 삽입된 공고는 재실행 시 충돌로 처리한다.
+
+검증이 끝나면 해당 `restore-*` Job·Pod·Service·Secret·PVC와 Retain 정책으로 남는 PV·EBS를 점검한다. 명령이 중간에 끊긴 경우 출력된 `recover-programs-*` Pod도 확인한다.
 
 ## 검증 범위
 
 [AI Canary 실증](../../gitops/docs/ai-canary.md)은 운영용 AI 분석 쿼리와 지표 수집 코드를 격리된 kind에서 실행한다. [Core 실증](../../gitops/docs/core-canary.md)과 별도 실행할 수 있다.
 
-저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 실제 삭제 직전 복원을 검사한다. EKS에서는 별도로 후보의 AnalysisRun, 복구 태그, 실제 S3 전송과 새 PVC 복원을 확인해야 한다.
+저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 실제 삭제 직전 복원과 선택 복구를 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.

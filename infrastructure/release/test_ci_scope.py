@@ -83,6 +83,15 @@ def fixture_api(runs, comparisons, jobs=None):
 
 
 class AffectedJobsTests(unittest.TestCase):
+    def test_program_recovery_runs_with_both_mysql_schemas(self):
+        for path in ("infrastructure/eks/scripts/recover_programs.py",
+                     "infrastructure/gitops/reliability/eks/selective_restore.py",
+                     "infrastructure/gitops/tests/eks-mysql.sh",
+                     "backend/core-service/src/main/resources/db/migration/V99__program.sql",
+                     "backend/catalog-service/src/main/resources/db/migration/V4__program.sql"):
+            with self.subTest(path=path):
+                self.assertIn("kubernetes-manifests", policy.affected_jobs([path])["infra-ci.yml"])
+
     def test_browser_verifier_and_its_tests_select_web_ci(self):
         for path in ("infrastructure/eks/scripts/web_browser.mjs",
                      "infrastructure/gitops/tests/test_web_browser.mjs"):

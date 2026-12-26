@@ -11,6 +11,14 @@ import tempfile
 import bootstrap as b
 
 
+def configure_cluster(account, tmp):
+    if b.gitops.release.aws("sts", "get-caller-identity")["Account"] != account:
+        raise ValueError("Wrong AWS account")
+    os.environ["KUBECONFIG"] = str(Path(tmp) / "config")
+    b.command("aws", "eks", "update-kubeconfig", "--name", "govbiz-eks", "--region", "ap-southeast-2",
+              "--kubeconfig", os.environ["KUBECONFIG"])
+
+
 def resources(account, service, day, stop, name):
     if (service not in ("core", "catalog", "ops") or not re.fullmatch("restore-[a-f0-9]{12}", name)
             or date.fromisoformat(day).isoformat() != day
@@ -63,13 +71,9 @@ def main():
     parser.add_argument("day")
     parser.add_argument("gtid")
     args = parser.parse_args()
-    if b.gitops.release.aws("sts", "get-caller-identity")["Account"] != args.account:
-        raise ValueError("Wrong AWS account")
     name = "restore-" + secrets.token_hex(6)
     with tempfile.TemporaryDirectory() as tmp:
-        os.environ["KUBECONFIG"] = str(Path(tmp) / "config")
-        b.command("aws", "eks", "update-kubeconfig", "--name", "govbiz-eks", "--region", "ap-southeast-2",
-                  "--kubeconfig", os.environ["KUBECONFIG"])
+        configure_cluster(args.account, tmp)
         print("Isolated recovery resources in govbiz-msa:", name, flush=True)
         for row in resources(args.account, args.service, args.day, args.gtid, name):
             b.kube("create", "-f", "-", data=json.dumps(row))

@@ -19,6 +19,7 @@
 | [GitOps 기반 리소스](../gitops/cluster/eks/) · [배포 검증 권한](../gitops/argocd/release-rbac/) | Argo CD가 동기화하는 Namespace, StorageClass, PVC와 읽기 전용 권한 |
 | [자동 확장 안내](docs/autoscaling.md) | [Cluster Autoscaler](../gitops/official-charts/cluster-autoscaler/)와 [서비스별 PDB](docs/autoscaling.md#pdb와-autoscaler-적용) |
 | [scripts](scripts/) | [최초 설치](scripts/bootstrap.py), [이미지 발행과 웹 배포](scripts/release.py), [배포 태그 발행과 동기화 확인](scripts/gitops.py) |
+| [MySQL 복구 절차](docs/reliability.md#삭제된-공고만-선택-복구) | [격리된 시점 복원](scripts/restore_mysql.py) 후 Core·Catalog에서 [삭제된 공고만 복구](scripts/recover_programs.py) |
 | [docs](docs/) | 설치와 운영 절차 |
 
 API Gateway는 [공통 Base](../gitops/applications/base/api-gateway/)와 [EKS Overlay](../gitops/applications/overlays/eks/api-gateway/)에서 관리합니다.
