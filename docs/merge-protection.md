@@ -38,9 +38,9 @@ python3 -B infrastructure/release/ship.py publish \
 
 ## 필수 검증
 
-[ci_policy.py](../infrastructure/release/ci_policy.py)가 다섯 workflow의 19개 작업과
+[ci_policy.py](../infrastructure/release/ci_policy.py)가 다섯 workflow의 21개 작업과
 다음 다섯 종합 판정의 이름을 관리한다. 이미지 발행의 [gate.py](../infrastructure/release/gate.py)도
-같은 목록을 사용한다. 필수 check 이름은 총 **24개**다. 각 workflow의 영향 범위를
+같은 목록을 사용한다. 저장소 정책에서 요구하는 check 이름은 총 **26개**다. 각 workflow의 영향 범위를
 계산하는 job ID는 `changes`, 표시명은 `CI scope / ...`다. 이 다섯 job은 별도로 실행하며
 필수 check 목록에 추가하지 않는다.
 
@@ -59,7 +59,7 @@ LLMOps는 파이프라인, 취소·예산, Kubernetes 백업·복원, 새 Kubern
 정책이 명시적으로 비대상으로 판정한 작업의 `skipped`만 허용하며, 선택된 작업의 실패·취소·
 건너뛰기나 작업 누락은 실패다. 발행 가드도 `changes`와 실제 job 결과를 함께 확인한다.
 GitHub가 개별 skipped check를 병합 허용으로 취급할 수 있으므로 종합 판정이 필요하다.
-19개 작업 이름도 필수로 유지해 재실행 중인 작업을 이전 종합 판정 성공만으로
+21개 작업 이름도 필수로 유지해 재실행 중인 작업을 이전 종합 판정 성공만으로
 통과시키지 않는다. workflow 전체가 시작되지 않으면 새 SHA의 필수 check가 없으므로 병합은
 대기한다. 작업 이름·matrix·의존관계 변경은 정책 테스트로 확인한다.
 
@@ -71,6 +71,32 @@ PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부�
 이 정책을 처음 도입하는 커밋 역시 전체 검증이 필요하다. 문서 변경이나 빈 커밋에서도
 `changes`와 종합 판정은 실행하지만, 완전한 비교에서 비대상으로 확인된 무거운 작업은 건너뛸 수 있다.
 수동 CI의 성공은 이미지 발행에 필요한 동일 SHA의 push CI 검증을 대체하지 않는다.
+
+## 보안 검증
+
+| 도구 | 실행 조건과 검사 범위 | CI 실패 기준 |
+| --- | --- | --- |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | Infra의 `repository`에서 현재 Git 추적 파일을 검사한다. 문서도 포함하며 과거 커밋, 로컬 미추적 파일은 제외한다. | 비밀정보 탐지 또는 검사 오류. 탐지 값은 로그에서 가린다. |
+| [Trivy](https://github.com/aquasecurity/trivy) | 문서 전용 변경을 제외한 소스 트리의 지원 의존성 파일과 인프라 구성을 검사한다. 완성된 컨테이너 이미지 검사는 포함하지 않는다. | 기존 항목을 포함한 CRITICAL 탐지 또는 검사 오류 |
+| [CodeQL](https://github.com/github/codeql-action) | 문서 전용 변경을 제외하고 Core·Catalog를 JDK 21로 컴파일하며 Kotlin, Python, JavaScript·TypeScript를 분석한다. | 분석·결과 업로드 오류. 개별 경고는 GitHub Security의 Code scanning에서 검토한다. 경고에 따른 병합 차단은 별도 GitHub 규칙이 필요하다. |
+| [Promptfoo](https://www.promptfoo.dev/docs/providers/python/) | AI Service 검사에서 로컬 FastAPI와 고정 답변 에이전트를 사용한다. | 기대한 허용·차단 사유, 검사 단계, 에이전트 호출 횟수가 다르거나 평가에 실패한 경우 |
+
+위 조건은 PR 변경 범위 기준이다. 전체 검증과 병합 후 결과 재사용은 기존 규칙을 따른다. 두 Linux 도구의 버전과 SHA-256은 [검사 스크립트](../infrastructure/security/check.sh)에 함께 고정한다. 새 작업을 GitHub의 개별 필수 검사로 등록하려면 아래 ruleset의 적용 상태도 확인한다.
+
+### AI 정책을 로컬에서 재현하기
+
+Python 3.12, uv, Node.js 24 환경에서 프로젝트 루트 기준으로 실행한다. 최초 도구 설치와 KoMask 모델 준비에는 네트워크가 필요하다.
+
+```bash
+cd backend/ai-service
+uv sync --locked --extra dev
+uv run --locked --extra dev python -m app.komask_assets
+tools=$(mktemp -d)
+npm install --prefix "$tools" --no-save --no-audit --no-fund --ignore-scripts promptfoo@0.128.0
+PATH="$tools/node_modules/.bin:$PATH" bash tests/security_policy/check.sh
+```
+
+[합성 사례 5개](../backend/ai-service/tests/security_policy/promptfooconfig.yaml)로 질문과 공고에서 지시문을 차단할 때 에이전트가 호출되지 않는지, 개인정보가 포함된 답변을 차단하는지, 정상 질문과 공고가 통과하는지 확인한다. [로컬 제공자](../backend/ai-service/tests/security_policy/provider.py)는 응답과 보안 모니터링 헤더를 판정에 사용한다. 운영 표본을 읽거나 SaaS로 전송하지 않는다. 실제 모델의 동작이나 전체 프롬프트 인젝션 방어율은 측정하지 않는다.
 
 ## 병합 후 같은 코드를 다시 검사하지 않는 조건
 
@@ -96,7 +122,7 @@ PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부�
 재사용하면 `main` 실행 요약에 `verified_pr_tree`, 원본 PR 번호와 실행 ID·차수, 검사한 SHA와 트리 ID가 남는다. 측정 파일은 원본 PR 실행에서 확인한다. 새 파일이 필요하면 해당 워크플로를 수동 실행한다.
 AI 호출 작업은 [공유 워크플로의 권한 상한](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#access-and-permissions-for-nested-workflows)에 맞춰 조회 권한을 전달한다. kind 실험에는 `contents: read`만 부여한다.
 
-이 두 워크플로는 기존 24개 필수 검사와 별개다. EKS에서 실제 트래픽으로 수행하는 Canary 품질 판정, 배포 검증과 자동 롤백에는 PR 결과를 사용하지 않는다.
+이 두 워크플로는 기존 26개 필수 검사와 별개다. EKS에서 실제 트래픽으로 수행하는 Canary 품질 판정, 배포 검증과 자동 롤백에는 PR 결과를 사용하지 않는다.
 
 ## 같은 ref의 중복 CI 실행
 
@@ -133,13 +159,13 @@ python3 -B infrastructure/release/merge_protection.py ruleset \
 ```
 
 JSON은 `main`에만 적용하는 전용 ruleset이다. PR 경로·리뷰 0명·최신 base 반영·GitHub Actions 앱에
-묶인 24개 check·빈 bypass 목록을 포함한다. 별도 배포 브랜치를 만들지 않는다.
+묶인 26개 check·빈 bypass 목록을 포함한다. 별도 배포 브랜치를 만들지 않는다.
 기존 deletion/non-fast-forward 규칙이나 조직 규칙은 삭제·교체하지 않는다.
 
 1. 이 정책을 처음 도입하는 PR에서 전체 작업과 다섯 종합 판정이 실제 성공하는지 먼저 확인한다.
 2. **Settings → Rules → Rulesets**에서 JSON을 가져오거나 같은 전용 ruleset을 설정한다.
    동명 ruleset이 있으면 수정하며 중복 생성하지 않는다. 대상 `main`, `Active`, 승인 0명,
-   필수 check 24개, strict, bypass 없음이 검토 대상이다.
+   필수 check 26개, strict, bypass 없음이 검토 대상이다.
 3. 위 `check`를 다시 실행한다. 활성 branch rules와 원본 ruleset, 기존 branch protection까지 조회한다.
    다른 조직·저장소 규칙이 리뷰를 요구하거나 우회를 허용하면 보고하며 자동으로 약화하지 않는다.
 4. 시험 PR에서 선택된 작업의 실패/실행 중에는 병합할 수 없고, 최신 SHA에서 선택된 작업과

@@ -284,6 +284,30 @@ class WorkflowPolicyTests(unittest.TestCase):
                     self.assertNotIn("continue-on-error", job)
                 self.assertEqual(tuple(names) + (summary["name"],), WORKFLOWS[filename])
 
+    def test_security_scans_are_required_steps_and_codeql_builds_both_kotlin_services(self):
+        def steps(workflow, job):
+            config = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
+            return config["jobs"][job]["steps"]
+
+        for workflow, job, command in (
+            ("infra-ci.yml", "repository", "bash ../security/check.sh secrets"),
+            ("ci.yml", "trivy", "bash infrastructure/security/check.sh dependencies"),
+            ("ci.yml", "ai-service", "bash tests/security_policy/check.sh"),
+        ):
+            with self.subTest(job=job):
+                matches = [s for s in steps(workflow, job) if command in s.get("run", "")]
+                self.assertEqual(len(matches), 1)
+                self.assertNotIn("continue-on-error", matches[0])
+                self.assertNotIn("if", matches[0])
+        codeql = steps("ci.yml", "codeql")
+        init = next(i for i, s in enumerate(codeql) if "codeql-action/init@" in s.get("uses", ""))
+        analyze = next(i for i, s in enumerate(codeql) if "codeql-action/analyze@" in s.get("uses", ""))
+        self.assertEqual(set(codeql[init]["with"]["languages"].split(",")),
+                         {"java-kotlin", "python", "javascript-typescript"})
+        build = " ".join(s.get("run", "") for s in codeql[init + 1:analyze])
+        for token in ("core-service", "catalog-service", "./gradlew"):
+            self.assertIn(token, build)
+
     def test_llmops_suites_keep_isolated_setup_and_all_scenarios(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/llmops-ci.yml").read_text())["jobs"]
         scripts = {

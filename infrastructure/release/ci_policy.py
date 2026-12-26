@@ -15,6 +15,8 @@ WORKFLOW_JOBS = {
         "core-service": ("Core API",),
         "ai-service": ("AI Service",),
         "container-integration": ("Container integration",),
+        "codeql": ("CodeQL",),
+        "trivy": ("Trivy",),
     },
     "catalog-ci.yml": {
         "catalog-service": ("Catalog clean build and boundaries",),
@@ -82,6 +84,7 @@ def affected_jobs(paths):
                 and path.endswith((".md", ".png", ".jpg", ".svg"))
                 or re.fullmatch(r"(?:backend/[^/]+|frontend/[^/]+|infrastructure/[^/]+|evaluation/[^/]+)/README\.md", path)):
             continue
+        add("ci.yml", "codeql", "trivy")
         if path in {"backend/core-service/Dockerfile", "backend/catalog-service/Dockerfile"}:
             # Check that the two Gradle builds still use independent BuildKit caches.
             add("infra-ci.yml", "kubernetes-manifests")

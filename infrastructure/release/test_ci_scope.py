@@ -157,7 +157,7 @@ class AffectedJobsTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 selected = policy.affected_jobs([path])
-                self.assertEqual(selected["ci.yml"], {"ai-service"})
+                self.assertEqual(selected["ci.yml"], {"ai-service", "codeql", "trivy"})
                 self.assertEqual(selected["ops-ci.yml"], set())
                 self.assertEqual(selected["llmops-ci.yml"], set())
 
@@ -185,7 +185,7 @@ class AffectedJobsTests(unittest.TestCase):
             "backend/ai-service/tests/gov_agent/test_supervisor.py",
             "frontend/web/src/presentation/features/chat/hooks/useGovAgentChat.test.tsx",
         ])
-        self.assertEqual(selected["ci.yml"], {"ai-service", "frontend"})
+        self.assertEqual(selected["ci.yml"], {"ai-service", "frontend", "codeql", "trivy"})
         for filename in ("catalog-ci.yml", "ops-ci.yml", "llmops-ci.yml"):
             self.assertEqual(selected[filename], set())
 
@@ -195,7 +195,7 @@ class AffectedJobsTests(unittest.TestCase):
                 selected = policy.affected_jobs(["backend/ai-service/app/gov_agent/" + path])
                 self.assertEqual(
                     selected["ci.yml"],
-                    {"ai-service", "core-service", "frontend", "container-integration"},
+                    {"ai-service", "core-service", "frontend", "container-integration", "codeql", "trivy"},
                 )
 
     def test_shared_contract_changes_include_web_mobile_and_llmops(self):
@@ -215,14 +215,14 @@ class AffectedJobsTests(unittest.TestCase):
     def test_backend_configuration_change_preserves_cross_service_checks(self):
         selected = policy.affected_jobs(["backend/ai-service/app/config.py"])
         self.assertEqual(
-            selected["ci.yml"], {"frontend", "core-service", "ai-service", "container-integration"}
+            selected["ci.yml"], {"frontend", "core-service", "ai-service", "container-integration", "codeql", "trivy"}
         )
         for filename in ("catalog-ci.yml", "ops-ci.yml", "llmops-ci.yml"):
             self.assertEqual(selected[filename], set(policy.WORKFLOW_JOBS[filename]))
 
     def test_core_kotlin_tests_are_local_but_shared_test_resources_keep_integrations(self):
         selected = policy.affected_jobs(["backend/core-service/src/test/kotlin/ai/govbiz/core/ExampleTest.kt"])
-        self.assertEqual(selected["ci.yml"], {"core-service"})
+        self.assertEqual(selected["ci.yml"], {"core-service", "codeql", "trivy"})
         self.assertEqual(selected["llmops-ci.yml"], set())
         selected = policy.affected_jobs(["backend/core-service/src/test/resources/application-test.yml"])
         self.assertIn("container-integration", selected["ci.yml"])
@@ -447,6 +447,19 @@ class SummaryTests(unittest.TestCase):
             **{name: {"result": "success" if name in selected else "skipped"}
                for name in policy.WORKFLOW_JOBS["ci.yml"]},
         }
+
+    def test_security_jobs_are_required_for_code_even_outside_govbiz_ci(self):
+        for path in ("backend/catalog-service/src/main/App.kt", "backend/ops-service/apps/health/views.py",
+                     "infrastructure/gitops/kind/local.yaml", "backend/ai-service/tests/security_policy/provider.py"):
+            selected = policy.affected_jobs([path])
+            self.assertIn("repository", selected["infra-ci.yml"])
+            for job in ("codeql", "trivy"):
+                self.assertIn(job, selected["ci.yml"])
+                for state in ("skipped", "failure", "cancelled"):
+                    with self.subTest(path=path, job=job, state=state), self.assertRaises(ValueError):
+                        needs = self.needs(sorted(selected["ci.yml"]))
+                        needs[job]["result"] = state
+                        policy.check_results("ci.yml", needs)
 
     def test_only_explicitly_unselected_checks_may_be_skipped(self):
         policy.check_results("ci.yml", self.needs(["ai-service", "frontend"]))
