@@ -91,34 +91,50 @@ class CoreCanaryTests(unittest.TestCase):
             self.assertEqual(lab.image_ids(), {"stable"})
 
     def test_single_service_drill_uses_real_rollback_call_contract(self):
+        name = "govbiz-proof-fixture"
+        run = lab.run
+
+        def offline(*args, **kwargs):
+            if args == ("kubectl", "config", "current-context"):
+                return "kind-" + name
+            if args[0] == "docker":
+                return ""
+            self.assertEqual(args[0], "git")
+            return run(*args, **kwargs)
+
         for service in ("core-service", "ai-service"):
             with self.subTest(service=service), tempfile.TemporaryDirectory() as tmp:
-                failed = {"selection": {"deploy": [service], "baselines": {service: "base"}},
-                          "gitopsRevision": "failed", "images": {service: "new"},
-                          "tag": lab.gitops.release_tag(2, 1), "sourceSha": "source"}
-                previous = {"images": {service: "old"}, "case": "baseline", "sourceSha": "source"}
-                restored = {"tag": lab.gitops.release_tag(2, 2), "gitopsRevision": "restored"}
-                latest = {service: ((2, 1), "failed")}
-
-                def publish(record, names, before_push):
-                    before_push(names)
-                    self.assertEqual(record, restored)
-                    latest[service] = ((2, 2), "restored")
-
-                with (patch.dict(os.environ, LAB_NAME="govbiz-proof-fixture"),
-                      patch.multiple(lab, SERVICE=service, APP=lab.gitops.APPS[service], WORK=Path(tmp),
-                                     IMAGE="old", AI_MODE=service == "ai-service",
-                                     publish=publish, check_failed=lambda *a, **kw: True),
-                      patch.object(lab, "run", return_value="source"),
-                      patch.object(lab, "git", return_value=""),
+                work = Path(tmp).resolve()
+                ai = service == "ai-service"
+                app = lab.gitops.APPS[service]
+                # Keep both release tags and rollback checkpoints in the lab's bare repository.
+                with (patch.dict(os.environ, LAB_NAME=name, KUBECONFIG=str(work / "kubeconfig"),
+                                 GIT_ALLOW_PROTOCOL="file"),
+                      patch.multiple(lab, SERVICE=service, APP=app, WORK=work, REPO=work / "repo",
+                                     REMOTE=work / "remote.git", AI_MODE=ai, IMAGE=name + (":ai" if ai else ":core"),
+                                     run=offline, check_failed=lambda *a, **kw: True),
+                      patch.object(lab, "kube", return_value=f"node/{name}-control-plane"),
                       patch.object(lab, "healthy", return_value=True),
-                      patch.object(lab, "commit", return_value=restored) as commit,
-                      patch.object(lab, "app", return_value={"spec": {"project": lab.gitops.APPS[service],
-                                                                       "source": {"repoURL": lab.URL}}}),
-                      patch.object(lab.gitops, "latest_services", return_value=latest),
-                      patch.object(lab.gitops, "read_release_record", return_value=previous)):
-                    self.assertEqual(lab.recover(failed, 2)["state"], "verified")
-                    commit.assert_called_once_with("baseline", 2, "failed", previous="base")
+                      patch.object(lab, "app", return_value={"spec": {"project": app, "source": {"repoURL": lab.URL}}}),
+                      lab.isolated()):
+                    lab.init_repo()
+                    baseline = lab.commit("baseline", 1)
+                    lab.publish(baseline, [service])
+                    failed = lab.commit("error", 2, baseline["gitopsRevision"])
+                    lab.publish(failed, [service])
+                    report = lab.recover(failed, 2)
+                    self.assertEqual(report["state"], "verified")
+                    restored = report["recoveryRevision"]
+                    self.assertEqual(lab.gitops.latest_services([service])[service], ((2, 2), restored))
+                    self.assertEqual(lab.git("diff", baseline["gitopsRevision"], restored, "--", "app"), "")
+                    refs = lab.git("ls-remote", "--refs", str(lab.REMOTE)).splitlines()
+                    checkpoints = lab.gitops.rollback_watch.single_markers(
+                        2, 1, service, {ref: sha for sha, ref in (line.split() for line in refs)})
+                    cause = "ARGO_SYNC_FAILED" if ai else "ARGO_SYNC_TIMEOUT"
+                    self.assertEqual(checkpoints, {
+                        f"pending/{failed['sourceSha']}/1/{cause}": failed["gitopsRevision"],
+                        "prepared": restored, "verified": failed["gitopsRevision"],
+                    })
 
     def test_ci_and_cleanup(self):
         script = LAB / "run.sh"
