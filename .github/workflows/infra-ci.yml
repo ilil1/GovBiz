@@ -274,9 +274,13 @@ jobs:
             tests/{test_eks_reliability.py,test_mysql_deletions.py,test_selective_restore.py,eks-mysql.sh} >/dev/null
           # The registration and workload policy tests render both Kustomizations in unittest discovery.
           python -B ../eks/scripts/restore_mysql.py --help
-      - name: Verify MySQL 8.4 binlog deletion discovery, manual and automatic PITR and selective Core and Catalog recovery
+      - name: Verify MySQL 8.4 PITR, individual recovery and atomic recovery of one 150-notice deletion
         run: |
-          python -B ../eks/scripts/recover_programs.py --help
+          set -euo pipefail
+          help=$(python -B ../eks/scripts/recover_programs.py --help)
+          for option in --transaction --list-candidates --program --apply; do
+            grep -Fq -- "$option" <<< "$help"
+          done
           bash -n tests/eks-mysql.sh
           bash tests/eks-mysql.sh
       - name: Check standalone rollback watcher stops after two retries without credentials

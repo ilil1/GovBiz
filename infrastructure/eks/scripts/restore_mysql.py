@@ -64,7 +64,14 @@ def read_deletions(logs, service, day):
 
 
 def validate_deletion(row):
-    if (not re.fullmatch(GTID, row["previous"]) or type(row["rows"]) is not int or row["rows"] <= 0
+    fields = {"previous", "gtid", "rows", "committed_us"}
+    if not isinstance(row, dict) or set(row) not in (fields, fields | {"keys_sha256"}):
+        raise ValueError("Unexpected deletion metadata")
+    if "keys_sha256" in row and (not isinstance(row["keys_sha256"], str)
+                                 or not re.fullmatch("[0-9a-f]{64}", row["keys_sha256"])):
+        raise ValueError("Invalid deletion identity digest")
+    if (not isinstance(row["previous"], str) or not re.fullmatch(GTID, row["previous"])
+            or type(row["rows"]) is not int or row["rows"] <= 0
             or type(row["committed_us"]) is not int or row["committed_us"] <= 0):
         raise ValueError("Invalid deletion record")
     source, number = row["previous"].split(":")
@@ -201,8 +208,15 @@ def main():
 
         b.wait_for(completed, "Check restore Job", timeout=14400)
         if selection is not None:
-            print("삭제 직전 상태를 별도 DB에 복원했습니다. 다음 명령으로 운영 DB와 비교해 누락된 공고를 확인하세요.")
-            print(f"python3 infrastructure/eks/scripts/recover_programs.py {args.account} {args.service} {name} --list-candidates")
+            command = f"python3 infrastructure/eks/scripts/recover_programs.py {args.account} {args.service} {name}"
+            print("삭제 직전 상태를 별도 DB에 복원했습니다. 운영 DB는 변경하지 않았습니다.")
+            if "keys_sha256" in selection:
+                print("선택한 삭제 건만 일괄 복구하려면 다음 명령으로 대상을 먼저 확인하세요.")
+                print(command + " --transaction")
+            else:
+                print("삭제 로그에서 공고별 식별자를 확정할 수 없어 개별 선택만 가능합니다.")
+            print("다른 시점의 누락도 포함해 개별 공고를 찾으려면 다음 명령을 사용하세요.")
+            print(command + " --list-candidates")
         else:
             print("GTID verified. Verify application data before any manual cutover.")
 

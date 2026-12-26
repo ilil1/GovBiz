@@ -20,7 +20,7 @@
 | [자동 확장 안내](docs/autoscaling.md) | [Cluster Autoscaler](../gitops/official-charts/cluster-autoscaler/)와 [서비스별 PDB](docs/autoscaling.md#pdb와-autoscaler-적용) |
 | [scripts](scripts/) | [최초 설치](scripts/bootstrap.py), [이미지 발행과 웹 배포](scripts/release.py), [배포 태그 발행과 동기화 확인](scripts/gitops.py) |
 | [백업 Base](../gitops/reliability/base/) · [EKS Overlay](../gitops/reliability/overlays/eks/) | [MySQL 백업 Application](../gitops/argocd/applications/eks/mysql-backup/)이 동기화하는 Core·Catalog·Ops의 CronJob, 백업용 PVC, ServiceAccount, 스크립트 ConfigMap |
-| [MySQL 복구 절차](docs/reliability.md#삭제된-공고만-선택-복구) | Core·Catalog의 [삭제 시각·건수로 복원](docs/reliability.md#공고-삭제-시각과-건수로-선택하기) 또는 [수동 GTID 복원](scripts/restore_mysql.py) 후 [누락 후보 조회와 선택 복구](scripts/recover_programs.py) |
+| [MySQL 복구 절차](docs/reliability.md#삭제된-공고만-선택-복구) | Core·Catalog의 [삭제 시각·건수로 복원](docs/reliability.md#공고-삭제-시각과-건수로-선택하기) 후 [트랜잭션별 일괄 복구](docs/reliability.md#선택한-삭제-트랜잭션-일괄-복구) 또는 [개별 공고 선택](scripts/recover_programs.py). [수동 GTID 복원](scripts/restore_mysql.py)은 기존 개별 선택 지원 |
 | [docs](docs/) | 설치와 운영 절차 |
 
 API Gateway는 [공통 Base](../gitops/applications/base/api-gateway/)와 [EKS Overlay](../gitops/applications/overlays/eks/api-gateway/)에서 관리합니다.

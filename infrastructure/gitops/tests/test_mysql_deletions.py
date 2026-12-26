@@ -1,5 +1,6 @@
 """Exercise operator selection without an AWS account, cluster or live MySQL."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -81,6 +82,19 @@ class OperatorSelection(unittest.TestCase):
         worker, = candidate_pod["spec"]["containers"]
         self.assertIn({"name": "STOP_AFTER", "value": SERVER + ":10"}, worker["env"])
 
+    def test_bulk_preview_requires_an_exact_identity_fingerprint_from_the_scan(self):
+        record = dict(FIRST, keys_sha256="c" * 64)
+        self.run_command("--select-deletion", rows=[record], answer="1")
+        name = self.created[-1]["metadata"]["name"]
+        self.assertIn(f"core {name} --transaction", self.output.getvalue())
+        self.assertNotIn("--apply", self.output.getvalue())
+        self.run_command("--select-deletion", rows=[FIRST], answer="1")
+        self.assertNotIn("--transaction", self.output.getvalue())
+        for invalid in (dict(FIRST, keys_sha256="invalid"), dict(record, ids=[1, 2]), dict(FIRST, keys_sha256=None)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.run_command("--select-deletion", rows=[invalid], answer="1")
+            self.assertEqual([r["kind"] for r in self.created], ["Pod"])
+
     def test_empty_result_or_cancellation_does_not_restore(self):
         for params in (dict(rows=()), dict(answer="")):
             self.run_command("--select-deletion", **params)
@@ -103,16 +117,21 @@ class OperatorSelection(unittest.TestCase):
 
 
 class BinlogRecords(unittest.TestCase):
-    def transaction(self, number, *tables):
+    def transaction(self, number, *tables, identities=None):
         lines = [
             "#261226 15:37:24 server id 1  end_log_pos 1030 CRC32 0x12345678 \tGTID\trbr_only=yes",
             "# original_commit_timestamp=1798299444325976 (2026-12-26 15:37:24.325976 UTC)",
             f"SET @@SESSION.GTID_NEXT= '{SERVER}:{number}'/*!*/;",
             "BEGIN",
         ]
-        for table in tables:
+        for index, table in enumerate(tables):
             lines += ["#261226 15:37:24 server id 1  end_log_pos 1225 CRC32 0x12345678 \tDelete_rows: table id 129",
-                      "### DELETE FROM " + table, "### WHERE", "###   @1=1"]
+                      "### DELETE FROM " + table, "### WHERE"]
+            if identities:
+                internal_id, code, identifier = identities[index]
+                lines += [f"###   @1={internal_id}", f"###   @2='{code}'", f"###   @3='{identifier}'", "###   @4='제목'"]
+            else:
+                lines.append("###   @1=1")
         lines += ["#261226 15:37:24 server id 1  end_log_pos 1256 CRC32 0x12345678 \tXid = 110", "COMMIT/*!*/;"]
         return lines
 
@@ -121,9 +140,25 @@ class BinlogRecords(unittest.TestCase):
         lines = self.transaction(9, target, "`govbiz_catalog`.`support_program`", target, "`govbiz_core`.`items`")
         lines += self.transaction(10, "`govbiz_core`.`other`")
         lines += self.transaction(11, target)
-        self.assertEqual(list(deletions.transactions(lines, "govbiz_core")), [
+        results = list(deletions.transactions(lines, "govbiz_core"))
+        self.assertEqual([event[:3] for event in results], [
             (SERVER + ":9", 1798299444325976, 2), (SERVER + ":10", 1798299444325976, 0),
             (SERVER + ":11", 1798299444325976, 1)])
+        self.assertIsNone(results[0][3])  # Missing source keys still permit manual PITR.
+
+    def test_full_delete_images_are_scoped_to_the_table_and_committed_gtid(self):
+        target = "`govbiz_core`.`support_program`"
+        full = self.transaction(9, target, "`govbiz_catalog`.`support_program`", target,
+                                identities=[(4, "MSIT", "P-1"), (9, "MSIT", "P-1"), (2, "BIZINFO", "P-1")])
+        full += self.transaction(10, target, identities=[(1, "KSTARTUP", "P-1")])
+        first, second = deletions.transactions(full, "govbiz_core")
+        self.assertEqual(first[3], [(2, "BIZINFO", "P-1"), (4, "MSIT", "P-1")])
+        self.assertEqual(second[3], [(1, "KSTARTUP", "P-1")])
+        for change in ("###   @1=2", "###   @1=NULL", "###   @1=0"):
+            broken = [change if line == "###   @1=4" else line for line in full]
+            self.assertIsNone(next(deletions.transactions(broken, "govbiz_core"))[3])
+        duplicate = [line.replace("'MSIT'", "'BIZINFO'") for line in full]
+        self.assertIsNone(next(deletions.transactions(duplicate, "govbiz_core"))[3])
 
     def test_truncated_delete_and_missing_gtid_or_commit_time_fail_closed(self):
         lines = self.transaction(9, "`govbiz_core`.`support_program`")
@@ -137,7 +172,7 @@ class BinlogRecords(unittest.TestCase):
             "#261226 15:37:28 server id 1  end_log_pos 715 CRC32 0x12345678 \tQuery\tthread_id=18",
             "CREATE TABLE other(id INT PRIMARY KEY)", "/*!*/;",
         ]
-        self.assertEqual(list(deletions.transactions(lines, "govbiz_core")), [(SERVER + ":9", 1798299444325976, 0)])
+        self.assertEqual(list(deletions.transactions(lines, "govbiz_core")), [(SERVER + ":9", 1798299444325976, 0, None)])
 
     def test_broken_chain_wrong_server_or_non_row_log_disallows_selection(self):
         import tempfile
@@ -166,6 +201,15 @@ class BinlogRecords(unittest.TestCase):
                 (batch / "@.binlog.json").write_text(json.dumps({**meta, **overrides}))
 
             write_batch()
+            identities = [(1, "MSIT", "P-1"), (2, "MSIT", "P-2")]
+            lines = self.transaction(9, *["`govbiz_core`.`support_program`"] * 2, identities=identities)
+            digest = hashlib.sha256(json.dumps(identities).encode()).hexdigest()
+            record = dict(FIRST, keys_sha256=digest)
+            with patch.object(deletions, "decode", return_value=lines):
+                self.assertEqual(deletions.scan(folder, "govbiz_core"), [record])
+                self.assertEqual(deletions.selected_ids(folder, "govbiz_core", record, FIRST["previous"]), [1, 2])
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    deletions.selected_ids(folder, "govbiz_core", dict(record, keys_sha256="f" * 64), FIRST["previous"])
             with patch.object(deletions, "decode", return_value=self.transaction(9, *["`govbiz_core`.`support_program`"] * 2)):
                 self.assertEqual(deletions.scan(folder, "govbiz_core"), [FIRST])
                 for changes in ({"startFrom": end}, {"endAt": start}, {"source": {"sysvars": dict(variables, server_uuid="other")}},

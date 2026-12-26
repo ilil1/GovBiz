@@ -1,12 +1,13 @@
 """Offline checks for the operator-only support program recovery path."""
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import hashlib
 import io
 import json
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
@@ -19,6 +20,8 @@ from infrastructure.gitops.scripts.release.app_manifests import build
 NAME = "restore-abcdef000123"
 STOP = "abababab-3333-4444-5555-aaaaaaaaaaaa:94"
 KEYS = ["BIZINFO:P-1", "MSIT:P-1"]
+EVENT = dict(previous=STOP, gtid=STOP.split(":")[0] + ":95", committed_us=1798299444325976, rows=150,
+             keys_sha256="c" * 64)
 
 
 class SelectiveRestore(unittest.TestCase):
@@ -27,12 +30,16 @@ class SelectiveRestore(unittest.TestCase):
         archive = build(ROOT / "infrastructure/gitops/reliability/overlays/eks")
         cls.job = list(restore_mysql.resources("123456789012", "core", "2026-01-23", STOP, NAME, archive))[-1]
         cls.job["status"] = {"succeeded": 1}
+        cls.selected_job = list(restore_mysql.resources(
+            "123456789012", "core", "2026-01-23", STOP, NAME, archive, EVENT))[-1]
+        cls.selected_job["status"] = {"succeeded": 1}
 
     def test_explicit_canonical_keys_only(self):
         self.assertEqual(recovery.keys(KEYS), [("BIZINFO", "P-1"), ("MSIT", "P-1")])
         self.assertEqual(recovery.keys(["KSTARTUP:한글:'공고'"]), [("KSTARTUP", "한글:'공고'")])
         for selection in ([], KEYS * 2, ["*"], ["OTHER:x"], ["BIZINFO:"], ["BIZINFO: x"],
-                          ["BIZINFO:a\nb"], ["MSIT:" + "a" * 256], ["MSIT:*"]):
+                          ["BIZINFO:a\nb"], ["MSIT:" + "a" * 256], ["MSIT:*"],
+                          [f"MSIT:{n}" for n in range(101)]):
             with self.subTest(selection=selection), self.assertRaises(ValueError):
                 recovery.keys(selection)
 
@@ -103,6 +110,76 @@ class SelectiveRestore(unittest.TestCase):
             with self.assertRaises(ValueError):
                 recover_programs.recovery_pod("core", NAME, self.job, KEYS, token)
 
+    def test_bulk_uses_only_the_successful_jobs_deletion_with_no_manual_keys_or_s3_access(self):
+        for approval in (None, "a" * 64):
+            pod = recover_programs.recovery_pod("core", NAME, self.selected_job, None, approval, transaction=True)
+            spec = pod["spec"]
+            self.assertNotIn("serviceAccountName", spec)
+            self.assertNotIn("volumes", spec)
+            env = {item["name"]: item.get("value") for item in spec["containers"][0]["env"]}
+            self.assertNotIn("PROGRAM_KEYS", env)
+            self.assertEqual(json.loads(env["SELECTED_DELETION"]), EVENT)
+            self.assertEqual(env["APPLY_PLAN"], approval or "")
+        with self.assertRaises(ValueError):
+            recover_programs.recovery_pod("core", NAME, self.job, None, None, transaction=True)
+        for change in ({"keys_sha256": ""}, {"gtid": STOP}, {"rows": 0},
+                       {"previous": STOP[:-1] + "5", "gtid": STOP[:-1] + "6"}):
+            job = deepcopy(self.selected_job)
+            env = job["spec"]["template"]["spec"]["containers"][0]["env"]
+            next(v for v in env if v["name"] == "SELECTED_DELETION")["value"] = json.dumps({**EVENT, **change})
+            with self.assertRaises(ValueError):
+                recover_programs.recovery_pod("core", NAME, job, None, None, transaction=True)
+
+    def test_batch_matches_restore_keys_to_exact_binlog_digest(self):
+        rows = [[1, "BIZINFO", "p-1"], [2, "MSIT", "p-1"]]
+        event = dict(EVENT, rows=2, keys_sha256=hashlib.sha256(json.dumps(rows).encode()).hexdigest())
+        copy = Mock()
+        copy.run_sql.return_value.fetch_all.return_value = rows
+        self.assertEqual(recovery.transaction_keys(copy, event, STOP), {("BIZINFO", "p-1"): 1, ("MSIT", "p-1"): 2})
+        for changed in (rows[:1], [rows[0], rows[0]], [rows[0], [2, "MSIT", "P-1"]], [rows[0], [2, None, None]]):
+            copy.run_sql.return_value.fetch_all.return_value = changed
+            with self.assertRaises(ValueError):
+                recovery.transaction_keys(copy, event, STOP)
+        with self.assertRaises(ValueError):
+            recovery.transaction_keys(copy, event, EVENT["gtid"])
+
+    def test_approval_requires_a_complete_transaction_preview(self):
+        token = "d" * 64
+        header = f"BATCH {EVENT['gtid']} total=150 missing=148 existing=2"
+        preview = "\n".join([header, *(f"Missing MSIT:{n}" for n in range(1, 149)),
+                             "Existing MSIT:149", "Existing MSIT:150", "PLAN " + token])
+        applied = header + f"\nRESTORED 148 govbiz_core {token}"
+        for extra, logs, success in (([], preview, True), ([], preview.replace("150", "151"), False),
+                                     ([], preview.replace("Missing MSIT:1\n", "", 1), False),
+                                     ([], preview + "\nPLAN " + "f" * 64, False),
+                                     (["--apply", token], applied, True),
+                                     (["--apply", token], applied.replace("RESTORED 148", "RESTORED 150"), False)):
+            command = ["recover_programs.py", "123456789012", "core", NAME, "--transaction", *extra]
+            output = io.StringIO()
+            with self.subTest(extra=extra, success=success), patch.object(sys, "argv", command), \
+                    patch.object(restore_mysql, "configure_cluster"), redirect_stdout(output), redirect_stderr(io.StringIO()), \
+                    patch.object(recover_programs.b, "kube", side_effect=[
+                        json.dumps(self.selected_job), "", "Succeeded", logs, "Succeeded", ""
+                    ]):
+                if success:
+                    recover_programs.main()
+                    self.assertIn(logs, output.getvalue())
+                else:
+                    with self.assertRaises(RuntimeError):
+                        recover_programs.main()
+                    self.assertNotIn("PLAN ", output.getvalue())
+
+    def test_duplicate_or_inconsistent_completion_never_exposes_an_approval(self):
+        event = dict(EVENT, rows=1)
+        no_change = f"BATCH {event['gtid']} total=1 missing=0 existing=1\nExisting MSIT:42 id=7\nNO_CHANGES govbiz_core"
+        output = io.StringIO()
+        with redirect_stdout(output):
+            recover_programs.confirm_batch(no_change, event, "govbiz_core", None)
+            with self.assertRaises(RuntimeError):
+                recover_programs.confirm_batch(no_change + "\nPLAN " + "a" * 64, event, "govbiz_core", None)
+        self.assertIn("복구할 공고가 없습니다", output.getvalue())
+        self.assertNotIn("PLAN ", output.getvalue())
+
     def test_list_without_program_ids_uses_read_only_mode_and_matches_completion(self):
         for cursor, phase, logs, success in (
             ([], "Succeeded", "CANDIDATES 0 govbiz_core", True),
@@ -135,6 +212,8 @@ class SelectiveRestore(unittest.TestCase):
 
     def test_listing_cannot_select_any_program_or_authorize_writes(self):
         for extra in ([], ["--apply", "a" * 64], ["--list-candidates", "--apply", "a" * 64],
+                      ["--transaction", "--program", KEYS[0]], ["--transaction", "--list-candidates"],
+                      ["--transaction", "--apply", "yes"],
                       ["--list-candidates", "--program", KEYS[0]], ["--list-candidates", "-1"],
                       ["--list-candidates", str(2**64)]):
             command = ["recover_programs.py", "123456789012", "core", NAME, *extra]

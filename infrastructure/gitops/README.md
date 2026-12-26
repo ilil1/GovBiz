@@ -21,7 +21,7 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 
 [Core 데이터 및 서비스 복구 실증](docs/core-recovery.md)은 임시 kind에서 MySQL 삭제 직전 시점 복구, Pod 교체와 Service 연결 복구를 공고 상세 API로 확인합니다.
 
-[공고 선택 복구 검증](tests/eks-mysql.sh)은 격리된 MySQL 8.4에서 [삭제 트랜잭션 탐색](reliability/overlays/eks/deletions.py)으로 찾은 시점과 수동 GTID로 복원한 결과를 비교합니다. [EKS 복구 절차](../eks/docs/reliability.md#삭제된-공고만-선택-복구)에 따라 Core·Catalog의 누락 후보를 읽기 전용으로 조회하고 비활성 공고·번호 충돌 제외, 페이지 이동, 선택한 행만 복구, 이후 변경 보존과 트랜잭션 취소를 검사합니다.
+[공고 복구 검증](tests/eks-mysql.sh)은 격리된 MySQL 8.4에서 [삭제 기록](reliability/overlays/eks/deletions.py)으로 찾은 시점과 수동 GTID로 복원한 결과를 비교합니다. [개별 선택](../eks/docs/reliability.md#삭제된-공고만-선택-복구)의 후보 조회·페이지 이동·충돌 검증과 [일괄 복구](../eks/docs/reliability.md#선택한-삭제-트랜잭션-일괄-복구)를 함께 검사합니다. 한 트랜잭션에서 삭제한 150건 중 이미 복구한 2건과 별도로 삭제한 공고를 건드리지 않고 나머지 148건을 복구하는지, 승인 대상 변경이나 삽입 실패 시 일부만 저장되지 않는지 확인합니다.
 
 [AI Canary와 자동 롤백 실증](docs/ai-canary.md)은 별도 kind에서 Gov 에이전트 API의 503 오류와 지연, 정상 승격을 검증합니다.
 

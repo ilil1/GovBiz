@@ -88,7 +88,7 @@ aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account -
 
 ## 삭제 직전으로 복원
 
-[복구 도구](../scripts/restore_mysql.py)는 시드니 EKS에서 격리된 MySQL 인스턴스를 만든다. 공고 삭제 사고는 **삭제 시각과 건수**로 복원 시점을 고를 수 있다. 개별 공고의 운영 DB 반영은 [별도의 선택 복구 절차](#삭제된-공고만-선택-복구)에서 승인한다. 전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다.
+[복구 도구](../scripts/restore_mysql.py)는 시드니 EKS에서 격리된 MySQL 인스턴스를 만든다. 공고 삭제 사고는 **삭제 시각과 건수**로 복원 시점을 고를 수 있다. 별도 DB에 복원한 뒤 [선택한 트랜잭션 단위](#선택한-삭제-트랜잭션-일괄-복구) 또는 [개별 공고 단위](#삭제된-공고만-선택-복구)로 운영 DB 반영을 승인한다. 전체 DB 전환을 검토할 때는 운영 쓰기를 중지한다.
 
 저장소 루트에서 Argo CD에 동기화된 백업 리비전을 사용한다. PyYAML이 설치된 Python, AWS CLI, kubectl이 필요하다. AWS 계정과 `govbiz-mysql-backup`의 불변 ConfigMap 소유권·내용을 확인한다. 버전이 다르면 조회 Pod나 복구용 리소스를 만들기 전에 중단한다.
 
@@ -109,18 +109,18 @@ python3 infrastructure/eks/scripts/restore_mysql.py "$account" core 2026-01-23 -
 
 ```text
 번호  삭제 커밋 시각 (한국 시간)       공고 삭제 건수
-   1  2026-01-23 10:00:00.325976  106건
+   1  2026-01-23 10:00:00.325976  150건
    2  2026-01-23 10:00:00.359228  1건
 삭제 직전 상태를 별도 DB에 복원할 번호를 입력하세요 (Enter로 취소) 1
 ```
 
-3. 예시에서 1번을 선택하면 106건을 지운 **트랜잭션 전체가 실행되기 직전**으로 복원한다. 한 트랜잭션에 포함된 다른 변경도 복원본에서는 제외된다. 운영 DB는 그대로다. 복원 성공 후 출력되는 `recover_programs.py ... --list-candidates` 명령으로 누락 후보를 확인한다.
+3. 예시에서 1번을 선택하면 150건을 지운 **트랜잭션 전체가 실행되기 직전**으로 복원한다. 한 트랜잭션에 포함된 다른 변경도 복원본에서는 제외된다. 운영 DB는 그대로다. 복원에 성공하면 선택한 150건만 비교하는 `--transaction`과 전체 누락 후보를 조회하는 `--list-candidates` 명령을 안내한다.
 
 조회 시 일회성 `scan-deletions-*` Pod가 읽기 전용 `mysql-restore` 권한으로 S3에서 업로드 표시, 전체 덤프 메타데이터, 증분 로그를 임시 디스크로 받는다. 운영 DB 인증정보나 PVC를 사용하지 않는다. 기존 MySQL 이미지의 `zstd`와 [mysqlbinlog](https://dev.mysql.com/doc/refman/8.4/en/mysqlbinlog-row-events.html)로 읽고 공고 본문이나 SQL을 출력하지 않는다. 조회 Pod는 결과 확인 후 삭제한다.
 
-- **집계 범위**는 해당 DB의 `support_program`에서 실제로 삭제된 행이다. 한 트랜잭션의 여러 삭제 문장을 합산한다. 비활성화 UPDATE, TRUNCATE, 다른 테이블과 다른 DB의 삭제는 제외한다. 삭제된 행 중 일부가 이미 다시 등록됐거나 비활성 상태였다면 복구 후보 수가 더 적을 수 있다. 복원 이후 다른 트랜잭션으로 누락된 공고가 후보에 추가될 수도 있다.
+- **집계 범위**는 해당 DB의 `support_program`에서 실제로 삭제된 행이다. 한 트랜잭션의 여러 삭제 문장을 합산한다. 비활성화 UPDATE, TRUNCATE, 다른 테이블과 다른 DB의 삭제는 제외한다. 전체 누락 후보 조회에는 이후 다른 트랜잭션으로 삭제된 공고도 나올 수 있지만 일괄 복구에는 포함되지 않는다.
 - **탐색 조건**은 현재 EKS의 단일 원본 서버, 연속된 GTID, ROW 형식, MySQL Shell의 Zstandard 압축 백업이다. 전체 백업과 증분 로그의 연결, 파일 크기와 디코딩 결과, 트랜잭션 경계를 검사한다. 누락·손상·지원하지 않는 형식이면 복구 시점을 추정하지 않는다. 아직 S3에 업로드되지 않은 삭제는 조회할 수 없다. 최신 업로드와 Job 성공 여부를 확인한다.
-- **복원 경계**는 선택한 삭제 GTID와 바로 앞에서 확인한 GTID의 쌍이다. 복원 Job이 다운로드한 로그를 다시 읽고 시각·건수·GTID가 일치해야 [MySQL Shell의 stopBefore](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)로 삭제 직전까지 재생한다. 전체 덤프 직후 첫 트랜잭션이 삭제여도 처리한다. 시각과 건수만으로 삭제 의도를 알 수 없으므로 판단이 어려우면 취소하고 작업 이력과 대조한다.
+- **복원 경계**는 선택한 삭제 GTID와 바로 앞에서 확인한 GTID의 쌍이다. 복원 Job이 내려받은 로그를 다시 읽고 시각·건수·GTID와 추출 가능한 공고 식별자의 해시가 일치해야 [MySQL Shell의 stopBefore](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)로 삭제 직전까지 재생한다. 전체 덤프 직후 첫 트랜잭션이 삭제여도 처리한다. 시각과 건수만으로 삭제 의도를 알 수 없으므로 판단이 어려우면 취소하고 작업 이력과 대조한다.
 
 ### 기존 GTID 직접 지정 방식
 
@@ -142,15 +142,46 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
 
 예를 들어 오전 10시에 공고 A가 삭제되고 10시 5분에 공고 B가 등록됐다면, 운영 DB는 계속 사용하면서 10시 직전의 복원본에서 A만 가져온다. B와 다른 사용자의 변경은 그대로 남는다.
 
-### 1. 공고 ID 없이 복구 후보 조회
+Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB가 모두 손상됐다면 DB별로 삭제 시점을 선택하고 각각 복원·조회·승인한다. Ops에는 공고 선택 복구를 적용하지 않는다.
 
-위의 [삭제 트랜잭션 선택](#공고-삭제-시각과-건수로-선택하기) 또는 수동 GTID 지정으로 해당 DB를 별도 인스턴스에 복원한다. Catalog는 공고 원본, Core는 서비스 조회용 사본을 보관한다. 두 DB가 모두 손상됐다면 DB별로 삭제 시점을 선택하고 각각 복원·조회·승인한다. Ops에는 공고 선택 복구를 적용하지 않는다.
-
-복원 Job이 성공하면 저장소 루트에서 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. PyYAML을 설치한 Python, AWS CLI, kubectl과 복원 Job 조회, Pod 생성·조회·삭제 및 로그 조회 권한이 필요하다. 아래 예시의 계정과 `restore-*` 이름은 실제 값으로 바꾼다.
+복원 Job이 성공하면 저장소 루트에서 [선택 복구 명령](../scripts/recover_programs.py)을 실행한다. PyYAML을 설치한 Python, AWS CLI, kubectl과 복원 Job 조회, Pod 생성·조회·삭제 및 로그 조회 권한이 필요하다. 아래 예시의 계정, 서비스와 `restore-*` 이름은 실제 값으로 바꾼다. 미리보기 전에 작업 이력을 확인하고 해당 제공처의 수집·Core 반영과 스키마 변경을 잠시 멈춘다. 복원본은 수정하지 않는다.
 
 ```bash
 account='123456789012'
 recover=(python3 infrastructure/eks/scripts/recover_programs.py "$account" core restore-abcdef000123)
+```
+
+### 선택한 삭제 트랜잭션 일괄 복구
+
+**1. 대상 확인**　`--select-deletion`으로 선택한 트랜잭션의 공고 ID는 자동으로 추출된다. 복원 완료 후 안내한 명령을 실행한다. 아래 예시는 위에서 정의한 `recover`를 사용한다. 미리보기는 두 DB를 읽기 전용으로 조회한다.
+
+```bash
+request=("${recover[@]}" --transaction)
+"${request[@]}"
+```
+
+예를 들어 150건 중 2건이 이미 돌아왔다면 다음과 같이 표시된다. 실제 미리보기에는 제외 대상과 복구 대상이 모두 나온다.
+
+```text
+BATCH abababab-3333-4444-5555-aaaaaaaaaaaa:95 total=150 missing=148 existing=2
+Preview govbiz_core at abababab-3333-4444-5555-aaaaaaaaaaaa:94
+Existing BIZINFO:P-1 id=1
+Existing BIZINFO:P-2 id=2
+Missing MSIT:P-2 id=101 last_seen_at=2026-01-23 09:30:00.000000 title="수출기업 지원사업"
+...
+PLAN <64자리 승인값>
+```
+
+**2. 승인**　`Existing`은 같은 제공처·원본 ID로 이미 존재해 건너뛰는 공고다. 현재 데이터가 유지된다. `Missing`은 복구할 공고다. 148건을 모두 복구해도 되는지 확인한 후 아래 [공통 승인 절차](#검토한-공고만-적용)를 한 번 실행한다. 다른 트랜잭션에서 지운 공고는 포함하지 않는다. 누락이 없으면 `NO_CHANGES`를 표시하고 승인값을 발급하지 않는다. 일부만 복구해야 한다면 아래 개별 선택으로 다시 미리본다.
+
+- 바이너리 로그의 삭제 전 행에서 내부 번호, 제공처, 원본 ID를 추출한다. 복원 Job에는 원문이나 ID 목록을 넣지 않는다. 삭제 GTID·건수·시각과 식별자 목록의 SHA-256을 보관한다. 복원 시점 확인 후 격리 인스턴스의 별도 `govbiz_recovery.deleted_programs` 테이블에 내부 번호만 남긴다. 이 작업은 해당 세션의 바이너리 기록을 끄고 수행해 복원 GTID와 업무 스키마를 유지한다. 운영 DB에는 이 테이블을 만들지 않는다.
+- 미리보기와 승인 시 내부 번호로 복원본의 제공처와 원본 ID를 다시 찾아 전체 목록과 건수를 대조한다. 행 정보가 불완전하거나 중복된 삭제, 이전 버전의 Job, 수동 GTID 복원에서는 일괄 복구를 사용할 수 없다. 이때는 기존 개별 선택을 사용한다. `--transaction`은 `--list-candidates`나 `--program`과 함께 쓸 수 없다.
+
+### 개별 공고 선택 복구
+
+**1. 공고 ID 없이 복구 후보 조회**　트랜잭션을 골라 복원한 경우와 수동 GTID로 복원한 경우 모두 사용할 수 있다.
+
+```bash
 "${recover[@]}" --list-candidates
 ```
 
@@ -165,9 +196,7 @@ CANDIDATES 1 govbiz_core
 - 한 페이지에 최대 100건을 내부 번호순으로 출력한다. 다음 페이지가 있으면 출력된 안내에 따라 같은 명령에 마지막 번호를 붙인다. 예를 들어 `"${recover[@]}" --list-candidates 125`는 125 다음부터 비교한다. 페이지마다 새로 조회하므로 중간에 동기화가 진행되면 처음부터 다시 확인한다.
 - `SKIPPED`는 제공처의 공개 버전이 바뀌었거나 원본 행 검증에 실패해 제외한 대상이다. `CANDIDATES 0`은 해당 페이지에 복구 가능한 후보가 없다는 뜻이다. 조회 결과에는 승인용 `PLAN`이 없고 `--program` 또는 `--apply`와 조회를 함께 실행할 수 없다.
 
-### 2. 실수로 삭제한 공고 선택 및 미리보기
-
-목록만으로는 삭제 의도를 판단할 수 없다. 작업 이력과 제공처 원문을 확인해 정상 철회·수집 제외 건을 빼고, 해당 제공처 수집·Core 반영과 스키마 변경을 잠시 멈춘다. 복원본은 수정하지 않는다. 공고를 1~100건까지 직접 지정한다. 공고 ID를 이미 알면 복원 완료 후 위의 `recover` 명령을 정의하고 목록 조회만 생략할 수 있다.
+**2. 실수로 삭제한 공고 선택 및 미리보기**　작업 이력과 제공처 원문을 확인해 정상 철회·수집 제외 건을 빼고 1~100건까지 직접 지정한다. 공고 ID를 이미 알면 목록 조회를 생략할 수 있다.
 
 ```bash
 request=("${recover[@]}" --program 'BIZINFO:P-1')
@@ -176,9 +205,9 @@ request=("${recover[@]}" --program 'BIZINFO:P-1')
 
 여러 공고를 선택하려면 `--program 'MSIT:P-1'`처럼 옵션을 반복한다. 미리보기도 읽기 전용이다. 출력된 GTID, 공고 ID, 기존 내부 번호와 마지막 수집 시각을 대조한다.
 
-### 3. 검토한 공고만 적용
+### 검토한 공고만 적용
 
-선택이 맞으면 미리보기 결과의 `PLAN` 뒤에 있는 64자리 값만 입력한다. 선택을 바꾸면 다시 미리본다. **이 명령에서만 운영 DB에 공고를 삽입한다.**
+일괄 또는 개별 미리보기에서 사용한 `request`에 `--apply`를 붙인다. 출력된 `PLAN` 뒤의 64자리 값만 입력한다. **이 명령에서만 운영 DB에 공고를 삽입한다.** 대상이나 제외 목록이 바뀌면 기존 승인은 무효가 된다. 다시 미리보고 새로 승인한다.
 
 ```bash
 printf '%s' '검토한 PLAN 값 입력 '
@@ -196,7 +225,7 @@ read -r plan
 
 **복구 범위**는 각 DB의 `support_program` 행으로 한정한다. 두 DB에 걸친 원자적 복구는 지원하지 않는다. 저장한 공고 등 사용자별 연결, 원문 문서, 동기화 기록, 검색 색인은 변경하지 않는다. 제공처 버전이 진행됐다면 최신 원본과 먼저 대조하고 정상 수집·반영 절차를 사용한다. 과거 버전을 강제로 덮어쓰지 않는다.
 
-**사후 확인**에서 `RESTORED` 건수와 공고 상세 조회, 최근에 바뀐 다른 공고, Catalog 공개 건수와 지문, Core 반영 및 검색 결과를 점검한다. 같은 제공처에 누락된 공고가 더 있으면 공개 건수나 지문이 일치할 때까지 Catalog 스냅샷을 읽지 못할 수 있다. 필요한 수집·색인 작업은 별도로 확인하고 중지했던 작업을 재개한다. 응답 유실이나 시간 초과가 발생하면 현재 행과 로그를 먼저 확인한다. 이미 삽입된 공고는 재실행 시 충돌로 처리한다.
+**사후 확인**에서 `RESTORED` 건수와 공고 상세 조회, 최근에 바뀐 다른 공고, Catalog 공개 건수와 지문, Core 반영 및 검색 결과를 점검한다. 같은 제공처에 누락된 공고가 더 있으면 공개 건수나 지문이 일치할 때까지 Catalog 스냅샷을 읽지 못할 수 있다. 필요한 수집·색인 작업은 별도로 확인하고 중지했던 작업을 재개한다. 응답 유실이나 시간 초과가 발생하면 현재 행과 로그를 먼저 확인한다. 이미 삽입된 공고는 개별 선택 시 충돌로 처리하며 일괄 미리보기에서는 제외한다.
 
 검증이 끝나면 해당 `restore-*` Job·Pod·Service·Secret·PVC와 Retain 정책으로 남는 PV·EBS를 점검한다. 명령이 중간에 끊긴 경우 출력된 `recover-programs-*` Pod도 확인한다.
 
@@ -204,4 +233,4 @@ read -r plan
 
 [AI Canary 실증](../../gitops/docs/ai-canary.md)은 운영용 AI 분석 쿼리와 지표 수집 코드를 격리된 kind에서 실행한다. [Core 실증](../../gitops/docs/core-canary.md)과 별도 실행할 수 있다.
 
-저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4에서 바이너리 로그 회전, 첫 트랜잭션 삭제, Core·Catalog별 삭제 건수, 변경된 선택 거부, 자동·수동 복원 결과 일치, 후보 조회·페이지 이동, 선택 복구와 이후 변경 보존을 검사한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.
+저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4에서 바이너리 로그 회전, 첫 트랜잭션 삭제, 자동·수동 복원 결과 일치, 후보 조회·페이지 이동과 개별 복구를 검사한다. 일괄 복구는 150건 중 2건이 먼저 복구됐을 때 기존 승인 거부, 재승인한 148건의 원자적 삽입, 도중 실패 시 전체 취소, 별도 삭제 건과 이후 수정 보존을 확인한다. [Infra CI](../../../.github/workflows/infra-ci.yml)는 Core·Catalog 마이그레이션이 변경될 때도 이 검사를 실행한다. 실제 EKS의 S3 전송, PVC 복원, Secret 연결과 업무 API 결과는 별도 확인이 필요하다.

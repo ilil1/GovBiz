@@ -51,15 +51,19 @@ def keys(selection):
     return sorted(result)
 
 
-def request_keys(selection, approval, list_after):
+def request_keys(selection, approval, list_after, transaction=False):
     if list_after is not None:
-        if selection is not None or approval is not None:
+        if selection is not None or approval is not None or transaction:
             raise ValueError("Cannot combine candidate listing with selection or approval")
         if not 0 <= list_after < 2**64:
             raise ValueError("Invalid candidate cursor")
         return None
     if approval is not None and not re.fullmatch("[a-f0-9]{64}", approval):
         raise ValueError("Use the exact PLAN from a successful preview")
+    if transaction:
+        if selection is not None:
+            raise ValueError("Cannot combine transaction and explicit notices")
+        return None
     return keys(selection)
 
 
@@ -68,13 +72,13 @@ def one(db, query, *params):
     return list(row) if row is not None else None
 
 
-def definition(db):
+def definition(db, transaction=False):
     # Keep a metadata lock on the inspected table until the transaction finishes.
     db.run_sql("SELECT id FROM support_program LIMIT 0").fetch_all()
     ddl = one(db, "SHOW CREATE TABLE support_program")[1]
     # Core added startup_details in V7. Catalog has it in V1, in a different position.
-    columns = {row[0] for row in db.run_sql("SHOW COLUMNS FROM support_program").fetch_all()}
-    if columns != set(COLUMNS):
+    columns = [row[0] for row in db.run_sql("SHOW COLUMNS FROM support_program").fetch_all()]
+    if set(columns) != set(COLUMNS) or (transaction and tuple(columns[:3]) != COLUMNS[:3]):
         raise ValueError("Unexpected support_program columns")
     if ("ENGINE=InnoDB" not in ddl
             or "PRIMARY KEY (`id`)" not in ddl
@@ -128,6 +132,28 @@ def verify_boundary(copy, live, stop):
     return copy_id, live_id
 
 
+def transaction_keys(copy, deletion, stop):
+    origin, number = stop.split(":")
+    if deletion["previous"] != stop or deletion["gtid"] != f"{origin}:{int(number) + 1}":
+        raise ValueError("Deletion does not match restored GTID")
+    # The isolated instance only stores internal IDs. Match all three identity
+    # fields against the original row images, including their case and provider.
+    records = [list(row) for row in copy.run_sql(
+        "SELECT d.id, p.source_code, p.source_program_id FROM govbiz_recovery.deleted_programs d "
+        "LEFT JOIN support_program p ON p.id = d.id ORDER BY d.id"
+    ).fetch_all()]
+    if (not records or len(records) != deletion["rows"]
+            or hashlib.sha256(json.dumps(records).encode()).hexdigest() != deletion["keys_sha256"]):
+        raise ValueError("Restored notice identities differ from the selected deletion")
+    result = {}
+    for internal_id, code, identifier in records:
+        key, = keys([f"{code}:{identifier}"])
+        if key != (code, identifier) or key in result or internal_id <= 0:
+            raise ValueError("Ambiguous notice in the selected deletion")
+        result[key] = internal_id
+    return result
+
+
 def list_candidates(copy, live, schema, after_id):
     eligible = {}
     candidates = []
@@ -169,8 +195,9 @@ def list_candidates(copy, live, schema, after_id):
     print(f"CANDIDATES {min(len(candidates), PAGE_SIZE)} {schema}")
 
 
-def recover(copy, live, schema, stop, selection, approval, list_after=None):
-    selected = request_keys(selection, approval, list_after)
+def recover(copy, live, schema, stop, selection, approval, list_after=None, deletion=None):
+    batch = deletion is not None
+    selected = request_keys(selection, approval, list_after, batch)
     if schema not in ("govbiz_core", "govbiz_catalog"):
         raise ValueError("Unsupported service")
     for db in (copy, live):
@@ -181,7 +208,7 @@ def recover(copy, live, schema, stop, selection, approval, list_after=None):
     live.run_sql("START TRANSACTION" if approval else "START TRANSACTION READ ONLY")
     try:
         copy_id, live_id = verify_boundary(copy, live, stop)
-        ddl = definition(copy)
+        ddl = definition(copy, batch)
         if ddl != definition(live):
             raise ValueError("Schema mismatch")
         if list_after is not None:
@@ -192,6 +219,10 @@ def recover(copy, live, schema, stop, selection, approval, list_after=None):
         lock = " FOR UPDATE" if approval else ""
         versions = {}
         rows = []
+        existing = []
+        if batch:
+            internal_ids = transaction_keys(copy, deletion, stop)
+            selected = sorted(internal_ids)
         for key in selected:
             code = key[0]
             if code not in versions:
@@ -200,26 +231,40 @@ def recover(copy, live, schema, stop, selection, approval, list_after=None):
                     raise ValueError("Publication changed; reconcile the provider before recovery")
             row = program(copy, key)
             validate(row, key)
-            if (one(live, f"SELECT id FROM support_program WHERE {IDENTITY}" + lock, *key)
-                    or one(live, "SELECT id FROM support_program WHERE id=?" + lock, row["id"])):
-                raise ValueError("identity conflict: existing notice or reused primary key")
+            if batch and int(row["id"]) != internal_ids[key]:
+                raise ValueError("Restored notice ID changed")
+            current = one(live, f"SELECT id, source_code, source_program_id FROM support_program "
+                                f"WHERE {IDENTITY}" + lock, *key)
+            by_id = one(live, "SELECT id FROM support_program WHERE id=?" + lock, row["id"])
+            if batch and current and tuple(current[1:]) == key and (not by_id or by_id[0] == current[0]):
+                existing.append(current)
+                continue
+            if current or by_id:
+                raise ValueError(f"identity conflict: existing notice or reused primary key at id={row['id']}")
             rows.append(row)
 
         reviewed = [schema, copy_id, live_id, stop, ddl, versions, rows]
+        if batch:
+            reviewed.extend([deletion, existing])
+            print(f"\nBATCH {deletion['gtid']} total={deletion['rows']} missing={len(rows)} existing={len(existing)}")
         digest = hashlib.sha256(json.dumps(reviewed, ensure_ascii=False).encode()).hexdigest()
         if not approval:
             live.run_sql("ROLLBACK")
             print(f"\nPreview {schema} at {stop}")
+            for internal_id, code, identifier in existing:
+                print(f"Existing {code}:{identifier} id={internal_id}")
             for row in rows:
+                title = " title=" + json.dumps(row["title"], ensure_ascii=False) if batch else ""
                 print(f"Missing {row['source_code']}:{row['source_program_id']} "
-                      f"id={row['id']} last_seen_at={row['last_seen_at']}")
-            print("PLAN " + digest)
+                      f"id={row['id']} last_seen_at={row['last_seen_at']}{title}")
+            print("PLAN " + digest if rows else "NO_CHANGES " + schema)
             return
-        if approval != digest:
+        if not rows or approval != digest:
             raise ValueError("plan changed; preview again")
         for row in rows:
             live.run_sql(INSERT, [row[name] for name in COLUMNS])
-        for key, row in zip(selected, rows):
+        for row in rows:
+            key = row["source_code"], row["source_program_id"]
             if program(live, key) != row:
                 raise ValueError("Stored notice differs from the reviewed row")
         live.run_sql("COMMIT")
@@ -240,7 +285,8 @@ def main():
     try:
         recover(globals.session, live, env["SCHEMA"], env["STOP_AFTER"],
                 json.loads(env.get("PROGRAM_KEYS", "null")), env.get("APPLY_PLAN") or None,
-                int(env["LIST_AFTER_ID"]) if "LIST_AFTER_ID" in env else None)
+                int(env["LIST_AFTER_ID"]) if "LIST_AFTER_ID" in env else None,
+                json.loads(env["SELECTED_DELETION"]) if "SELECTED_DELETION" in env else None)
     finally:
         live.close()
 

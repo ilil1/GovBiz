@@ -45,6 +45,25 @@ def archive():
             shutil.rmtree(old)
 
 
+def save_deleted_ids(deletion):
+    # Isolated restore instance only. Keep the application schemas and GTID set
+    # untouched. The recovery worker can read the IDs without archive credentials.
+    ids = json.loads(Path("/tmp/deleted-ids.json").read_text(encoding="ascii"))
+    if (len(ids) != deletion["rows"] or not ids or any(type(n) is not int or not 0 < n < 2**64 for n in ids)
+            or ids != sorted(set(ids))):
+        raise RuntimeError("Invalid deleted notice IDs")
+    session.run_sql("SET SESSION sql_log_bin=OFF")
+    try:
+        session.run_sql("CREATE DATABASE govbiz_recovery")
+        session.run_sql("CREATE TABLE govbiz_recovery.deleted_programs (id BIGINT UNSIGNED PRIMARY KEY)")
+        for offset in range(0, len(ids), 1000):
+            session.run_sql("INSERT INTO govbiz_recovery.deleted_programs (id) "
+                            "SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) AS batch",
+                            [json.dumps(ids[offset:offset + 1000])])
+    finally:
+        session.run_sql("SET SESSION sql_log_bin=ON")
+
+
 def restore():
     stop = os.environ["STOP_AFTER"]
     folder = root / datetime.date.fromisoformat(os.environ["ARCHIVE_DATE"]).isoformat()
@@ -75,6 +94,8 @@ def restore():
             or query(f"SELECT GTID_SUBSET('{following}',@@gtid_executed)")
             or not query(f"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='{schema}'")):
         raise RuntimeError("Restore boundary not verified")
+    if selected and "keys_sha256" in deletion:
+        save_deleted_ids(deletion)
     print("Verified", schema, stop)
 
 
