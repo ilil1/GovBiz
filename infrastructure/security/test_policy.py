@@ -35,6 +35,9 @@ class SecurityPolicyTests(unittest.TestCase):
         report = {"SchemaVersion": 2, "ArtifactType": "filesystem", "Results": [ai, pipeline, eks, build]}
         self.assertEqual(check(report, 42), 0)
         self.assertEqual(output.getvalue().count("ACCEPTED "), 4)
+        checkout = {**report, "ArtifactType": "repository"}
+        self.assertEqual(check(checkout, 42), 0)
+        self.assertEqual(check({**checkout, "Results": checkout["Results"] + [build]}, 42), 1)
         with self.assertRaises(ValueError):
             check(report, 0)
         self.assertEqual(check({**report, "Results": [ai]}, 42), 0)

@@ -8,9 +8,10 @@ def check(report, exit_code):
     # Trivy returns 42 only for findings. A scanner error must never be waived.
     if exit_code not in (0, 42):
         raise ValueError(f"Trivy scan failed with exit code {exit_code}")
-    if (report.get("SchemaVersion") != 2 or report.get("ArtifactType") != "filesystem"
+    # 'trivy fs' labels a Git checkout as repository and an exported tree as filesystem.
+    if (report.get("SchemaVersion") != 2 or report.get("ArtifactType") not in ("filesystem", "repository")
             or not report.get("Results")):
-        raise ValueError("Missing or unsupported Trivy filesystem report")
+        raise ValueError("Missing or unsupported trivy fs report")
 
     remaining = {
         ("terraform", "infrastructure/eks/terraform/cluster.tf", "AWS-0040", "aws_eks_cluster.govbiz"),
