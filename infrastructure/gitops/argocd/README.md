@@ -28,6 +28,12 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 ## 환경별 권한
 
+[대시보드 서버](../official-charts/argo-cd/common.yaml)는 클러스터에서 워크로드와 로그를 조회합니다. 동기화 요청은 `govbiz-gitops`의 Application에 기록하고 실제 배포는 Application Controller가 수행합니다. 대시보드에서 다른 네임스페이스의 리소스를 직접 수정하거나 삭제하는 권한은 부여하지 않습니다.
+
+[개인 kind](../official-charts/argo-cd/local/values.yaml)에서는 앱과 데이터 서비스에 필요한 리소스만 동기화합니다. [EKS](../official-charts/argo-cd/eks/values.yaml)에서는 기반 자원과 플랫폼 권한도 관리합니다. Kubernetes는 Role을 생성하거나 연결할 때 요청자가 해당 권한을 보유하는지 확인합니다. 따라서 EKS 컨트롤러는 Cluster Autoscaler의 노드 갱신과 Argo Rollouts의 ReplicaSet 제어 권한 등을 보유합니다. [차트 테스트](../tests/test_argocd_helm.py)에서 실제로 위임할 권한을 비교합니다.
+
+[클러스터 설정](argocd-config.yaml)에서 컨트롤러가 조회할 수 없는 리소스의 감시를 중단하고 Secret은 앱 동기화 대상에서 제외합니다. 실제 인증정보는 설치 단계에서 별도로 주입합니다. Langfuse 차트의 빈 `langfuse-app` Secret은 동기화하지 않으며, 서비스는 기존 `langfuse-runtime`과 `langfuse-storage`를 참조합니다. Argo CD 자체 인증과 저장소 접속에 필요한 `govbiz-gitops`의 Secret 권한은 네임스페이스 Role에 유지합니다.
+
 [EKS](projects/eks/)와 [로컬](projects/local/)에서 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 AppProject를 분리합니다. EKS에만 각 서비스의 PodDisruptionBudget을 관리할 권한을 부여합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
 
 - EKS 전용 프로젝트는 기반 리소스, 배포 검증 권한, MySQL 백업, 업무 서비스·평가 실행기, Gateway, Langfuse, Argo Rollouts, Prometheus, Grafana, Cluster Autoscaler입니다.

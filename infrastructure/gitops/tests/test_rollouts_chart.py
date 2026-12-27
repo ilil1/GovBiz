@@ -96,11 +96,27 @@ class RolloutsChartTests(unittest.TestCase):
                       if ("namespace" in r["metadata"]) == (scope == "namespace")}
             self.assertEqual(allowed, actual)
 
-    def test_upstream_rbac_and_crds(self):
+    def test_scoped_controller_permissions_and_upstream_crds(self):
         # Normalized from the original v1.8.3 install.yaml (SHA-256 6f4f581d…fc145).
-        self.assertEqual(fingerprint(permissions(self.rows)), "d5aa3e80dbaa2fcd9f0b6f4d51bca98bcc38d8d43815e7d2ef9e4ceec0c5a323")
+        archive = CHART / f"{NAME}-{self.lock['version']}.tgz"
+        baseline = subprocess.check_output([
+            "helm", "template", NAME, archive, "-n", NS, "--set",
+            "providerRBAC.providers.contour=false,providerRBAC.providers.glooPlatform=false,providerRBAC.providers.gatewayAPI=false",
+        ])
+        upstream = permissions({(r["kind"], r["metadata"]["name"]): r for r in
+                                yaml.load_all(baseline, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) if r})
+        self.assertEqual(fingerprint(upstream), "d5aa3e80dbaa2fcd9f0b6f4d51bca98bcc38d8d43815e7d2ef9e4ceec0c5a323")
+        deployed = permissions(self.rows)
+        self.assertEqual(set(deployed), {NAME})
+        grants = set(deployed[NAME][1])
+        self.assertLess(grants, set(upstream[NAME][1]))
+        self.assertTrue({("argoproj.io", "rollouts/status", "patch"), ("argoproj.io", "analysistemplates", "watch"),
+                         ("argoproj.io", "analysisruns", "create"), ("apps", "replicasets", "create"),
+                         ("apps", "replicasets", "patch"), ("apps", "replicasets", "delete"),
+                         ("batch", "jobs", "watch"), ("networking.k8s.io", "ingresses", "list")} <= grants)
+        self.assertEqual(fingerprint(deployed), "b5f8ad1d59e797756049e7e5edb0992d57544b5b037748666dff136c9aa9c018")
         self.assertEqual(fingerprint(schemas(self.rows)), "ec0b45c204bd3c8a2473f109026b060c79ca2281f8b90f7556c44a79fc0c3843")
-        bindings = [r for (kind, _), r in self.rows.items() if kind.endswith("Binding")]
+        bindings = [r for (kind, _), r in self.rows.items() if kind == "ClusterRoleBinding"]
         self.assertEqual(len(bindings), 1)
         self.assertEqual(bindings[0]["roleRef"], {"apiGroup": "rbac.authorization.k8s.io",
                                                  "kind": "ClusterRole", "name": NAME})
@@ -109,6 +125,23 @@ class RolloutsChartTests(unittest.TestCase):
             annotations = self.rows["CustomResourceDefinition", name]["metadata"]["annotations"]
             self.assertEqual(annotations["helm.sh/resource-policy"], "keep")
             self.assertEqual(annotations["argocd.argoproj.io/sync-options"], "Prune=false,Delete=false")
+
+    def test_only_named_notification_secret_can_be_watched(self):
+        self.assertFalse(any(resource in {"*", "secrets"} for _, grants in permissions(self.rows).values()
+                             for _, resource, _ in grants))
+        self.assertFalse(any(kind == "Secret" for kind, _ in self.rows))
+        name = "argo-rollouts-notifications"
+        role, = [r for (kind, _), r in self.rows.items() if kind == "Role"]
+        binding, = [r for (kind, _), r in self.rows.items() if kind == "RoleBinding"]
+        self.assertEqual((role["metadata"]["namespace"], role["metadata"]["name"]), (NS, name))
+        self.assertEqual(role["rules"], [{"apiGroups": [""], "resources": ["secrets"],
+                                          "resourceNames": ["argo-rollouts-notification-secret"],
+                                          "verbs": ["list", "watch"]}])
+        self.assertEqual(binding["metadata"]["namespace"], NS)
+        self.assertEqual(binding["roleRef"], {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name})
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": NAME, "namespace": NS}])
+        controller, = self.rows["Deployment", NAME]["spec"]["template"]["spec"]["containers"]
+        self.assertFalse(any(arg.startswith("--self-service-notification-enabled") for arg in controller["args"]))
 
     def test_controller_and_metrics(self):
         deployment = self.rows["Deployment", NAME]["spec"]

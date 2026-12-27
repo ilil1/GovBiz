@@ -24,8 +24,8 @@ resource "aws_security_group" "deploy" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "deploy" {
-  # The Debian-based Dockerfiles download signed packages over HTTP.
-  for_each          = toset(["80", "443"])
+  # Keep the existing HTTPS rule address and remove plain HTTP package downloads.
+  for_each          = toset(["443"])
   security_group_id = aws_security_group.deploy.id
   ip_protocol       = "tcp"
   from_port         = tonumber(each.key)

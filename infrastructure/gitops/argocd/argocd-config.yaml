@@ -7,3 +7,9 @@ metadata:
 data:
   application.resourceTrackingMethod: annotation
   application.instanceLabelKey: argocd.argoproj.io/instance
+  # Watch only the resources the controller can list. Bootstrap owns runtime secrets.
+  resource.respectRBAC: normal
+  resource.exclusions: |
+    - apiGroups: [""]
+      kinds: [Secret]
+      clusters: ["https://kubernetes.default.svc"]

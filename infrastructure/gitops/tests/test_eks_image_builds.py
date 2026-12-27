@@ -293,6 +293,18 @@ class EksImageBuildTests(unittest.TestCase):
         self.assertIn(len(self.pushes), (1, 2))
         self.assertFalse(self.output.exists())
 
+    def test_debian_packages_use_https_before_first_apt_request(self):
+        for service in ("ai-service", "ops-service"):
+            dockerfile = (ROOT / "backend" / service / "Dockerfile").read_text()
+            for stage in dockerfile.split("FROM "):
+                setup, update, _ = stage.partition("apt-get update")
+                if not update:
+                    continue
+                with self.subTest(service=service, stage=stage.splitlines()[0]):
+                    self.assertIn("https://deb.debian.org/", setup)
+                    if stage.startswith("node:"):
+                        self.assertIn("/etc/ssl/certs/ca-certificates.crt", setup)
+
     def test_core_and_catalog_lock_separate_gradle_caches(self):
         cache_ids = []
         for service in ("core-service", "catalog-service"):

@@ -81,6 +81,68 @@ class ArgoChartTests(unittest.TestCase):
             if not kind.startswith("Cluster") and kind != "CustomResourceDefinition":
                 self.assertEqual(row["metadata"]["namespace"], self.namespace, (kind, name))
 
+    def test_controller_and_dashboard_cluster_permissions(self):
+        for environment, rows in (("eks", self.rows), ("local", objects(render("local")["manifest"]))):
+            grants = permissions(rows)
+            controller = grants["ClusterRole/argocd-application-controller"]
+            dashboard = grants["ClusterRole/argocd-server"]
+            for role, rules in (("controller", controller), ("dashboard", dashboard)):
+                with self.subTest(environment=environment, role=role):
+                    for group, resource, verb, _ in rules:
+                        self.assertNotIn("*", (group, resource, verb))
+                        self.assertNotIn(resource, ("secrets", "pods/exec", "pods/attach"))
+                        self.assertNotIn(verb, ("bind", "escalate", "impersonate"))
+            self.assertTrue(all(v in ("get", "list", "watch") for _, _, v, _ in dashboard))
+            self.assertIn(("", "pods/log", "get", []), dashboard)
+            self.assertIn(("apps", "deployments", "patch", []), controller)
+            self.assertIn(("batch", "jobs", "create", []), controller)
+            self.assertIn(("networking.k8s.io", "networkpolicies", "patch", []), controller)
+            config = rows["ConfigMap", "argocd-cm"]["data"]
+            self.assertEqual(config["resource.respectRBAC"], "normal")
+            self.assertEqual(yaml.safe_load(config["resource.exclusions"]), [
+                {"apiGroups": [""], "kinds": ["Secret"], "clusters": ["https://kubernetes.default.svc"]}])
+            if environment == "local":
+                self.assertFalse(any(group in ("rbac.authorization.k8s.io", "apiextensions.k8s.io")
+                                     for group, _, _, _ in controller))
+            else:
+                self.assertIn(("argoproj.io", "rollouts", "patch", []), controller)
+                self.assertIn(("autoscaling", "horizontalpodautoscalers", "patch", []), controller)
+
+    def test_eks_controller_can_delegate_only_permissions_it_holds(self):
+        # Kubernetes checks every permission when applying a Role or RoleBinding.
+        charts = argocd.ARGO_CHART.parent
+        rollouts = charts / "argo-rollouts"
+        version = yaml.safe_load((rollouts / "chart.lock.yaml").read_text())["version"]
+        resources = objects(subprocess.check_output([
+            "helm", "template", "argo-rollouts", rollouts / f"argo-rollouts-{version}.tgz",
+            "-n", "govbiz-gitops", "-f", rollouts / "eks/values.yaml",
+        ]))
+        managed = list(resources.values())
+        for source in (charts / "cluster-autoscaler/eks/rbac.yaml", charts / "prometheus/eks/rbac.yaml",
+                       bootstrap.ARGO / "release-rbac/release-rbac.yaml"):
+            managed.extend(yaml.safe_load_all(source.read_text()))
+        grants = permissions(self.rows)
+        controller = grants["ClusterRole/argocd-application-controller"]
+        for role in managed:
+            if not role or role["kind"] not in ("Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"):
+                continue
+            name = role["metadata"]["name"]
+            resource = role["kind"].lower() + "s"
+            self.assertIn(("rbac.authorization.k8s.io", resource, "create", []), controller)
+            self.assertTrue(any(g == "rbac.authorization.k8s.io" and r == resource and v == "patch" and name in names
+                                for g, r, v, names in controller), (name, resource))
+            if role["kind"].endswith("Binding"):
+                continue
+            allowed = controller
+            if role["metadata"].get("namespace") == "govbiz-gitops":
+                allowed = allowed + grants["Role/argocd-application-controller"]
+            rules, = permissions({(role["kind"], name): role}).values()
+            for group, resource, verb, names in rules:
+                self.assertTrue(any((g, r, v) == (group, resource, verb)
+                                    and (not limits or names and set(names) <= set(limits))
+                                    for g, r, v, limits in allowed),
+                                (name, group, resource, verb, names))
+
     def test_kind_installs_authenticated_dashboard_without_eks_or_application_resources(self):
         release = render("local")
         self.assertEqual(release["namespace"], "govbiz-gitops")
@@ -136,7 +198,8 @@ class ArgoChartTests(unittest.TestCase):
         # Baselines from upstream v3.5.3 core-install.yaml, SHA-256 1a87025d…e45c448.
         self.assertEqual(fingerprint(specs(self.rows, "CustomResourceDefinition")), "732e5f2207e226c2c5dbd1b769ad86395e8063badbbb155f3edd4718a4225042")
         self.assertEqual(fingerprint(specs(self.core, "NetworkPolicy")), "b148e3175f54e7b14d26bd34f4b0238b140bc5b78ee303da0d9667df3df41ff9")
-        self.assertEqual(fingerprint(permissions(self.core)), "a9bec3789aca23b8bed134fbcb0e3bcf3daef2e6dec5e0f123fb0034d872b21a")
+        # Include the GovBiz EKS controller policy and preserve all other grants and bindings.
+        self.assertEqual(fingerprint(permissions(self.core)), "ba4577958e1aebd8da0fcfa08a4e70c7b58e2df26a0291d5c893dee6d5e5ecad")
         for (kind, _), row in self.rows.items():
             if kind in ("Secret", "CustomResourceDefinition"):
                 self.assertEqual(row["metadata"]["annotations"]["helm.sh/resource-policy"], "keep")
@@ -184,9 +247,9 @@ class ArgoChartTests(unittest.TestCase):
         for (kind, _), row in self.dashboard.items():
             if not kind.startswith("Cluster"):
                 self.assertEqual(row["metadata"]["namespace"], "govbiz-gitops")
-        # Normalized rules and bindings of the previously deployed v3.5.3 dashboard.
+        # The dashboard keeps its namespace Role and has read-only cluster access.
         self.assertEqual(fingerprint(permissions(self.dashboard)),
-                         "192355d0ca06d0fbd128d658fbf8cab1f89e44b4c30ea3cc6398b510a760da15")
+                         "8184adcc2e32b8351af459fcd0fc3b53b4f55ebfd3c0ea304d8fe01bfb4a9ad8")
         self.assertFalse({"Ingress", "HTTPRoute", "Application", "AppProject"} & {k for k, _ in self.rows})
 
     def test_dashboard_placement_and_probes(self):

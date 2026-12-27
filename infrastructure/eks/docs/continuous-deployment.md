@@ -559,6 +559,12 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
 
+### CodeBuild 통신 준비
+
+[CodeBuild 보안 그룹](../terraform/release.tf)은 모든 IPv4 목적지에 TCP 443 송신만 허용한다. GitHub·ECR·패키지 저장소의 IP가 바뀌어도 허용 목록을 갱신할 필요가 없다. AI·Ops 이미지의 Debian 패키지도 HTTPS로 받으며 HTTP용 TCP 80은 열지 않는다. [보안 그룹](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)은 포트와 프로토콜을 제한하며 HTTPS 통신 내용이나 대상 도메인을 검사하지 않는다.
+
+EKS는 CodeBuild 보안 그룹에서 사설 관리 API로 들어오는 TCP 443을 허용한다. 웹훅을 켜기 전에 소스와 패키지 다운로드, ECR 접근, 사설 EKS 조회를 확인한다.
+
 ### 기존 설치의 배포 연결
 
 1. [시드니 EKS 구성](sydney-demo.md)과 [최초 설치 안내](bootstrap.md)에 따라 백엔드를 준비한다. 웹은 Vercel에 배포한다.
