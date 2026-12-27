@@ -129,9 +129,9 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 
 ## Vercel + AWS EKS 전체 구성 — 2026-10-13
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=b58d9717978a)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=18cb72fc04ed)
 
-- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=b58d9717978a) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=c0183997bc43)
+- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=18cb72fc04ed) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=23bce599eaf9)
 - [요청·저장소·노드·배포 경로와 검증 범위](README-aws-eks.md)
 - [생성 스크립트](build-aws-eks.mjs) · [AWS 로고 출처·해시](aws-logo-sources.json)
 

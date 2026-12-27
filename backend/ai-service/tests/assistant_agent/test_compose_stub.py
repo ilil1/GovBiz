@@ -84,8 +84,14 @@ async def test_actual_compose_stub_through_langchain_graph(request_data, monkeyp
     if intent == "PARTNER_MATCH":
         assert {card.id for card in response.cards} == {"21", "22"}
         assert response.navigation.to == "/app/partners"
-        # 분류 1 + 계획 3(프로필·모집글·READY) + 답 1
-        assert len(model_calls) == 5
+        # 기업 조회가 끝난 뒤에만 모델에 검색 도구 하나를 제공한다.
+        plans = [json.loads(call.content) for call in model_calls if json.loads(call.content).get("tools")]
+        assert [[tool["name"] for tool in plan["tools"]] for plan in plans] == [["search_partner_recruitments"]]
+        assert plans[0]["parallel_tool_calls"] is False
+        assert len(model_calls) == 3  # 분류, 검색 조건 생성, 답변
+    if intent == "ACCOUNT_STATE":
+        assert len(model_calls) == 2  # 분류, 답변
+        assert not any(json.loads(call.content).get("tools") for call in model_calls)
     if intent == "PRODUCT_HELP":
         assert response.citations == ["search-score-meaning"]
         assert len(model_calls) == 1

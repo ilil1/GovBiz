@@ -460,6 +460,7 @@ jobs:
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
+      baseline: web-baseline-${{ github.run_id }}-${{ github.run_attempt }}
     needs: [gate, release-plan, release-check]
     if: >-
       !cancelled() && needs.release-check.result == 'success' &&
@@ -468,14 +469,11 @@ jobs:
     timeout-minutes: 30
     environment: eks-production
     env: &web-env
-      GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
-      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
       - *source-checkout
-      - uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
+      - &web-node
+        uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
           version: 11.22.0
           runtime: node@24
@@ -483,11 +481,17 @@ jobs:
           cache: false
           package-json-file: package.json
       - name: Prepare only tracked web and shared inputs
+        env: &vercel-env
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID" && test -n "$VERCEL_TOKEN"
           python3 -B infrastructure/eks/scripts/release.py web-source --sha "$SOURCE_SHA" --output "$RUNNER_TEMP/vercel-source"
       - id: stage
         name: Build the production web without switching its domains
+        env: *vercel-env
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/vercel-source"
@@ -496,6 +500,20 @@ jobs:
           url="$(cat "$RUNNER_TEMP/vercel-url.txt")"
           [[ "$url" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]]
           echo "deployment_url=$url" >> "$GITHUB_OUTPUT"
+      - &web-browser
+        name: Install the locked Playwright browser
+        run: |
+          pnpm --filter govbiz-web... install --frozen-lockfile --ignore-scripts
+          pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
+      - name: Capture the current public site before promotion
+        run: node infrastructure/eks/scripts/web_browser.mjs before "$RUNNER_TEMP/web-browser"
+      - name: Pass the baseline to this release only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/web-browser/before
+          if-no-files-found: error
+          retention-days: 1
 
   final-health-check:
     needs: [gate, web-build]
@@ -531,13 +549,27 @@ jobs:
     needs: [gate, web-build, final-health-check]
     if: needs.web-build.result == 'success' && needs.final-health-check.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment: eks-production
     env: *web-env
     steps:
       - *source-checkout
-      - name: Recheck CI and promote this deployment to the existing Vercel project
+      - *web-node
+      - *web-browser
+      - name: Restore the baseline from this run
         env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ needs.web-build.outputs.baseline }}
+        run: |
+          test -n "$BASELINE"
+          gh run download "$GITHUB_RUN_ID" --name "$BASELINE" --dir "$RUNNER_TEMP/web-browser/before"
+      - name: Recheck CI and promote this deployment to the existing Vercel project
+        id: promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           DEPLOYMENT_URL: ${{ needs.web-build.outputs.deployment_url }}
           FINAL_HEALTH_ATTEMPT: ${{ needs.final-health-check.outputs.attempt }}
           FINAL_HEALTH_TIMESTAMP: ${{ needs.final-health-check.outputs.checked_at }}
@@ -546,10 +578,21 @@ jobs:
           printf '%s\n' "$DEPLOYMENT_URL" > "$RUNNER_TEMP/vercel-url.txt"
           python3 -B infrastructure/eks/scripts/release.py web-promote --sha "$SOURCE_SHA" \
             --deployment-url-file "$RUNNER_TEMP/vercel-url.txt" --output "$RUNNER_TEMP/vercel-release.json"
+      - name: Verify the promoted public site and compare screenshots
+        run: node infrastructure/eks/scripts/web_browser.mjs after "$RUNNER_TEMP/web-browser"
       - name: Save verified production web deployment evidence
+        if: always() && steps.promote.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: vercel-release
           path: ${{ runner.temp }}/vercel-release.json
           if-no-files-found: error
           retention-days: 30
+      - name: Preserve before, after and highlighted differences even on browser failure
+        if: always() && steps.promote.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-browser-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/web-browser
+          if-no-files-found: error
+          retention-days: 7

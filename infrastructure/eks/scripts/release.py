@@ -434,6 +434,13 @@ def web_source(sha, destination):
     check(sha)
     destination.mkdir()
     archive(sha, WEB_PATHS, destination)
+    # A successful Vercel alias update alone does not identify the HTML served to a browser.
+    index = destination / "frontend/web/index.html"
+    html = index.read_text(encoding="utf-8")
+    require(html.count("</head>") == 1 and 'name="govbiz-release"' not in html,
+            "Cannot uniquely mark the production web revision")
+    marker = f'<meta name="govbiz-release" content="{sha}">'
+    index.write_text(html.replace("</head>", marker + "\n  </head>"), encoding="utf-8")
 
 
 def vercel_api(path, team, token, method="GET"):

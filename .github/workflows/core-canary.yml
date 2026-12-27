@@ -13,12 +13,16 @@ on:
       - .github/workflows/core-canary.yml
       - infrastructure/release/ci_policy.py
       - backend/core-service/src/main/**
+      - backend/core-service/src/test/kotlin/ai/govbiz/core/rollout/**
+      - backend/core-service/*.gradle
       - backend/core-service/*.gradle.kts
       - backend/core-service/gradle/**
       - backend/core-service/Dockerfile
       - infrastructure/gitops/scripts/smoke/core_canary/**
       - '!infrastructure/gitops/scripts/smoke/core_canary/ai*'
       - infrastructure/gitops/applications/base/core-service/**
+      - infrastructure/gitops/applications/overlays/eks/core-service/**
+      - infrastructure/gitops/official-charts/prometheus/**
       - infrastructure/gitops/kind/local.yaml
       - infrastructure/eks/scripts/gitops.py
       - infrastructure/gitops/tests/test_core_canary.py

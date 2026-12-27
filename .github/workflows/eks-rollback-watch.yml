@@ -1,4 +1,4 @@
-name: EKS joint rollback watch
+name: EKS rollback watch
 
 on:
   workflow_run:
@@ -32,7 +32,7 @@ jobs:
           ref: refs/heads/main
           persist-credentials: false
           sparse-checkout: infrastructure/eks/scripts
-      - name: Check the interrupted joint rollback and rerun only backend-deploy
+      - name: Check service, joint and Gateway rollback tags before rerunning backend-deploy
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B infrastructure/eks/scripts/rollback_watch.py
+        run: python3 -I -S -B infrastructure/eks/scripts/rollback_watch.py

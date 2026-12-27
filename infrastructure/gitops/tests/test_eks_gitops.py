@@ -623,7 +623,7 @@ class EksGitOpsTests(unittest.TestCase):
                 )
             scaling = services.get(row["metadata"]["name"], {}).get("autoscaling", {})
             row["spec"]["replicas"] = scaling.get("minReplicas", 1)
-        return {"cluster": "govbiz-eks.ap-southeast-2.eksctl.io", "items": rows}
+        return {"cluster": "arn:aws:eks:ap-southeast-2:123456789012:cluster/govbiz-eks", "items": rows}
 
     def declared(self):
         return copy.deepcopy(self.registration)

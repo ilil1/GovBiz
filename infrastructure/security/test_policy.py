@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import tempfile
 import unittest
@@ -41,10 +42,11 @@ class SecurityPolicyTests(unittest.TestCase):
                 verify(folder, [result])
 
     def test_builder_egress_and_apt_use_https(self):
-        stack = (ROOT / "infrastructure/eks/cloudformation/release-stack.yaml").read_text()
-        rules = stack.split("SecurityGroupEgress:", 1)[1].split("  ClusterApiIngress:", 1)[0]
-        self.assertIn("FromPort: 443", rules)
-        self.assertNotIn("FromPort: 80", rules)
+        stack = (ROOT / "infrastructure/eks/terraform/release.tf").read_text()
+        rules = stack.split('resource "aws_vpc_security_group_egress_rule" "deploy" {', 1)[1].split("}", 1)[0]
+        self.assertRegex(rules, r'for_each\s*=\s*toset\(\["443"\]\)')
+        for port in ("from_port", "to_port"):
+            self.assertRegex(rules, rf"{port}\s*=\s*tonumber\(each\.key\)")
         for app in ("ai", "ops"):
             dockerfile = (ROOT / f"backend/{app}-service/Dockerfile").read_text()
             for stage in dockerfile.split("FROM "):
@@ -54,6 +56,18 @@ class SecurityPolicyTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("GITLEAKS_BIN"), "run by the Gitleaks CI step")
 class SecretPolicyTests(unittest.TestCase):
+    def test_edge_allowlist_only_recognizes_the_terraform_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            file = folder / "infrastructure/eks/terraform/edge.tf"
+            file.parent.mkdir(parents=True)
+            for value, expected in (("var.argo_allowed_ipv4", 0), (f'"{secrets.token_hex(24)}"', 1)):
+                file.write_text("    var.enable_api_edge ? { api = " + value + " } : {},\n")
+                run = subprocess.run([os.environ["GITLEAKS_BIN"], "dir", "--redact=100", "--no-banner",
+                                      "--config", ROOT / "infrastructure/security/gitleaks.toml", folder],
+                                     capture_output=True, timeout=30)
+                self.assertEqual(run.returncode, expected, run.stderr)
+
     def test_exceptions_do_not_hide_changed_values_or_production_secrets(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "snapshot"

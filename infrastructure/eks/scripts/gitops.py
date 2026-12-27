@@ -106,6 +106,9 @@ def failure_diagnostic(stage, error, resource=None):
             "Argo sync timed out; Vercel promotion is blocked": "ARGO_SYNC_TIMEOUT",
             "Joint rollback verified; deployment remains failed": "JOINT_ROLLBACK_VERIFIED",
             "Joint rollback checkpoint changed": "JOINT_ROLLBACK_CONFLICT",
+            "Rollback verified; deployment remains failed": "ROLLBACK_VERIFIED",
+            "Gateway restored; web promotion blocked": "ROLLBACK_VERIFIED",
+            "Rollback checkpoint changed": "ROLLBACK_CONFLICT",
             "Rollback timed out": "ROLLBACK_TIMEOUT",
             "Previous ECR image is unavailable": "ROLLBACK_IMAGE_UNAVAILABLE",
             "Rollback settings differ from the installed release": "ROLLBACK_CONFIG_MISMATCH",
@@ -959,27 +962,39 @@ def gateway_upstreams():
     return services
 
 
-def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, baseline=None):
+def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, baseline=None, resume=None):
     """Publish only from a known good Gateway. Recovery retags that exact Git tree."""
     # The combined path already checked HEAD in checked_receipt() and connected in preflight.
-    if expected_upstreams is None:
+    standalone = expected_upstreams is None and resume is None
+    if standalone:
         check_checkout(sha)
+        if os.environ.get("GITHUB_RUN_ATTEMPT", "1") != "1":
+            pending, _ = rerun_checkpoints(sha)
+            resume = pending.get(rollback_watch.GATEWAY)
+            release.require(resume or os.environ.get("GITHUB_TRIGGERING_ACTOR") != "github-actions[bot]",
+                            "Rollback checkpoint changed")
     release.check(sha)
-    if expected_upstreams is None:
+    if standalone:
         connect()
-    elif gateway_upstreams() != expected_upstreams:
+    if resume:
+        expected_upstreams = resume["upstreams"]
+    if expected_upstreams is not None and gateway_upstreams() != expected_upstreams:
         raise ValueError("Gateway upstream changed after service verification")
     expected = yaml.safe_load((DECLARATIONS.parent / "gateway/govbiz-api-gateway.yaml").read_text())["spec"]
     run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
-    version = (run, 2 * attempt - 1)
-    latest = baseline if baseline is not None else platform_release.latest_tags(ROOT, "eks")["api-gateway"]
-    previous = latest[1]
-    if previous == sha:
-        # A rerun may find the tag from an interrupted job. Do not claim an unverified success.
-        app = read_application(GATEWAY_APP, "gateway")
-        release.require(platform_synced(GATEWAY_APP, expected, previous, app), "Gateway not verified")
-        return
-    release.require(latest[0] < version and attempt > 0, "Gateway tag superseded")
+    if resume:
+        version = (run, resume["patch"])
+        previous = resume["baseline"]
+    else:
+        version = (run, 2 * attempt - 1)
+        latest = baseline if baseline is not None else platform_release.latest_tags(ROOT, "eks")["api-gateway"]
+        previous = latest[1]
+        if previous == sha:
+            # A rerun may find the tag from an interrupted job. Do not claim an unverified success.
+            app = read_application(GATEWAY_APP, "gateway")
+            release.require(platform_synced(GATEWAY_APP, expected, previous, app), "Gateway not verified")
+            return
+        release.require(latest[0] < version and attempt > 0, "Gateway tag superseded")
     services = expected_upstreams if expected_upstreams is not None else gateway_upstreams()
     upstreams = {name: gateway_manifest(name, revision) for name, revision in services.items()}
     evidence = {"baseline": previous, "revision": sha, "upstreams": services,
@@ -1001,7 +1016,14 @@ def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, basel
         return app
 
     def current():
-        return latest_tags_by_prefix({"api-gateway": GATEWAY_PREFIX})["api-gateway"]
+        prefixes = {"api-gateway": GATEWAY_PREFIX}
+        if resume:
+            # Argo may not have observed a newer routing dependency yet.
+            prefixes.update({name: APPS[name] + "/" for name in services})
+        current_tags = latest_tags_by_prefix(prefixes)
+        if resume:
+            release.require(all(current_tags[n][1] == services[n] for n in services), "Gateway upstream changed")
+        return current_tags["api-gateway"]
 
     def publish(base, target, *, recovery=False, timed_out=False):
         release.check(sha)
@@ -1034,16 +1056,30 @@ def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, basel
             time.sleep(min(15, remaining))
 
     forward = (version, sha)
-    publish(latest, forward)
-    evidence["cause"] = wait(forward)
-    if not evidence["cause"]:
-        log("verified")
-        return
-    log("failed")
-    recovery = ((run, 2 * attempt), previous)
-    publish(forward, recovery, recovery=True, timed_out=evidence["cause"] == "timeout")
-    release.require(not wait(recovery), "Gateway rollback failed")
-    log("restored")
+    recovery = ((run, version[1] + 1), previous)
+    if resume:
+        cause = resume["cause"]
+        evidence.update(tag=f"{GATEWAY_PREFIX}v1.{run}.{version[1]}",
+                        cause="timeout" if cause == "ARGO_SYNC_TIMEOUT" else "failure")
+    else:
+        publish(latest, forward)
+        evidence["cause"] = wait(forward)
+        if not evidence["cause"]:
+            log("verified")
+            return
+        cause = "ARGO_SYNC_TIMEOUT" if evidence["cause"] == "timeout" else "ARGO_SYNC_FAILED"
+    with single_checkpoint("api-gateway", sha, version[1], cause, previous, upstreams=services):
+        if resume and resume["published"]:
+            release.require(current() == recovery, "Recovery tag superseded")
+            evidence["recoveryTag"] = f"{GATEWAY_PREFIX}v1.{run}.{recovery[0][1]}"
+            log("rechecking")
+        else:
+            log("failed")
+            publish(forward, recovery, recovery=True, timed_out=evidence["cause"] == "timeout")
+        release.require(not wait(recovery), "Gateway rollback failed")
+        if resume:
+            release.check(sha)
+        log("restored")
     raise ValueError("Gateway restored; web promotion blocked")
 
 
@@ -1429,19 +1465,19 @@ def recovery_record(name, record, previous, tag, images, recovery, *, existing=N
 
 
 @contextmanager
-def joint_checkpoint(report, patch):
-    """Keep immutable per-attempt evidence outside the Argo service tag prefixes."""
-    prefix = f"refs/tags/govbiz-joint/{report['run']}/{report['attempt']}/"
-    revisions = report["recoveryRevisions"]
-    key = f"{report['sourceSha']}/{patch}/{revisions[OPS]}/{revisions[RUNNER]}"
+def rollback_progress(prefix, key, revision, prepared=None):
+    """A killed worker leaves an open Git checkpoint. Never move a tag or deploy from this prefix."""
     url = Fork(release.SOURCE).url
 
-    def mark(suffix):
-        git_bytes(ROOT, "push", url, f"{report['failedRevision']}:{prefix}{suffix}")
+    def mark(suffix, commit=revision):
+        git_bytes(ROOT, "push", url, f"{commit}:{prefix}{suffix}")
 
-    mark(key)
+    refs = [f"{revision}:{prefix}{key}"]
+    if prepared:
+        refs.append(f"{prepared}:{prefix}prepared")
+    git_bytes(ROOT, "push", "--atomic", url, *refs)
     try:
-        yield
+        yield mark
     except Exception as error:
         details = error.details if isinstance(error, GitOpsDiagnosticError) else failure_diagnostic("rollback", error)
         if not rollback_watch.transient(details):
@@ -1451,7 +1487,23 @@ def joint_checkpoint(report, patch):
         mark("verified")
 
 
-def rollback_service(name, record, checks, settings, evidence, cause, *, checkpoint=None):
+def joint_checkpoint(report, patch):
+    prefix = f"refs/tags/govbiz-joint/{report['run']}/{report['attempt']}/"
+    revisions = report["recoveryRevisions"]
+    key = f"{report['sourceSha']}/{patch}/{revisions[OPS]}/{revisions[RUNNER]}"
+    return rollback_progress(prefix, key, report["failedRevision"])
+
+
+def single_checkpoint(name, sha, patch, cause, revision, *, prepared=None, upstreams=None):
+    run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    prefix = rollback_watch.single_prefix(run, attempt, name)
+    key = f"pending/{sha}/{patch}/{cause}"
+    if upstreams:
+        key += f"/{upstreams['core-service']}/{upstreams[OPS]}"
+    return rollback_progress(prefix, key, revision, prepared)
+
+
+def rollback_service(name, record, checks, settings, evidence, cause, *, checkpoint=None, single=None):
     """Verify all recovery inputs before publishing. Only the last app may resume admission."""
     revision = record["gitopsRevision"]
     baselines = record["selection"]["baselines"]
@@ -1463,7 +1515,14 @@ def rollback_service(name, record, checks, settings, evidence, cause, *, checkpo
     expected = (version, revision)
     latest = latest_services([OPS, RUNNER] if joint else [name])
     existing = {}
-    if checkpoint:
+    if single:
+        release.require(not joint and version == (run, single["patch"]) and single["failed"] == revision
+                        and baselines[name] == single["baseline"], "Rollback checkpoint changed")
+        patch = version[1] + 1
+        if single["published"]:
+            existing[name] = single["prepared"]
+            release.require(latest[name] == ((run, patch), existing[name]), "Rollback checkpoint changed")
+    elif checkpoint:
         release.require(joint and latest == checkpoint, "Joint rollback checkpoint changed")
         if latest[OPS][1] != revision:
             # Reuse the version already accepted by Argo, including its pause owner.
@@ -1493,93 +1552,114 @@ def rollback_service(name, record, checks, settings, evidence, cause, *, checkpo
         return (latest_services([failed_name])[failed_name] == expected
                 and failed_revision(failed_name, revision, timed_out=cause == "ARGO_SYNC_TIMEOUT"))
 
-    if checkpoint:
+    if single:
+        release.require(existing or still_failed(), "Rollback checkpoint changed")
+    elif checkpoint:
         release.require(RUNNER in existing or still_failed(), "Joint rollback checkpoint changed")
     elif latest[name] != expected or not still_failed():
         log("skipped")
         return
-    log("preparing")
     release.require(version < (run, patch), "Recovery tag superseded")
-    previous = {n: recovery_baseline(n, baselines[n]) for n in targets}
-    images = dict(record["images"])
-    recovery = {}
-    if name in EVALUATION_PEER:
-        if existing:
-            owner = read_release_record(existing[OPS])["rollback"]["admissionTag"]
-            release.require(owner in (tag, record["tag"]), "Joint rollback checkpoint changed")
-            recovery["admissionTag"] = owner
-        else:
-            recovery["admissionTag"] = evaluation_admission_tag(failed_name, record, tag)
-        report.update(recovery)
-        if both:
-            recovery.update(paired=True, opsSource=previous[OPS]["sourceSha"], cause=cause)
-        elif joint:
-            # No Runner tag was published. Retain the running Runner and its digest.
-            images[RUNNER] = recovery_baseline(RUNNER, baselines[RUNNER])["images"][RUNNER]
-    for n in targets:
-        images[n] = previous[n]["images"][n]
-    restored = {n: recovery_record(n, record, previous[n], tag, images, recovery, existing=existing.get(n))
-                for n in targets}
-    gates = {n: release_settings(ROOT, previous[n]["sourceSha"]) if n in EVALUATION_PEER else settings
-             for n in targets}
-    report.update(recoveryRevision=restored[failed_name]["gitopsRevision"],
-                  tag=APPS[failed_name] + f"/v1.{run}.{patch}")
-    if joint:
-        report["recoveryRevisions"] = {n: restored[n]["gitopsRevision"] for n in targets}
-        if both:
-            # Flush the expected revisions before a push can outlive this worker.
+    prepared = (single or {}).get("prepared")
+    progress = nullcontext() if joint else single_checkpoint(
+        name, record["sourceSha"], version[1], cause, revision, prepared=prepared,
+    )
+    with progress as mark:
+        log("preparing")
+        previous = {n: recovery_baseline(n, baselines[n]) for n in targets}
+        images = dict(record["images"])
+        recovery = {}
+        if name in EVALUATION_PEER:
+            if existing:
+                owner = read_release_record(existing[OPS if joint else name])["rollback"]["admissionTag"]
+                release.require(owner in (tag, record["tag"]), "Joint rollback checkpoint changed")
+                recovery["admissionTag"] = owner
+            else:
+                recovery["admissionTag"] = evaluation_admission_tag(failed_name, record, tag)
+            report.update(recovery)
+            if both:
+                recovery.update(paired=True, opsSource=previous[OPS]["sourceSha"], cause=cause)
+            elif joint:
+                # No Runner tag was published. Retain the running Runner and its digest.
+                images[RUNNER] = recovery_baseline(RUNNER, baselines[RUNNER])["images"][RUNNER]
+        for n in targets:
+            images[n] = previous[n]["images"][n]
+        restored = {n: recovery_record(n, record, previous[n], tag, images, recovery, existing=existing.get(n, prepared))
+                    for n in targets}
+        gates = {n: release_settings(ROOT, previous[n]["sourceSha"]) if n in EVALUATION_PEER else settings
+                 for n in targets}
+        report.update(recoveryRevision=restored[failed_name]["gitopsRevision"],
+                      tag=APPS[failed_name] + f"/v1.{run}.{patch}")
+        if joint:
+            report["recoveryRevisions"] = {n: restored[n]["gitopsRevision"] for n in targets}
+            if both:
+                # Flush the expected revisions before a push can outlive this worker.
+                log("prepared")
+        elif not prepared:
+            # Retain the exact Git object even if this worker dies before the Argo tag push.
+            mark("prepared", report["recoveryRevision"])
             log("prepared")
 
-    def confirmed(n):
-        return (latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"])
-                and service_ready(n, restored[n], gates[n]))
+        def confirmed(n):
+            return (latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"])
+                    and service_ready(n, restored[n], gates[n]))
 
-    def before_restore(names):
-        target, = names
-        peer = EVALUATION_PEER.get(target)
-        snapshot = {}
-        check_installation([target, peer] if peer else names, snapshot=snapshot)
-        if both:
-            if target == OPS:
-                release.require(latest_services([OPS])[OPS] == expected and service_ready(OPS, record, settings),
-                                "Ops changed before joint rollback")
-            else:
-                release.require(confirmed(OPS), "Verify restored Ops before Runner rollback")
-        elif peer:
+        def check_peer(peer, snapshot):
             ns, _, mapping = next(row for row in release.TARGETS if row[1] == peer)
             peer_revision, installed = live_baseline(ns, peer, mapping, for_rollback=True, snapshot=snapshot)
             release.require(peer_revision == baselines[peer] and latest_services([peer])[peer][1] == peer_revision
                             and installed["images"][peer] == images[peer], "Evaluation peer changed during rollback")
-        if peer:
-            release.require(evaluation_admission_tag(failed_name, record, tag) == report["admissionTag"],
-                            "Evaluation admission phase changed")
-        confirm_ci(record["sourceSha"], checks)
-        release.require(still_failed(), "Deployment changed during rollback")
 
-    with joint_checkpoint(report, patch) if both else nullcontext():
-        for n in targets:
-            if n not in existing:
-                point_services(restored[n], [n], before_push=before_restore)
-                log("published")
-            else:
-                log("rechecking")
-            deadline = time.monotonic() + 1200
-            while True:
-                ready = service_ready(n, restored[n], gates[n])
-                remaining = deadline - time.monotonic()
-                release.require(remaining > 0, "Rollback timed out")
-                if ready:
-                    break
-                time.sleep(min(15, remaining))
-            release.require(latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"]),
-                            "Recovery tag superseded")
-            if joint:
-                report["restored"].append(n)
-                log("restored")
-        if both:
-            release.require(confirmed(OPS), "Ops changed during joint rollback")
-            if checkpoint:
-                check_installation([OPS, RUNNER])
+        def before_restore(names):
+            target, = names
+            peer = EVALUATION_PEER.get(target)
+            snapshot = {}
+            check_installation([target, peer] if peer else names, snapshot=snapshot)
+            if both:
+                if target == OPS:
+                    release.require(latest_services([OPS])[OPS] == expected and service_ready(OPS, record, settings),
+                                    "Ops changed before joint rollback")
+                else:
+                    release.require(confirmed(OPS), "Verify restored Ops before Runner rollback")
+            elif peer:
+                check_peer(peer, snapshot)
+            if peer:
+                release.require(evaluation_admission_tag(failed_name, record, tag) == report["admissionTag"],
+                                "Evaluation admission phase changed")
+            confirm_ci(record["sourceSha"], checks)
+            release.require(still_failed(), "Deployment changed during rollback")
+
+        with joint_checkpoint(report, patch) if both else nullcontext():
+            for n in targets:
+                if n not in existing:
+                    point_services(restored[n], [n], before_push=before_restore)
+                    log("published")
+                else:
+                    log("rechecking")
+                deadline = time.monotonic() + 1200
+                while True:
+                    ready = service_ready(n, restored[n], gates[n])
+                    remaining = deadline - time.monotonic()
+                    release.require(remaining > 0, "Rollback timed out")
+                    if ready:
+                        break
+                    time.sleep(min(15, remaining))
+                release.require(latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"]),
+                                "Recovery tag superseded")
+                if joint:
+                    report["restored"].append(n)
+                    log("restored")
+            if both:
+                release.require(confirmed(OPS), "Ops changed during joint rollback")
+                if checkpoint:
+                    check_installation([OPS, RUNNER])
+                    confirm_ci(record["sourceSha"], checks)
+            elif single:
+                peer = EVALUATION_PEER.get(name)
+                snapshot = {}
+                check_installation([name, peer] if peer else [name], snapshot=snapshot)
+                if peer:
+                    check_peer(peer, snapshot)
                 confirm_ci(record["sourceSha"], checks)
     log("verified")
 
@@ -1602,6 +1682,58 @@ def joint_retry(sha, latest):
             and ops["selection"]["deploy"] == [OPS, RUNNER]):
         return revision
     return None
+
+
+def rerun_checkpoints(sha):
+    """Read fresh remote tags, even when Actions reuses the original plan and build receipt."""
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"]) - 1
+    if os.environ.get("GITHUB_TRIGGERING_ACTOR") == "github-actions[bot]":
+        release.require(1 <= attempt <= rollback_watch.MAX_RETRIES, "Rollback checkpoint changed")
+    run = dict(id=run_id, run_attempt=attempt, head_sha=sha)
+    remote = git_bytes(ROOT, "ls-remote", "--refs", Fork(release.SOURCE).url, *rollback_watch.ref_patterns(run_id))
+    refs = {ref: revision for revision, ref in (line.split() for line in remote.decode().splitlines())}
+    pending = rollback_watch.single_checkpoints(run, refs)
+    joint = rollback_watch.checkpoint(run, refs)
+    return pending, bool(joint and rollback_watch.matches(run, joint, refs))
+
+
+def resume_single_rollbacks(sha, receipt, plan, pending, joint):
+    """Resume independent recoveries in parallel. No planning, build or forward publication here."""
+    release.require(plan.get("sourceSha") == sha, "Rollback checkpoint changed")
+    if not plan.get("rollbackRetry"):
+        # A failed-job rerun gets the original plan. Never expand its target set.
+        for name, item in pending.items():
+            if name == rollback_watch.GATEWAY:
+                release.require(plan["gateway"]["changed"] and plan["gateway"]["sha"] == item["baseline"],
+                                "Rollback checkpoint changed")
+            else:
+                release.require(name in plan["deploy"] and plan["baselines"][name] == item["baseline"]
+                                and EVALUATION_PEER.get(name) not in plan["deploy"], "Rollback checkpoint changed")
+    checks = []
+    release.check(sha, evidence=checks)
+    settings = release_settings(ROOT, sha) if pending.keys() & APPS.keys() else None
+
+    def restore(name, item):
+        with diagnostic_stage("rollback", rollback_watch.APPS[name]):
+            if name == rollback_watch.GATEWAY:
+                deploy_gateway(sha, receipt.with_name("gateway.json"), resume=item)
+                return
+            record = service_record(name, item["failed"])
+            validate_record(record, sha)
+            release.require(record["selection"]["deploy"] == [name] and not record.get("rollback")
+                            and record["tag"] == release_tag(int(os.environ["GITHUB_RUN_ID"]), item["patch"]),
+                            "Rollback checkpoint changed")
+            rollback_service(name, {**record, "gitopsRevision": item["failed"]}, checks, settings,
+                             receipt, item["cause"], single=item)
+
+    with ThreadPoolExecutor(max_workers=len(pending) + int(joint)) as pool:
+        tasks = [pool.submit(restore, name, item) for name, item in pending.items()]
+        if joint:
+            tasks.append(pool.submit(resume_joint_rollback, sha, receipt, plan))
+        for task in tasks:
+            task.result()
+    raise ValueError("Rollback verified; deployment remains failed")
 
 
 def resume_joint_rollback(sha, receipt, plan):
@@ -1812,6 +1944,12 @@ def backend_plan(sha):
         if latest[OPS][1] != retry:
             # Git already records a rollback. No new images or deployment on this attempt.
             plan.update(build=[], deploy=[], reuse=plan["installed"].copy())
+    if os.environ.get("GITHUB_RUN_ATTEMPT", "1") != "1":
+        pending, _ = rerun_checkpoints(sha)
+        if pending:
+            # A manually rerun workflow may also restart planning after the odd tag was superseded.
+            plan.update(rollbackRetry=sorted(pending), build=[], deploy=[], reuse=plan["installed"].copy())
+            plan["gateway"]["changed"] = rollback_watch.GATEWAY in pending
     proof = verified_baseline(sha, latest)
     if proof:
         plan["verifiedBaseline"] = proof
@@ -1821,7 +1959,7 @@ def backend_plan(sha):
 
 
 def deploy_required(plan):
-    return bool(plan.get("jointRetry") or plan["deploy"] or plan["gateway"]["changed"])
+    return bool(plan.get("jointRetry") or plan.get("rollbackRetry") or plan["deploy"] or plan["gateway"]["changed"])
 
 
 def backend_action(plan):
@@ -1890,6 +2028,16 @@ def deploy(sha, receipt, plan, *, snapshot=None, target=None):
     release.require(deploy_required(plan), "No deployment selected")
     if os.environ.get("GITHUB_RUN_ATTEMPT", "1") != "1":
         check_checkout(sha)
+        if (plan.get("rollbackRetry") or plan["deploy"] != [OPS, RUNNER]
+                or plan.get("gateway", {}).get("changed")):
+            with diagnostic_stage("rollback"):
+                pending, joint = rerun_checkpoints(sha)
+                if plan.get("rollbackRetry"):
+                    # A previous retry may have verified some of the originally pending targets.
+                    release.require(pending and pending.keys() <= set(plan["rollbackRetry"]),
+                                    "Rollback checkpoint changed")
+                if pending:
+                    resume_single_rollbacks(sha, receipt, plan, pending, joint)
         with diagnostic_stage("rollback", APPS[OPS]):
             resume_joint_rollback(sha, receipt, plan)
             # A watcher retry must never fall through to ordinary deployment if tags changed.

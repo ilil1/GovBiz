@@ -2,10 +2,10 @@
 
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -248,42 +248,50 @@ class ArgoChartTests(unittest.TestCase):
 
 
 class ArgoInstallationTests(unittest.TestCase):
-    def test_failed_helm_install_stops_before_registration(self):
-        failure = subprocess.CalledProcessError(1, ["helm", "upgrade"])
-        with (patch.object(bootstrap, "create_once"),
-              patch.object(bootstrap, "command", side_effect=[bootstrap.HELM_VERSION, "", failure]),
-              patch.object(bootstrap, "kube") as kube,
-              patch.object(bootstrap, "sync_foundation") as register,
-              self.assertRaises(subprocess.CalledProcessError)):
-            bootstrap.install({}, "ours", "sha", "account")
-        kube.assert_not_called()
-        register.assert_not_called()
+    def test_only_stable_owner_id_is_exported_to_terraform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp, "private.json")
+            values = bootstrap.template()
+            values["external"] = dict.fromkeys(bootstrap.EXTERNAL, "private-fixture")
+            values["external"]["ADMIN_EMAIL"] = "admin@example.org"
+            for content in (values, dict(reversed(list(values.items())))):
+                config.write_text(json.dumps(content, indent=2))
+                config.chmod(0o600)
+                run = subprocess.run([sys.executable, "-B", bootstrap.__file__, str(config), "--installation-id"],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout.strip(), fingerprint(values)[:32])
+                self.assertEqual(run.stderr, "")
 
-    def test_new_release_and_owned_retry(self):
-        for lookup in ([""], ["argocd", "argocd"]):
-            with (self.subTest(lookup=lookup), patch.object(bootstrap, "create_once") as create,
-                  patch.object(bootstrap, "command", side_effect=[bootstrap.HELM_VERSION, *lookup, ""]) as command,
-                  patch.object(bootstrap, "kube") as kube,
-                  patch.dict(os.environ, {"HELM_KUBECONTEXT": "local", "KUBECONFIG": "eks-only"})):
-                bootstrap.install_argocd("ours")
-                create.assert_called_once()
-                args = command.call_args.args
-                self.assertEqual(args[:4], ("helm", "upgrade", "--install", "argocd"))
-                self.assertIn("govbiz.io/bootstrap=ours", args)
-                self.assertIn("--wait", args)
-                self.assertNotIn("--take-ownership", args)
-                env = command.call_args.kwargs["env"]
-                self.assertNotIn("HELM_KUBECONTEXT", env)
-                self.assertEqual(env["KUBECONFIG"], "eks-only")
-                self.assertIn("crd/applicationsets.argoproj.io", kube.call_args_list[0].args)
-                self.assertEqual(kube.call_count, 4)
-                self.assertIn("deployment/argocd-server", kube.call_args.args)
+    def test_eks_registration_only_reads_terraform_resources_and_waits_for_readiness(self):
+        service = {"metadata": {"labels": {"govbiz.io/bootstrap": "ours"},
+                                "annotations": {"meta.helm.sh/release-name": "argocd",
+                                                "meta.helm.sh/release-namespace": "govbiz-gitops"}}}
+        with patch.object(bootstrap, "kube", side_effect=["uid:ours", json.dumps(service), "", "", "", ""]) as kube:
+            bootstrap.check_argocd("ours")
+        self.assertEqual([c.args[0] if c.args[0] != "-n" else c.args[2] for c in kube.call_args_list],
+                         ["get", "get", "wait", "rollout", "rollout", "rollout"])
+        self.assertIn("namespace/govbiz-gitops", kube.call_args_list[0].args)
+        self.assertIn("service/argocd-server", kube.call_args_list[1].args)
+        self.assertEqual({a for a in kube.call_args_list[2].args if a.startswith("crd/")},
+                         {"crd/applications.argoproj.io", "crd/applicationsets.argoproj.io",
+                          "crd/appprojects.argoproj.io"})
+        self.assertEqual({c.args[4] for c in kube.call_args_list[3:]},
+                         {"statefulset/argocd-application-controller", "deployment/argocd-repo-server",
+                          "deployment/argocd-server"})
 
-    def test_other_release_or_invalid_helm_blocks_registration(self):
-        for values in (["v3.18.0"], [bootstrap.HELM_VERSION, "argocd", ""]):
-            with (self.subTest(values=values), patch.object(bootstrap, "create_once"),
-                  patch.object(bootstrap, "command", side_effect=values) as command,
-                  patch.object(bootstrap, "sync_foundation") as register, self.assertRaises(ValueError)):
-                bootstrap.install({}, "ours", "sha", "account")
-            register.assert_not_called()
-            self.assertNotIn("upgrade", str(command.call_args_list))
+    def test_missing_or_foreign_terraform_install_stops_before_writes(self):
+        for namespace, owner, release, target in [
+            ("", "ours", "argocd", "govbiz-gitops"),
+            ("uid:foreign", "ours", "argocd", "govbiz-gitops"),
+            ("uid:ours", "foreign", "argocd", "govbiz-gitops"),
+            ("uid:ours", "ours", "other", "govbiz-gitops"),
+            ("uid:ours", "ours", "argocd", "other"),
+        ]:
+            service = {"metadata": {"labels": {"govbiz.io/bootstrap": owner},
+                                    "annotations": {"meta.helm.sh/release-name": release,
+                                                    "meta.helm.sh/release-namespace": target}}}
+            with (self.subTest(namespace=namespace, owner=owner, release=release, target=target),
+                  patch.object(bootstrap, "kube", side_effect=[namespace, json.dumps(service)]),
+                  self.assertRaises(ValueError)):
+                bootstrap.check_argocd("ours")

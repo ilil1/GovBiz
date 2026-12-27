@@ -8,7 +8,13 @@ import subprocess
 REPO = "ilil1/GovBiz"
 WORKFLOW = ".github/workflows/eks-release.yml"
 OPS, RUNNER = "ops-service", "evaluation-runner"
-APPS = {OPS: "govbiz-ops", RUNNER: "govbiz-evaluation-runner"}
+GATEWAY = "api-gateway"
+APPS = {
+    "core-service": "govbiz-core", "catalog-service": "govbiz-catalog", "ai-service": "govbiz-ai",
+    OPS: "govbiz-ops", RUNNER: "govbiz-evaluation-runner", GATEWAY: "govbiz-platform-eks/api-gateway",
+}
+DEPLOY_STEP = "Check deployment baselines and deploy planned services and Gateway"
+GATEWAY_STEP = "Verify live routes and deploy Gateway for platform-only releases"
 MAX_RETRIES = 2
 FAILED = {"failure", "timed_out"}
 
@@ -66,14 +72,94 @@ def interrupted(log, *, missing=None):
     return pending
 
 
+def ref_patterns(run_id):
+    return ("refs/heads/main", f"refs/tags/govbiz-joint/{run_id}/*", f"refs/tags/govbiz-rollback/{run_id}/*",
+            *(f"refs/tags/{app}/v1.*" for app in APPS.values()))
+
+
 def pointers(run_id):
     raw = subprocess.check_output(
         ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-         "ls-remote", "--refs", f"https://github.com/{REPO}.git", "refs/heads/main",
-         f"refs/tags/govbiz-joint/{run_id}/*",
-         *(f"refs/tags/{app}/v1.*" for app in APPS.values())], timeout=45, stderr=subprocess.PIPE,
+         "ls-remote", "--refs", f"https://github.com/{REPO}.git", *ref_patterns(run_id)],
+        timeout=45, stderr=subprocess.PIPE,
     )
     return {ref: sha for sha, ref in (line.split() for line in raw.decode().splitlines())}
+
+
+def versions(name, refs):
+    prefix = f"refs/tags/{APPS[name]}/v1."
+    tags = {}
+    for ref, sha in refs.items():
+        if ref.startswith(prefix):
+            suffix = ref[len(prefix):]
+            if not re.fullmatch(r"[1-9]\d*\.[1-9]\d*", suffix) or not re.fullmatch("[0-9a-f]{40}", sha):
+                return {}
+            tags[tuple(map(int, suffix.split(".")))] = sha
+    return tags
+
+
+def single_prefix(run_id, attempt, name):
+    return f"refs/tags/govbiz-rollback/{run_id}/{attempt}/{name}/"
+
+
+def single_markers(run_id, attempt, name, refs):
+    prefix = single_prefix(run_id, attempt, name)
+    return {key[len(prefix):]: sha for key, sha in refs.items() if key.startswith(prefix)}
+
+
+def single_checkpoints(run, refs):
+    """Each independent recovery must agree with the failed tag and the current remote tip."""
+    if refs.get("refs/heads/main") != run["head_sha"]:
+        return {}
+    pending = {}
+    for name in APPS:
+        rows = single_markers(run["id"], run["run_attempt"], name, refs)
+        prepared = rows.pop("prepared", None)
+        if len(rows) != 1:  # Missing, closed (verified / blocked), or ambiguous.
+            continue
+        (key, revision), = rows.items()
+        pattern = r"pending/([a-f0-9]{40})/([1-9]\d{0,2})/(ARGO_SYNC_FAILED|ARGO_SYNC_TIMEOUT)"
+        if name == GATEWAY:
+            pattern += r"/([a-f0-9]{40})/([a-f0-9]{40})"
+        match = re.fullmatch(pattern, key)
+        if not match or match[1] != run["head_sha"]:
+            continue
+        patch = int(match[2])
+        if patch % 2 != 1 or patch >= 2 * run["run_attempt"]:
+            continue
+        if patch < 2 * run["run_attempt"] - 1:
+            # A resumed attempt can finish preparation, never change an earlier decision.
+            prior = single_markers(run["id"], run["run_attempt"] - 1, name, refs)
+            if prior.pop("prepared", prepared) != prepared or prior != rows:
+                continue
+        tags = versions(name, refs)
+        original = (run["id"], patch)
+        recovery = (run["id"], patch + 1)
+        previous = max((v for v in tags if v < original), default=None)
+        if previous is None or original not in tags or max(tags) not in (original, recovery):
+            continue
+        failed, baseline = tags[original], tags[previous]
+        if failed == baseline:
+            continue
+        item = dict(patch=patch, cause=match[3], failed=failed, baseline=baseline, published=recovery in tags)
+        if name == GATEWAY:
+            if prepared or revision != baseline or failed != run["head_sha"]:
+                continue
+            item["upstreams"] = {"core-service": match[4], OPS: match[5]}
+            upstreams = {n: versions(n, refs) for n in item["upstreams"]}
+            if any(not tips or tips[max(tips)] != item["upstreams"][n] for n, tips in upstreams.items()):
+                continue
+            expected = baseline
+        else:
+            if revision != failed or prepared in (failed, baseline):
+                continue
+            if prepared is not None and not re.fullmatch("[0-9a-f]{40}", prepared):
+                continue
+            expected = item["prepared"] = prepared
+        if recovery in tags and tags[recovery] != expected:
+            continue
+        pending[name] = item
+    return pending
 
 
 def matches(run, report, refs):
@@ -84,16 +170,7 @@ def matches(run, report, refs):
     failed = report.get("failedRevision", "")
     if refs.get("refs/heads/main") != run["head_sha"] or not re.fullmatch("[0-9a-f]{40}", failed):
         return False
-    tags = {}
-    for name, app in APPS.items():
-        prefix = f"refs/tags/{app}/v1."
-        tags[name] = {}
-        for ref, sha in refs.items():
-            if ref.startswith(prefix):
-                suffix = ref[len(prefix):]
-                if not re.fullmatch(r"[1-9]\d*\.[1-9]\d*", suffix):
-                    return False
-                tags[name][tuple(map(int, suffix.split(".")))] = sha
+    tags = {name: versions(name, refs) for name in (OPS, RUNNER)}
     originals = [v for v, rev in tags[OPS].items() if v[0] == run["id"] and v[1] % 2
                  and rev == failed and tags[RUNNER].get(v) == failed]
     if len(originals) != 1 or originals[0][1] >= 2 * run["run_attempt"]:
@@ -130,6 +207,30 @@ def checkpoint(run, refs):
                 recoveryRevisions={OPS: ops, RUNNER: runner})
 
 
+def joint_interrupted(run, job, refs):
+    prefix = f"refs/tags/govbiz-joint/{run['id']}/{run['run_attempt']}/"
+    try:
+        log = api(f"actions/jobs/{job['id']}/logs")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        log = b""
+    missing = object()
+    report = interrupted(log, missing=missing)
+    if report is None:
+        return False  # Explicit rejection or completion always takes precedence.
+    if report is missing or any(ref.startswith(prefix) for ref in refs):
+        stored = checkpoint(run, refs)
+        if not stored:
+            return False
+        if report is not missing:
+            # A worker may have flushed only the earlier "preparing" event.
+            if any(k in report and report[k] != stored[k] for k in ("tag", "recoveryRevisions")):
+                return False
+            if any(report.get(k) != stored[k] for k in ("sourceSha", "run", "attempt", "failedRevision")):
+                return False
+        report = stored
+    return matches(run, report, refs)
+
+
 def watch(event):
     run = event["workflow_run"]
     if event["repository"]["full_name"] != REPO or not eligible(run):
@@ -146,33 +247,18 @@ def watch(event):
             or type(job["id"]) is not int):
         return False
     # Ignore a later upload/cleanup failure if the deployment step already completed.
-    if any(step["name"] == "Check deployment baselines and deploy planned services and Gateway"
-           and step["conclusion"] in ("success", "skipped") for step in job.get("steps", [])):
+    steps = {step["name"]: step.get("conclusion") for step in job.get("steps", [])
+             if step["name"] in (DEPLOY_STEP, GATEWAY_STEP)}
+    # A lost runner may leave the active step unfinished even though the job has failed.
+    active = {name for name, result in steps.items() if result in FAILED or result is None}
+    if steps and ("success" in steps.values() or not active):
         return False
-    try:
-        log = api(f"actions/jobs/{job['id']}/logs")
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        log = b""
-    missing = object()
-    report = interrupted(log, missing=missing)
-    if report is None:
-        return False  # Explicit rejection or completion always takes precedence.
     refs = pointers(run["id"])
-    prefix = f"refs/tags/govbiz-joint/{run['id']}/{run['run_attempt']}/"
-    if report is missing or any(ref.startswith(prefix) for ref in refs):
-        stored = checkpoint(run, refs)
-        if not stored:
+    pending = single_checkpoints(run, refs)
+    if active == {GATEWAY_STEP}:
+        if GATEWAY not in pending:
             return False
-        if report is missing:
-            print("Joint rollback checkpoint found in Git without a log event")
-        else:
-            # A worker may have flushed only the earlier "preparing" event.
-            if any(report.get(k) != stored[k] for k in ("sourceSha", "run", "attempt", "failedRevision")):
-                return False
-            if any(k in report and report[k] != stored[k] for k in ("tag", "recoveryRevisions")):
-                return False
-        report = stored
-    if not matches(run, report, refs):
+    elif not pending and not joint_interrupted(run, job, refs):
         return False
     current = get(path)
     if not eligible(current) or any(current[k] != run[k] for k in ("id", "run_attempt", "head_sha")):
@@ -184,4 +270,4 @@ def watch(event):
 
 if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    print("Joint rollback rerun requested" if watch(event) else "No eligible interrupted joint rollback")
+    print("Rollback rerun requested" if watch(event) else "No eligible interrupted rollback")

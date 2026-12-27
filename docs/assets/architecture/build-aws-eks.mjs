@@ -397,7 +397,7 @@ card(90,2896,1110,78,'#FFFFFF','#DCC7A4',16);
 icon('helm',112,2913,42);
 text(173,2929,'Helm → AWS Load Balancer Controller 설치',{size:25,weight:600,max:1000});
 text(173,2960,'Controller가 Ingress 설정을 읽어 내부 ALB 구성',{size:21,fill:muted,max:1000});
-text(1230,2929,'인프라: eksctl · CloudFormation · IAM / Pod Identity · EBS CSI',{size:23,max:1670});
+text(1230,2929,'AWS 인프라 관리 · Terraform · IAM / Pod Identity · EBS CSI',{size:23,max:1670});
 text(1230,2966,'워커 기본 2대·최대 3대는 동일 AZ · 평가 실행은 승인·예산 정책으로 제어',{size:22,fill:muted,max:1670});
 
 // Enlarged egress route: private callers, one public NAT, VPC-attached IGW, then external APIs.

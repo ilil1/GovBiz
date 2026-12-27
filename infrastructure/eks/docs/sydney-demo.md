@@ -1,6 +1,6 @@
 # Vercel 웹 + 시드니 EKS 백엔드 시연 구성
 
-[cluster.yaml](../cluster/cluster.yaml)은 `ap-southeast-2`, Kubernetes 1.36, `m7i-flex.large` 2대를
+[시드니 Terraform 기본 구성](../terraform/cluster.tf)은 `ap-southeast-2`, Kubernetes 1.36, `m7i-flex.large` 2대를
 사용하는 7일 시연용 입력이다. 적용 전 지원 버전·quota·계정·비용을 다시 확인한다.
 
 ## 웹 배포와 API 연결
@@ -87,7 +87,7 @@ kubectl --kubeconfig '<EKS kubeconfig>' -n govbiz-evaluation \
 ```
 
 AWS 자원은 실행 중인 동안 비용이 발생한다. 7일 종료 시 자동 삭제나 비용 차단은 설정하지 않았다.
-백업 S3·ECR과 Retain EBS는 스택·클러스터 삭제만으로 함께 삭제된다고 가정하지 않는다.
+백업 S3·ECR과 Retain EBS는 클러스터 종료 후에도 별도로 보존과 비용을 확인한다.
 
 ## 노드와 디스크 배치
 
@@ -102,9 +102,6 @@ AWS 자원은 실행 중인 동안 비용이 발생한다. 7일 종료 시 자�
 
 ## 신규 클러스터 준비
 
-1. 배포 대상 변경의 필수 CI를 확인한다. 별도 작업 사본에서 관리자 CIDR placeholder를 실제
-   공인 IP `/32`로 바꾸고 `AWS_PROFILE=govbiz-eks eksctl create cluster --dry-run --config-file ...`로 검사한다.
-   `--dry-run`에서는 `--profile` 인자를 함께 사용할 수 없으므로 환경변수로 프로필을 전달한다.
-
-2. 검토한 [클러스터 설정](../cluster/cluster.yaml)으로 EKS를 생성하고 [최초 설치 안내](bootstrap.md)를 따른다.
+1. [Terraform 준비와 적용](../terraform/README.md)에 따라 배포 커밋의 필수 CI, 계정과 관리자 공인 IP를 확인하고 VPC·EKS·IAM·ECR·CodeBuild·백업 S3를 준비한다. 초깃값은 노드 2대이며 CloudFront와 배포 웹훅은 꺼져 있다.
+2. AWS Load Balancer Controller, Metrics Server, 배포 연결과 웹훅을 준비하고 [최초 설치 안내](bootstrap.md)를 따른다.
 3. [API 진입점](api-entrypoint.md)을 구성하고 웹에서 Core와 Ops 연결을 확인한다.

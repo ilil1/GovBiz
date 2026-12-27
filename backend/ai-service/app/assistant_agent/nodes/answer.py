@@ -77,11 +77,15 @@ async def answer(state: AgentState, *, model: BaseChatModel) -> dict:
     classification = state["classification"]
     if classification.intent == "MULTI_TASK":
         return await _multi_answer(state, model)
+    results = state.get("tool_results", [])
+    data = data_block(results)
+    if classification.intent == "PARTNER_MATCH":
+        data["searchPerformed"] = any(r["name"] == "search_partner_recruitments" for r in results)
     messages = [
         SystemMessage(ANSWER_INSTRUCTIONS),
         HumanMessage(request_payload(
             request, "answer", intent=classification.intent, accountTopic=classification.account_topic,
-            data=data_block(state.get("tool_results", [])),
+            data=data,
         )),
     ]
     parsed, counts = await structured_call(model, AssistantAgentAnswer, messages)

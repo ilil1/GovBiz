@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from app.assistant_agent.errors import AssistantAgentTimeoutError
 from app.assistant_agent.models import SCHEMA_VERSION, AssistantAgentRequest
-from tests.assistant_agent.fakes import HANG
+from tests.assistant_agent.fakes import HANG, FakeCoreTools
 from tests.assistant_agent.test_graph import Harness
 from tests.assistant_agent.test_saved_programs import Harness as SavedHarness
 from tests.assistant_agent.test_saved_programs import documents, finding, reduce_output
@@ -49,7 +49,10 @@ async def assistant_trace_examples(tracing):
                 "searchQuery": None,
                 "accountTopic": None,
             }
-            harness = Harness(tracing=tracing, classify=[classification], agent=[HANG], timeout=0.5)
+            harness = Harness(
+                tracing=tracing, classify=[classification], agent=[HANG], timeout=2,
+                fake=FakeCoreTools(token=payload["principal"]["toolToken"]),
+            )
         else:
             payload.update(savedProgramDocuments=documents(), resumeIntent="SAVED_PROGRAMS_QUESTION")
             harness = SavedHarness(
@@ -73,7 +76,7 @@ async def assistant_trace_examples(tracing):
             {
                 "trace_id": trace_id,
                 "assistant_scenario": scenario,
-                "observation_count": 5 if scenario == "timeout" else 13,
+                "observation_count": 8 if scenario == "timeout" else 13,
             }
         )
     return records
@@ -93,7 +96,8 @@ def verify_assistant_observations(observations, record):
     ]
     expected = [("assistant.agent", None)]
     if scenario == "timeout":
-        expected += [("assistant.classify", "assistant.agent"), ("assistant.plan", "assistant.agent")]
+        expected += [("assistant." + name, "assistant.agent") for name in ("classify", "plan", "tools", "plan")]
+        expected += [("assistant.tool", "assistant.tools")]
         expected += [("assistant.model", "assistant." + name) for name in ("classify", "plan")]
     else:
         expected += [("assistant." + name, "assistant.agent") for name in ("resume", "saved_programs", "finalize")]

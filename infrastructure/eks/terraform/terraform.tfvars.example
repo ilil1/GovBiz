@@ -1,0 +1,14 @@
+# Copy outside Git or to terraform.tfvars. Replace all four examples before planning.
+account_id            = "123456789012"
+admin_cidr            = "203.0.113.1/32" # Documentation range is deliberately rejected.
+github_connection_arn = "arn:aws:codeconnections:ap-southeast-2:123456789012:connection/00000000-0000-0000-0000-000000000000"
+github_actor_id       = "12345678"
+
+# Change these only after reviewing the stages in README.md.
+enable_autoscaler     = false
+enable_webhook        = false
+enable_api_edge       = false
+enable_langfuse_edge  = false
+argo_allowed_ipv4     = ""
+langfuse_allowed_ipv4 = ""
+# Supply argo_origin_secret and langfuse_origin_secret privately. Do not commit values.

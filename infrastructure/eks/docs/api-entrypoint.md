@@ -8,7 +8,7 @@ Argo CD는 같은 CloudFront의 `/argocd/`에서 관리자 IPv4·Argo 전용 ori
 사용하는 별도 경로다. 기존 Vercel API 인증과 분리하며 [설치·접속 안내](argocd-dashboard.md)를 따른다.
 2026-10-13 이 경로를 실제 적용해 앱 내 브라우저의 로그인 후 Applications 화면·admin API 로그인과
 `govbiz-eks`의 `Synced / Healthy`를 확인했다. 기존 Vercel Core health 200과 직접 CloudFront API 403도 유지됐다.
-상세 검증 범위는 [운영 기록](argo-cd.md#2026-10-13-운영-대시보드-추가)에 남긴다.
+위 결과는 [당시 운영 기록](argo-cd.md#2026-10-13-운영-대시보드-추가)이다. Terraform으로 새 환경을 구성할 때는 아래 절차로 다시 검증한다.
 새 환경에서 Gateway를 동기화하면 ALB가 생성될 수 있으므로 먼저 비용을 확인한다.
 
 ```text
@@ -29,8 +29,7 @@ govbiz.vercel.app /api/*
 
 - [`api-gateway/`](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml): 단일 Nginx Deployment, ClusterIP Service,
   내부 ALB Ingress, 프록시 전용 NetworkPolicy. 기존 DB·평가 실행기·PVC를 변경하지 않는다.
-- [`api-cloudfront.yaml`](../cloudformation/api-cloudfront.yaml): 이미 생성한 내부 ALB를 VPC origin으로 연결하는
-  CloudFormation 템플릿. 웹 정적 파일이나 별도 도메인 인증서는 배포하지 않는다.
+- [edge.tf](../terraform/edge.tf)에서 이미 생성한 내부 ALB를 조회해 CloudFront VPC origin에 연결한다. 웹 정적 파일과 별도 도메인 인증서는 배포하지 않는다.
 - AWS Load Balancer Controller가 추가로 필요하다. EKS 구성 자체에 포함되어 있지 않으며,
   별도의 전용 IAM 역할과 `kube-system` ServiceAccount로 설치해야 한다.
 - 프록시 요청량은 25m CPU·32Mi 메모리, 한도는 200m·128Mi다. 기존 애플리케이션 노드에 배치한다.
@@ -56,11 +55,11 @@ govbiz.vercel.app /api/*
 
 ## 실제 적용 전 준비
 
-1. [최초 설치](bootstrap.md) 후 클러스터 내부에서 Core와 Ops의 응답을 확인한다.
+1. [Terraform](../terraform/README.md)으로 EKS를 준비한다. [최초 설치](bootstrap.md) 전에 아래 컨트롤러와 네트워크를 준비하고, 설치가 끝나면 클러스터 내부에서 Core와 Ops의 응답을 확인한다.
    EKS에 VPC CNI NetworkPolicy가 켜져 있어야 하며, 원본 Pod의 서비스 이름·라벨을 유지한다.
 2. [AWS 공식 설치 절차](https://docs.aws.amazon.com/eks/latest/userguide/lbc-helm.html)로
    AWS Load Balancer Controller를 설치한다. 설치 시 검증한 chart·이미지 버전을 고정하고,
-   `clusterName=govbiz-eks`, `region=ap-southeast-2`, 실제 `vpcId`를 명시한다.
+   `clusterName=govbiz-eks`, `region=ap-southeast-2`, `terraform output -raw vpc_id`로 조회한 실제 `vpcId`를 명시한다.
    노드 IMDS에 의존하지 않고 전용 IAM 역할을 사용한다. 컨트롤러와 webhook Ready를 확인한다.
 3. 두 AZ의 private subnet에 ALB 탐색용 `kubernetes.io/role/internal-elb=1` 태그와 여유 IP를 확인한다.
    VPC origin은 IGW가 있는 VPC와 활성 상태의 내부 ALB가 필요하다. ALB의 외부 공개는 필요 없다.
@@ -92,10 +91,9 @@ govbiz.vercel.app /api/*
    ```
 
 2. ALB가 `internal`, `active`이고 대상이 이 EKS의 게이트웨이인지 확인한다.
-   [`api-cloudfront.yaml`](../cloudformation/api-cloudfront.yaml)의 `AlbArn`·`AlbDnsName`에 **동일 ALB**의 값을 전달해
-   CloudFormation 변경 세트를 검토하고 적용한다. 템플릿은 시드니 내부 ALB 형식만 받는다.
+   [Terraform](../terraform/edge.tf)에서 `enable_api_edge = true`로 계획을 검토하고 적용한다. 계정·리전·VPC가 일치하고 Gateway 태그를 가진 내부 ALB 하나에서 ARN과 DNS를 함께 조회한다.
    CloudFront의 Origin 상태·Distribution 배포 완료와 ALB SG의 CloudFront 전용 허용을 확인한다.
-3. 스택 출력 `ApiOrigin`을 Vercel **Production**의 `GOVBIZ_API_ORIGIN`에 등록한다.
+3. Terraform 출력 `terraform output -raw api_origin`을 Vercel **Production**의 `GOVBIZ_API_ORIGIN`에 등록한다.
    `GOVBIZ_FRONTEND_ORIGIN=https://govbiz.vercel.app`, 공유 `GOVBIZ_PROXY_SECRET`을 함께 확인한다.
 4. 기본 Core 연결과 CloudFront 직접 API 접근의 403을 확인한다. 관리자 세션·CSRF 경로를
    확인할 준비가 되면 `GOVBIZ_OPS_PROXY_ENABLED=true`를 Production에만 설정해 재배포한다.
@@ -126,13 +124,13 @@ GitHub OIDC provider 조회가 제한되어 자동 배포 경로를 CodeConnecti
 ## 검증
 
 - `test_eks_api_gateway.py`: Kustomize 렌더링, 비밀값 참조, 내부 ALB, 네트워크 범위,
-  CloudFront 캐시·재시도 정책을 검사한다.
+  CloudFront의 접속 IP와 헤더를 검사한다. [Terraform 모의 계획](../terraform/tests/sydney.tftest.hcl)은 캐시와 재시도 정책을 검사한다.
 - `frontend/web/middleware.test.ts`: Ops의 명시적 활성화, 운영 주소, 세션·CSRF 전달,
   비밀값 누락·Preview 차단을 검사한다.
 - `python3 infrastructure/scripts/verify-production-proxy.py --eks-gateway`: 실제 Nginx와
   가상 Core/Ops를 격리 Docker 네트워크에서 실행해 경로·헤더·본문·쿠키·차단·장애를 검증한다.
   기존 서비스·볼륨과 실제 모델 API는 사용하지 않는다.
-- Infra CI는 CloudFormation 구문, 렌더링·정책 테스트와 격리 프록시 검증을 수행한다.
+- Infra CI는 Terraform 검증과 렌더링·정책 테스트와 격리 프록시 검증을 수행한다.
   이 검증은 실제 EKS NetworkPolicy, IAM·ALB·CloudFront·Vercel 연결의 실증을 대신하지 않는다.
 
 공식 근거: [CloudFront VPC origin](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html),

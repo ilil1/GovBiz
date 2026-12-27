@@ -4,6 +4,13 @@ useDefault = true
 [[rules]]
 id = "generic-api-key"
 
+# The CloudFront viewer map assigns a Terraform CIDR variable to its "api" key.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)infrastructure/eks/terraform/edge\.tf$''']
+regexTarget = "line"
+regexes = ['''^\s*var\.enable_api_edge \? \{ api = var\.argo_allowed_ipv4 \} : \{\},\s*$''']
+
 # Only named fields with SHA-256 digests, never all long strings in these files.
 [[rules.allowlists]]
 condition = "AND"

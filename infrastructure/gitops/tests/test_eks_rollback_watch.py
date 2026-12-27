@@ -146,6 +146,109 @@ class RollbackWatchTests(unittest.TestCase):
             self.assertTrue(watch.watch(self.event))
         self.assertEqual(len(self.posts), 3)
 
+    def single(self, name="core-service", *, published=False):
+        app = {"core-service": "govbiz-core", "catalog-service": "govbiz-catalog",
+               "ai-service": "govbiz-ai", OPS: "govbiz-ops", RUNNER: "govbiz-evaluation-runner",
+               "api-gateway": "govbiz-platform-eks/api-gateway"}[name]
+        prefix = f"refs/tags/govbiz-rollback/123/1/{name}/"
+        tag = f"refs/tags/{app}/v1."
+        gateway = name == "api-gateway"
+        if gateway:
+            self.refs["refs/tags/govbiz-core/v1.123.1"] = OPS_REV
+            self.refs["refs/tags/govbiz-ops/v1.123.2"] = RUNNER_REV
+        suffix = f"/{OPS_REV}/{RUNNER_REV}" if gateway else ""
+        pending = prefix + f"pending/{SHA}/1/ARGO_SYNC_FAILED" + suffix
+        self.refs.update({tag + "122.1": OPS_REV, tag + "123.1": SHA if gateway else FAILED,
+                          pending: OPS_REV if gateway else FAILED})
+        if published:
+            if not gateway:
+                self.refs[prefix + "prepared"] = RUNNER_REV
+            self.refs[tag + "123.2"] = OPS_REV if gateway else RUNNER_REV
+        return prefix, pending, tag
+
+    def test_each_single_target_can_resume_before_or_after_push_without_logs(self):
+        for name in ("core-service", "catalog-service", "ai-service", OPS, RUNNER, "api-gateway"):
+            for published in (False, True):
+                with self.subTest(name=name, published=published), self.no_logs():
+                    self.refs.clear()
+                    self.refs["refs/heads/main"] = SHA
+                    prefix, _, _ = self.single(name, published=published)
+                    self.assertTrue(watch.watch(self.event))
+                    for state in ("verified", "blocked"):
+                        with patch.dict(self.refs, {prefix + state: FAILED}):
+                            self.assertFalse(watch.watch(self.event))
+        self.assertEqual(self.posts, ["actions/jobs/456/rerun"] * 12)
+
+    def test_single_scope_is_bound_to_main_attempt_original_and_recovery(self):
+        prefix, pending, tag = self.single(published=True)
+        with self.no_logs():
+            for change in ({"refs/heads/main": FAILED}, {tag + "123.1": SHA}, {tag + "123.2": SHA},
+                           {tag + "124.1": RUNNER_REV}, {prefix + "prepared": SHA},
+                           {pending.replace("FAILED", "TIMEOUT"): FAILED}, {prefix + "unknown": FAILED}):
+                with self.subTest(change=change), patch.dict(self.refs, change):
+                    self.assertFalse(watch.watch(self.event))
+            del self.refs[prefix + "prepared"]
+            self.assertFalse(watch.watch(self.event))
+            del self.refs[tag + "123.2"]
+            self.run["run_attempt"] = 2
+            self.assertFalse(watch.watch(self.event))
+            self.refs[pending.replace("/123/1/", "/123/2/")] = FAILED
+            self.assertTrue(watch.watch(self.event))
+            self.run["run_attempt"] = 3
+            self.refs[pending.replace("/123/1/", "/123/3/")] = FAILED
+            self.assertFalse(watch.watch(self.event))
+        self.assertEqual(len(self.posts), 1)
+
+    def test_parallel_markers_trigger_one_job_and_exclude_closed_targets(self):
+        closed, _, _ = self.single(published=True)
+        self.refs[closed + "verified"] = FAILED
+        self.single("ai-service")
+        self.single("catalog-service", published=True)
+        with self.no_logs():
+            self.assertTrue(watch.watch(self.event))
+        self.assertEqual(self.posts, ["actions/jobs/456/rerun"])
+        self.assertEqual(set(watch.single_checkpoints(self.run, self.refs)), {"ai-service", "catalog-service"})
+
+    def test_platform_gateway_step_can_fail_while_other_step_is_skipped(self):
+        self.run["event"] = "workflow_dispatch"
+        self.job["steps"] = [
+            dict(name="Verify live routes and deploy Gateway for platform-only releases", conclusion="failure"),
+            dict(name="Check deployment baselines and deploy planned services and Gateway", conclusion="skipped"),
+        ]
+        with self.no_logs():
+            self.single()
+            self.assertFalse(watch.watch(self.event))
+            _, _, tag = self.single("api-gateway", published=True)
+            self.assertTrue(watch.watch(self.event))
+            with patch.dict(self.refs, {tag + "122.2": RUNNER_REV}):
+                self.assertFalse(watch.watch(self.event))
+            with patch.dict(self.refs, {"refs/tags/govbiz-ops/v1.124.1": FAILED}):
+                self.assertFalse(watch.watch(self.event))
+            self.job["steps"][0]["conclusion"] = "success"
+            self.assertFalse(watch.watch(self.event))
+        self.assertEqual(len(self.posts), 1)
+
+    def test_incomplete_runner_step_requires_failed_job_and_durable_tags(self):
+        self.job["steps"] = [dict(name=watch.GATEWAY_STEP, conclusion="skipped"),
+                             dict(name=watch.DEPLOY_STEP, conclusion=None)]
+        self.single()
+        self.assertTrue(watch.watch(self.event))
+        self.job["conclusion"] = "cancelled"
+        self.assertFalse(watch.watch(self.event))
+
+    def test_retry_cannot_revive_a_closed_or_changed_checkpoint(self):
+        prefix, key, _ = self.single()
+        self.run["run_attempt"] = 2
+        retry = key.replace("/123/1/", "/123/2/")
+        with self.no_logs():
+            for change in ({prefix + "verified": FAILED, retry: FAILED},
+                           {prefix + "blocked": FAILED, retry: FAILED},
+                           {retry.replace("FAILED", "TIMEOUT"): FAILED},
+                           {prefix + "prepared": RUNNER_REV, retry: FAILED}):
+                with patch.dict(self.refs, change):
+                    self.assertFalse(watch.watch(self.event))
+        self.assertFalse(self.posts)
+
     def test_only_preparing_log_survived(self):
         self.refs[f"refs/tags/govbiz-joint/123/1/{SHA}/2/{OPS_REV}/{RUNNER_REV}"] = FAILED
         self.report.update(state="preparing", restored=[])
@@ -185,7 +288,15 @@ class RollbackWatchTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
         self.assertIn("vars.EKS_RELEASE_ENABLED", job["if"])
+        self.assertIn(f"workflow_run.run_attempt <= {watch.MAX_RETRIES}", job["if"])
+        self.assertEqual(watch.MAX_RETRIES, 2)
+        self.assertEqual(watcher["concurrency"]["cancel-in-progress"], "false")
         self.assertEqual(job["steps"][0]["with"]["ref"], "refs/heads/main")
         self.assertEqual(job["steps"][0]["with"]["persist-credentials"], "false")
         self.assertIn("rollback_watch.py", job["steps"][1]["run"])
-        self.assertEqual(release["jobs"]["backend-deploy"]["permissions"]["actions"], "read")
+        deploy = release["jobs"]["backend-deploy"]
+        self.assertEqual(deploy["permissions"]["actions"], "read")
+        steps = {step.get("name"): step for step in deploy["steps"]}
+        self.assertIn("gitops.py deploy ", steps[watch.DEPLOY_STEP]["run"])
+        self.assertIn("gitops.py gateway ", steps[watch.GATEWAY_STEP]["run"])
+        self.assertEqual(deploy["steps"][0]["with"]["fetch-depth"], "0")

@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-mysql-backup
+  namespace: govbiz-gitops
+spec:
+  project: govbiz-mysql-backup
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    targetRevision: deploy/eks/mysql-backup
+    path: infrastructure/gitops/reliability/overlays/eks
+    kustomize: {}
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+    - FailOnSharedResource=true
