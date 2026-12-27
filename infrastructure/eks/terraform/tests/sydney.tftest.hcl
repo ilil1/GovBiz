@@ -43,6 +43,7 @@ override_resource {
 
 variables {
   account_id            = "123456789012"
+  admin_cidr            = "1.2.3.4/32"
   github_actor_id       = "98765"
   github_connection_arn = "arn:aws:codeconnections:ap-southeast-2:123456789012:connection/12345678-1234-1234-1234-123456789012"
 }
@@ -50,8 +51,13 @@ variables {
 run "initial_install" {
   command = plan
   assert {
-    condition     = length(aws_vpc_security_group_egress_rule.deploy) == 0
-    error_message = "The runner must have no CIDR-based egress before destinations are approved."
+    condition = (
+      toset(keys(aws_vpc_security_group_egress_rule.deploy)) == toset(["443"]) &&
+      alltrue([for rule in aws_vpc_security_group_egress_rule.deploy :
+        rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443 && rule.cidr_ipv4 == "0.0.0.0/0"
+      ])
+    )
+    error_message = "CodeBuild must keep only the existing TCP 443 egress rule for all IPv4 destinations."
   }
   assert {
     condition = (
@@ -60,12 +66,12 @@ run "initial_install" {
       alltrue([for subnet in aws_subnet.private : !subnet.map_public_ip_on_launch && subnet.tags["kubernetes.io/role/internal-elb"] == "1"]) &&
       toset(aws_eks_cluster.govbiz.vpc_config[0].subnet_ids) == toset(["subnet-aaaaaaaaaaaaaaaaa", "subnet-ccccccccccccccccc"]) &&
       aws_eks_cluster.govbiz.vpc_config[0].endpoint_private_access &&
-      !aws_eks_cluster.govbiz.vpc_config[0].endpoint_public_access &&
-      length(aws_vpc_security_group_ingress_rule.admin_api) == 0 &&
+      aws_eks_cluster.govbiz.vpc_config[0].endpoint_public_access &&
+      one(aws_eks_cluster.govbiz.vpc_config[0].public_access_cidrs) == "1.2.3.4/32" &&
       aws_eks_cluster.govbiz.access_config[0].authentication_mode == "API_AND_CONFIG_MAP" &&
       aws_eks_cluster.govbiz.version == "1.36" && aws_cloudwatch_log_group.cluster.retention_in_days == 7
     )
-    error_message = "Sydney private VPC, ALB discovery or private-only EKS API contract changed."
+    error_message = "Sydney private VPC, ALB discovery or restricted API contract changed."
   }
   assert {
     condition = (
@@ -106,10 +112,6 @@ run "initial_install" {
       toset(aws_codebuild_project.deploy.vpc_config[0].subnets) == toset(["subnet-aaaaaaaaaaaaaaaaa", "subnet-ccccccccccccccccc"]) &&
       aws_vpc_security_group_ingress_rule.deploy_api.from_port == 443 &&
       aws_vpc_security_group_ingress_rule.deploy_api.to_port == 443 &&
-      aws_vpc_security_group_egress_rule.deploy_api.ip_protocol == "tcp" &&
-      aws_vpc_security_group_egress_rule.deploy_api.from_port == 443 &&
-      aws_vpc_security_group_egress_rule.deploy_api.to_port == 443 &&
-      aws_vpc_security_group_egress_rule.deploy_api.cidr_ipv4 == null &&
       one(aws_eks_access_entry.deploy.kubernetes_groups) == "govbiz-eks-release"
     )
     error_message = "Private runner, restricted release access or initial closed webhook/edge policy changed."
@@ -156,19 +158,8 @@ run "initial_install" {
 run "scaling_and_release" {
   command = plan
   variables {
-    enable_autoscaler  = true
-    enable_webhook     = true
-    deploy_https_cidrs = ["192.0.2.8/32", "198.51.100.0/24"]
-  }
-  assert {
-    condition = (
-      toset([for rule in aws_vpc_security_group_egress_rule.deploy : rule.cidr_ipv4]) ==
-      toset(["192.0.2.8/32", "198.51.100.0/24"]) &&
-      alltrue([for rule in aws_vpc_security_group_egress_rule.deploy :
-        rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443
-      ])
-    )
-    error_message = "Only the approved HTTPS destinations may be reachable by CIDR."
+    enable_autoscaler = true
+    enable_webhook    = true
   }
   assert {
     condition = (
@@ -191,30 +182,6 @@ run "scaling_and_release" {
     }
     error_message = "Runner filters must be ANDed in a single group."
   }
-}
-
-run "reject_webhook_without_destinations" {
-  command = plan
-  variables { enable_webhook = true }
-  expect_failures = [var.deploy_https_cidrs]
-}
-
-run "reject_unrestricted_build_egress" {
-  command = plan
-  variables { deploy_https_cidrs = ["0.0.0.0/0"] }
-  expect_failures = [var.deploy_https_cidrs]
-}
-
-run "reject_overbroad_build_egress" {
-  command = plan
-  variables { deploy_https_cidrs = ["0.0.0.0/1", "128.0.0.0/1"] }
-  expect_failures = [var.deploy_https_cidrs]
-}
-
-run "reject_invalid_build_egress" {
-  command = plan
-  variables { deploy_https_cidrs = ["192.0.2.3/24"] }
-  expect_failures = [var.deploy_https_cidrs]
 }
 
 run "api_without_dashboards" {
@@ -274,26 +241,25 @@ run "both_dashboards" {
   }
 }
 
-run "private_admin_access" {
+run "reject_unrestricted_api" {
   command = plan
-  variables { admin_security_group_id = "sg-0123456789abcdef0" }
-  assert {
-    condition = (
-      aws_eks_cluster.govbiz.vpc_config[0].endpoint_private_access &&
-      !aws_eks_cluster.govbiz.vpc_config[0].endpoint_public_access &&
-      one(aws_vpc_security_group_ingress_rule.admin_api).referenced_security_group_id == "sg-0123456789abcdef0" &&
-      one(aws_vpc_security_group_ingress_rule.admin_api).ip_protocol == "tcp" &&
-      one(aws_vpc_security_group_ingress_rule.admin_api).from_port == 443 &&
-      one(aws_vpc_security_group_ingress_rule.admin_api).to_port == 443
-    )
-    error_message = "Operator access must be limited to HTTPS from the specified private management security group."
-  }
+  variables { admin_cidr = "0.0.0.0/0" }
+  expect_failures = [var.admin_cidr]
 }
-
-run "reject_public_api" {
+run "reject_admin_network" {
   command = plan
-  variables { admin_security_group_id = "0.0.0.0/0" }
-  expect_failures = [var.admin_security_group_id]
+  variables { admin_cidr = "1.2.3.0/24" }
+  expect_failures = [var.admin_cidr]
+}
+run "reject_private_admin_ip" {
+  command = plan
+  variables { admin_cidr = "10.0.0.1/32" }
+  expect_failures = [var.admin_cidr]
+}
+run "reject_example_admin_ip" {
+  command = plan
+  variables { admin_cidr = "203.0.113.1/32" }
+  expect_failures = [var.admin_cidr]
 }
 run "reject_wrong_account" {
   command = plan

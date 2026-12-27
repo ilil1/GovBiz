@@ -1,14 +1,8 @@
-# Copy outside Git or to terraform.tfvars. Replace the account and GitHub examples.
+# Copy outside Git or to terraform.tfvars. Replace all four examples before planning.
 account_id            = "123456789012"
+admin_cidr            = "203.0.113.1/32" # Documentation range is deliberately rejected.
 github_connection_arn = "arn:aws:codeconnections:ap-southeast-2:123456789012:connection/00000000-0000-0000-0000-000000000000"
 github_actor_id       = "12345678"
-
-# Optional existing management host security group in this VPC. See README.md before migrating.
-admin_security_group_id = null
-
-# Only the private cluster SG is allowed by default. Supply approved HTTPS
-# destinations before testing the runner. See ../docs/continuous-deployment.md.
-deploy_https_cidrs = []
 
 # Change these only after reviewing the stages in README.md.
 enable_autoscaler     = false

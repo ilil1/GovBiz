@@ -35,7 +35,7 @@
 ## 2026-10-12 수동 배포 기록
 
 - 시드니 `govbiz-eks`, Kubernetes 1.36, private `m7i-flex.large` 2대와 NAT 1개를 생성했다.
-  당시 EKS API는 관리용 IP로 공개 접근을 제한하고 사설 접근도 허용했다. 현재 [Terraform 설정](../terraform/README.md#eks-관리-경로)은 사설 접근만 허용한다.
+  EKS API 공개 접근은 관리용 IP로 제한하고 private 접근도 유지한다.
 - 활성 PVC 13개의 냉간 백업을 암호화하고 EBS에 복원했다. gp3 15개는 모두 암호화됐으며,
   데이터 280GiB와 노드 루트 160GiB를 합해 **440GiB**다. 로컬 PVC와 서비스는 보존·재개했다.
 - 암호화 백업·메타데이터 84개를 비공개 버전 관리 S3에 보관하고 크기·SHA-256을 확인했다.
@@ -76,7 +76,7 @@ Vercel에는 같은 main의 추적된 웹·shared 소스만 빌드했다. Ready�
 
 Langfuse·Prefect는 공개하지 않는다. 현재 Mac의 localhost 터널만 EKS로 연결했으며 각각
 `http://localhost:13000`, `http://localhost:14200`에서 health 200을 확인했다.
-다른 PC에서는 사설 관리망에 연결한 뒤 EKS 권한이 있는 kubeconfig로 아래 터널을 직접 열어야 한다. 이미 같은 포트에서
+다른 PC에서는 EKS 권한이 있는 kubeconfig로 아래 터널을 직접 열어야 한다. 이미 같은 포트에서
 로컬 환경을 보고 있다면 그 터널의 대상을 확인하고 전환한다. DB나 원본 Pod를 중지할 필요는 없다.
 
 ```sh
@@ -102,6 +102,6 @@ AWS 자원은 실행 중인 동안 비용이 발생한다. 7일 종료 시 자�
 
 ## 신규 클러스터 준비
 
-1. [Terraform 준비와 적용](../terraform/README.md)에 따라 배포 커밋의 필수 CI, 계정과 사설 관리 경로를 확인하고 VPC·EKS·IAM·ECR·CodeBuild·백업 S3를 준비한다. 초깃값은 노드 2대이며 CloudFront와 배포 웹훅은 꺼져 있다.
+1. [Terraform 준비와 적용](../terraform/README.md)에 따라 배포 커밋의 필수 CI, 계정과 관리자 공인 IP를 확인하고 VPC·EKS·IAM·ECR·CodeBuild·백업 S3를 준비한다. 초깃값은 노드 2대이며 CloudFront와 배포 웹훅은 꺼져 있다.
 2. AWS Load Balancer Controller, Metrics Server, 배포 연결과 웹훅을 준비하고 [최초 설치 안내](bootstrap.md)를 따른다.
 3. [API 진입점](api-entrypoint.md)을 구성하고 웹에서 Core와 Ops 연결을 확인한다.

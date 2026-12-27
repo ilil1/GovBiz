@@ -561,22 +561,9 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 
 ### CodeBuild 통신 준비
 
-[실행기 보안 그룹](../terraform/release.tf)은 EKS 클러스터 보안 그룹으로 가는 TCP 443과
-`deploy_https_cidrs`에 명시한 IPv4 목적지의 TCP 443만 허용한다. 기본값은 빈 목록이다.
-이 상태에서는 외부 다운로드가 필요한 작업을 실행할 수 없고 배포 웹훅 활성화도 거부된다.
+[CodeBuild 보안 그룹](../terraform/release.tf)은 모든 IPv4 목적지에 TCP 443 송신만 허용한다. GitHub·ECR·패키지 저장소의 IP가 바뀌어도 허용 목록을 갱신할 필요가 없다. AI·Ops 이미지의 Debian 패키지도 HTTPS로 받으며 HTTP용 TCP 80은 열지 않는다. [보안 그룹](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)은 포트와 프로토콜을 제한하며 HTTPS 통신 내용이나 대상 도메인을 검사하지 않는다.
 
-1. 배포 중에는 설정을 전환하지 않는다. GitHub Actions 실행기 연결과 소스 다운로드, AWS API·ECR·S3·로그,
-   베이스 이미지와 패키지 저장소, 빌드 도구 다운로드에 필요한 경로를 사전에 확인한다.
-2. [Terraform 입력](../terraform/terraform.tfvars.example)에 승인한 목적지의 네트워크 주소를
-   `/16`에서 `/32` 범위로 지정한다. 고정 호스트는 `/32`를 우선한다. 기존 VPC 엔드포인트와 사내 미러를
-   사용한다면 해당 사설 주소도 포함한다. 호스트명이 바뀌어도 주소 목록은 자동으로 갱신되지 않는다.
-   [보안 그룹](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html)은
-   도메인을 구별하지 않으므로 공유 IP나 잦은 주소 변경으로 범위를 제한하기 어려운 경우에는
-   [허용 도메인을 관리하는 프록시](https://docs.aws.amazon.com/codebuild/latest/userguide/use-proxy-server.html)와
-   실행기·Docker의 프록시 설정을 별도로 준비한다. 이 구성은 프록시나 VPC 엔드포인트를 생성하지 않는다.
-3. 계획에서 기존 전체 IPv4 송신 규칙의 삭제와 승인한 목적지만 추가되는지 검토한다.
-   웹훅을 끈 상태에서 소스 접근, 등록한 경로의 HTTPS 연결, 사설 EKS 조회와 비허용 목적지 차단을
-   확인한 뒤 연결 절차를 계속한다. 통신이 실패하면 목적지와 라우팅을 확인하고 웹훅을 끈 상태로 유지한다.
+EKS는 CodeBuild 보안 그룹에서 사설 관리 API로 들어오는 TCP 443을 허용한다. 웹훅을 켜기 전에 소스와 패키지 다운로드, ECR 접근, 사설 EKS 조회를 확인한다.
 
 ### 기존 설치의 배포 연결
 
@@ -584,7 +571,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 2. 시드니 CodeConnections에서 GitHub 연결을 생성하고, AWS 콘솔의 **보류 중인 연결 업데이트**로
    GitHub 설치를 승인한다. 허용 저장소는 `ilil1/GovBiz`으로 제한한다.
    연결 상태가 `Available`인지 AWS API로 확인한다. CLI 로그인은 브라우저 콘솔 로그인을 대신하지 않는다.
-3. [Terraform 설정](../terraform/README.md)에 연결 ARN, 운영자 숫자 ID와 AWS 계정을 지정한다. 사설 관리 경로와 [실행기 통신 경로](#codebuild-통신-준비)를 확인한다. VPC ID, 사설 서브넷 ID와 클러스터 보안 그룹은 [CodeBuild 설정](../terraform/release.tf)에서 직접 참조한다.
+3. [Terraform 설정](../terraform/README.md)에 연결 ARN, 운영자 숫자 ID, AWS 계정과 관리 IP를 지정한다. VPC ID, 사설 서브넷 ID와 클러스터 보안 그룹은 [CodeBuild 설정](../terraform/release.tf)에서 직접 참조한다.
    처음에는 `enable_webhook = false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry를 준비한다. 동명 자원이 남아 있으면 삭제하지 말고 인수 절차를 확인한다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.

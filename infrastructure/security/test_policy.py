@@ -43,17 +43,11 @@ class SecurityPolicyTests(unittest.TestCase):
 
     def test_builder_egress_and_apt_use_https(self):
         stack = (ROOT / "infrastructure/eks/terraform/release.tf").read_text()
-        external, private = [
-            stack.split(f'resource "aws_vpc_security_group_egress_rule" "{name}" {{', 1)[1].split("}", 1)[0]
-            for name in ("deploy", "deploy_api")
-        ]
-        self.assertRegex(external, r"(?m)^\s*for_each\s*=\s*var\.deploy_https_cidrs\s*$")
-        self.assertRegex(external, r"(?m)^\s*cidr_ipv4\s*=\s*each\.value\s*$")
-        self.assertRegex(private, r"referenced_security_group_id\s*=\s*aws_eks_cluster\.govbiz\.vpc_config\[0\]\.cluster_security_group_id")
-        for rules in (external, private):
-            self.assertRegex(rules, r'ip_protocol\s*=\s*"tcp"')
-            for port in ("from_port", "to_port"):
-                self.assertRegex(rules, rf"(?m)^\s*{port}\s*=\s*443\s*$")
+        rules = stack.split('resource "aws_vpc_security_group_egress_rule" "deploy" {', 1)[1].split("}", 1)[0]
+        self.assertRegex(rules, r'for_each\s*=\s*toset\(\["443"\]\)')
+        self.assertRegex(rules, r'ip_protocol\s*=\s*"tcp"')
+        for port in ("from_port", "to_port"):
+            self.assertRegex(rules, rf"{port}\s*=\s*tonumber\(each\.key\)")
         for app in ("ai", "ops"):
             dockerfile = (ROOT / f"backend/{app}-service/Dockerfile").read_text()
             for stage in dockerfile.split("FROM "):

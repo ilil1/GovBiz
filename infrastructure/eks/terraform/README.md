@@ -26,8 +26,8 @@ bash infrastructure/eks/scripts/check_terraform.sh
 
 이 절차는 빈 환경을 기준으로 합니다. **기존 리소스가 남아 있으면 적용 전에 아래 인수 절차를 확인합니다.** EKS를 삭제해도 ECR·백업 버킷·IAM·CloudFront 등이 남아 있을 수 있습니다.
 
-1. 배포 커밋의 필수 CI 통과, 대상 계정, 시드니의 EKS 버전·인스턴스 가용성·한도와 비용 승인을 확인합니다. 먼저 아래 [EKS 관리 경로](#eks-관리-경로)를 준비합니다.
-2. AWS CodeConnections에서 `ilil1/GovBiz` 접근을 승인하고 연결이 `AVAILABLE`인지 확인합니다. [입력 예시](terraform.tfvars.example)를 비공개 파일로 복사해 AWS 계정 ID, 연결 ARN과 신뢰하는 GitHub 사용자의 숫자 ID를 입력합니다. [배포 연결 절차](../docs/continuous-deployment.md#최초-연결-순서)에 따라 `deploy_https_cidrs`를 확인합니다. 연결 승인과 GitHub 환경 보호는 운영자 권한이 필요합니다.
+1. 배포 커밋의 필수 CI 통과, 대상 계정, 시드니의 EKS 버전·인스턴스 가용성·한도와 비용 승인을 확인합니다. 예시 IP는 Terraform 검증에서 거절됩니다.
+2. AWS CodeConnections에서 `ilil1/GovBiz` 접근을 승인하고 연결이 `AVAILABLE`인지 확인합니다. [입력 예시](terraform.tfvars.example)를 비공개 파일로 복사해 AWS 계정 ID, 관리용 공인 IPv4 한 개의 `/32`, 연결 ARN과 신뢰하는 GitHub 사용자의 숫자 ID를 입력합니다. 연결 승인과 GitHub 환경 보호는 운영자 권한이 필요합니다.
 3. 같은 계정 시드니 리전에 **전용 비공개 상태 버킷**을 먼저 준비합니다. 버전 관리, 암호화, 공개 접근 차단과 설치 담당자만의 읽기·쓰기 권한을 확인합니다. MySQL 백업 버킷과 분리합니다. [S3 백엔드](https://developer.hashicorp.com/terraform/language/backend/s3)는 `govbiz/sydney/terraform.tfstate`에 상태를 보관하고 `.tflock`으로 동시 수정을 막습니다. 잠금 객체에는 생성·읽기·삭제 권한이 필요합니다.
 
 ```sh
@@ -49,10 +49,9 @@ terraform plan -out=sydney.tfplan
 
 ## EKS 관리 경로
 
-[Kubernetes 관리 API](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html)는 사설 엔드포인트만 사용합니다. `kubectl`, Helm, Argo CD 설치와 복구 명령은 VPC 내부의 관리 호스트 또는 사설망에 연결된 관리자 PC에서 실행합니다. 서비스 사용자의 CloudFront 접속과 대시보드 IP 설정은 별도입니다.
+[EKS 관리 API](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html)는 VPC 내부에서 사설 엔드포인트를 사용합니다. 외부에서는 `admin_cidr`에 지정한 관리자 공인 IPv4 한 개(`/32`)만 허용합니다. 관리자 PC의 공인 IP가 바뀌면 비공개 변수 파일을 갱신하고 변경 계획에서 새 주소 한 개만 허용되는지 확인합니다. EKS 접근 권한과 Kubernetes 권한은 별도로 필요합니다.
 
-- **신규 설치** · VPC를 만든 뒤 같은 VPC의 관리 호스트 또는 VPC용 CloudShell에 연결한 전용 보안 그룹 ID를 `admin_security_group_id`로 지정합니다. Terraform은 해당 그룹에서 클러스터로 가는 TCP 443만 허용합니다. 기본값 `null`이면 관리자용 규칙을 추가하지 않습니다. 호스트·VPN은 별도로 준비하고 관리자 IAM 주체에 필요한 EKS 접근 권한과 Kubernetes 권한을 확인합니다.
-- **기존 클러스터** · 공개 접근을 닫기 전에 별도로 승인한 사설 관리 경로에서 API 호스트가 사설 IP로 해석되는지 확인합니다. 전용 kubeconfig로 `kubectl get nodes`와 설치·복구에 필요한 권한 검사(예: `kubectl auth can-i get deployments -n govbiz-msa`)를 수행합니다. 경로가 없거나 권한이 부족하면 전환을 중지합니다. 기존 인바운드 규칙을 그대로 쓰면 `null`을 유지합니다. 규칙을 인수할 때는 출발지 그룹을 지정하고 `aws_vpc_security_group_ingress_rule.admin_api[0]`으로 가져옵니다. 이전 `admin_cidr` 입력을 제거하고 전환 후 같은 검사를 반복합니다.
+사설 전용 설정을 사용했다면 이전 관리 보안 그룹과 빌드 목적지 목록 입력을 제거하고 `admin_cidr`를 지정합니다. 적용 전에 기존 관리 경로에 미치는 영향을 검토하고, 적용 후 전용 kubeconfig로 `kubectl get nodes`와 [CodeBuild 통신](../docs/continuous-deployment.md#codebuild-통신-준비)을 확인합니다.
 
 ## 적용 순서
 

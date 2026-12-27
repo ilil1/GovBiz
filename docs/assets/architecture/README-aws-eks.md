@@ -23,7 +23,7 @@
 |---|---|---|
 | 웹·API 진입 | Vercel React 웹 → 서버 미들웨어 → CloudFront VPC origin → 내부 ALB → EKS Nginx | [실배포 기록](../../../infrastructure/eks/docs/sydney-demo.md), [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md), [Vercel 미들웨어](../../../frontend/web/middleware.ts) |
 | Argo 관리 웹 | 관리자 브라우저 → CloudFront `/argocd/` → 기존 내부 ALB·Gateway → Argo ClusterIP Service → EKS `argocd-server` Pod | [대시보드 배치·접속](../../../infrastructure/eks/docs/argocd-dashboard.md), [Gateway Argo 분기](../../../infrastructure/gitops/applications/base/api-gateway/argocd.conf.template) |
-| 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, 사설 전용 EKS 관리 API | [클러스터 설정](../../../infrastructure/eks/terraform/cluster.tf), [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
+| 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, EKS API의 사설 접근·관리 IP 제한 | [클러스터 설정](../../../infrastructure/eks/terraform/cluster.tf), [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
 | 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/gitops/applications/overlays/eks/), [서비스별 Overlay 발행](../../../infrastructure/eks/scripts/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치) |
 | 로드밸런싱 | 내부 ALB → 정상 Gateway Pod IP → 업무 API는 Core·Ops Service, 관리 웹은 Argo Service로 분기. Core → AI Service로 연결하며 Core·AI Service는 준비된 Pod로 분산 | [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md) |
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |

@@ -4,17 +4,19 @@
 
 ## 인프라 권한과 통신 범위 수정 후 재검사
 
-Trivy 0.77.0으로 환경별 Helm 배포 구성 35개와 Git 추적 파일을 다시 검사했다. 기존 검사 데이터와 2026년 12월 27일 UTC 갱신된 취약점 DB 및 다운로드한 정책 번들에서 동일한 결과를 확인했다.
+Trivy 0.77.0으로 환경별 Helm 배포 구성 35개와 Git 추적 파일을 다시 검사했다. 표는 [Terraform 전환 직후](#terraform-전환-직후의-기준값)와 현재 설정을 비교한다. 현재 검사는 2026년 12월 27일 UTC에 갱신된 취약점 DB와 다운로드한 정책 번들을 사용했다.
 
 | 검사 대상 | CRITICAL 변경 | 적용한 설정 |
 | --- | ---: | --- |
 | Argo CD · 로컬과 EKS | 6 → 0 | [컨트롤러](../gitops/argocd/README.md#환경별-권한)는 환경별 리소스와 동작을 명시하고 대시보드의 클러스터 권한은 조회로 제한 |
 | Argo Rollouts · EKS | 1 → 0 | [알림용 Secret](../gitops/official-charts/argo-rollouts/eks/values.yaml) 한 개의 감시 권한만 해당 네임스페이스에 부여 |
-| EKS 관리 API | 1 → 0 | [사설 관리 경로](../eks/terraform/README.md#eks-관리-경로)만 허용 |
-| CodeBuild | 1 → 0 | [클러스터 보안 그룹과 승인된 IPv4 목적지](../eks/docs/continuous-deployment.md#codebuild-통신-준비)에만 TCP 443 허용 |
+| EKS 관리 API | 1 → 1 | [사설 경로와 관리자 공인 IP 한 개](../eks/terraform/README.md#eks-관리-경로)를 허용한다. 공개 엔드포인트가 활성화되어 `AWS-0040` 탐지 |
+| CodeBuild | 1 → 1 | [TCP 443 송신](../eks/docs/continuous-deployment.md#codebuild-통신-준비)만 허용한다. 모든 IPv4 목적지에 연결할 수 있어 `AWS-0104` 탐지 |
 | AI Service와 평가 파이프라인 | 2 → 2 | 두 잠금 파일의 `orjson` 3.13.0에서 [CVE-2026-120506](https://github.com/advisories/GHSA-x24x-6cph-g679) 탐지 |
 
-전체 검사는 아직 실패한다. 미해결 취약점 두 건을 검사에서 제외하지 않는다. 아래 표는 초기 조사 기록이다. 실제 적용 전 관리자의 사설 접근, 빌드 목적지, 기존 Argo CD·Rollouts 권한 전환과 동기화·복구를 별도로 확인한다.
+저장소 기본 검사에서는 **CRITICAL 11건 중 4건이 남아 병합이 차단된다.** 비공개 변수 파일 없이 검사한 결과다. 별도 Terraform 검사에서 가상 관리자 공인 IP 한 개(`/32`)를 지정하면 해당 공인 주소를 허용하는 규칙도 `AWS-0041`로 탐지된다. 두 검사 모두 예외를 추가하지 않았다.
+
+실제 적용 시 관리자 접속, CodeBuild 빌드 및 배포 연결, Argo CD·Rollouts 권한 전환과 동기화·복구를 별도로 확인한다. 아래는 초기 조사 기록이다.
 
 ## Gitleaks
 

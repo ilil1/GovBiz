@@ -6,7 +6,7 @@
 
 [bootstrap.py](../scripts/bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
 기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
-[EKS 사설 관리 경로](../terraform/README.md#eks-관리-경로)를 확인한 관리 호스트에서 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
+[EKS 관리 경로](../terraform/README.md#eks-관리-경로)에 등록한 공인 IP를 사용하는 관리자 PC에서 실행합니다. CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
 
 설치 계획을 만들 때 `bootstrap.py`의 `OFFICIAL_APPS`에서 Qdrant·Prefect·Langfuse의 Application 이름을 가져옵니다.
 `index_inventory()`는 설치 예정 PVC를 네임스페이스·종류·이름으로 구분합니다. 같은 리소스가 두 번 포함되거나 목록에 Secret이 섞이면 설치 준비를 중단합니다.
