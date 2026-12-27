@@ -241,9 +241,24 @@ run "both_dashboards" {
   }
 }
 
-run "reject_public_api" {
+run "reject_unrestricted_api" {
   command = plan
   variables { admin_cidr = "0.0.0.0/0" }
+  expect_failures = [var.admin_cidr]
+}
+run "reject_admin_network" {
+  command = plan
+  variables { admin_cidr = "1.2.3.0/24" }
+  expect_failures = [var.admin_cidr]
+}
+run "reject_private_admin_ip" {
+  command = plan
+  variables { admin_cidr = "10.0.0.1/32" }
+  expect_failures = [var.admin_cidr]
+}
+run "reject_example_admin_ip" {
+  command = plan
+  variables { admin_cidr = "203.0.113.1/32" }
   expect_failures = [var.admin_cidr]
 }
 run "reject_wrong_account" {
