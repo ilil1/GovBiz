@@ -13,6 +13,26 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_default_pytest_discovers_shared_engine_and_orchestration_tests(tmp_path, monkeypatch):
+    project = ROOT / "llm-evaluation-pipelines"
+    (tmp_path / "pyproject.toml").write_bytes((project / "pyproject.toml").read_bytes())
+    # 실제 평가 모듈을 불러오지 않고 기본 수집 범위만 확인한다.
+    paths = ("tests/test_shared.py", "engine/tests/test_engine.py", "orchestration/tests/test_orchestration.py")
+    for name in (*paths, "test_outside.py"):
+        sample = tmp_path / name
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        sample.write_text("def test_discovery(): pass\n", encoding="utf-8")
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", "pytest", "--collect-only", "-q"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert all(name in result.stdout for name in paths), result.stdout
+    assert "test_outside.py" not in result.stdout
+
+
 @pytest.mark.parametrize("module", ["reporting"])
 def test_reporting_runs_without_prefect_or_pipelines(module, tmp_path):
     script = r'''

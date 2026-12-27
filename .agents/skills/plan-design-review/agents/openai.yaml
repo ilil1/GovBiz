@@ -1,0 +1,6 @@
+interface:
+  display_name: "gstack · UI/UX 검토"
+  short_description: "GovBiz 화면 설계나 UI/UX 검토 요청에서 정보 위계, 상호작용, 모바일과 접근성을 점검한다."
+  default_prompt: "$plan-design-review 이 화면의 사용 흐름과 상태별 UX, 디자인 일관성, 접근성을 검토해 줘."
+policy:
+  allow_implicit_invocation: true

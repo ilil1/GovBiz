@@ -1,0 +1,6 @@
+interface:
+  display_name: "Superpowers · 원인 분석"
+  short_description: "GovBiz 오류, 테스트 실패, 배포 장애나 예상과 다른 동작을 재현하고 원인을 추적할 때 사용한다."
+  default_prompt: "$systematic-debugging 문제를 재현하고 실패한 경계와 원인을 확인한 뒤 최소 수정안을 제시해 줘."
+policy:
+  allow_implicit_invocation: true

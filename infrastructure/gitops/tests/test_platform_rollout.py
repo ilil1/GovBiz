@@ -434,9 +434,11 @@ class GitRecovery(unittest.TestCase):
         pending["operation"] = {"sync": {"revision": self.sha}}
         self.observe.side_effect = [self.status(self.old), pending, self.status(self.sha, "Running"),
                                     self.status(self.sha)]
-        with patch.object(rollout.time, "sleep") as sleep:
+        # Git 하위 프로세스가 종료를 기다리는 시간은 롤아웃 재시도 횟수에 포함하지 않는다.
+        with patch.object(rollout, "time") as clock:
+            clock.monotonic.return_value = 0
             rollout.deploy(self.profile, self.sha, ((11, 1), self.old), (12, 3), self.receipt, [])
-        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(clock.sleep.call_count, 2)
         self.assertEqual(json.loads(self.receipt.read_text())["state"], "verified")
         self.assertEqual(git_bytes(self.root, "ls-remote", self.url, self.prefix + "v1.12.4"), b"")
 

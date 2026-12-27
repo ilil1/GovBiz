@@ -1,5 +1,6 @@
 """Langfuse 점수 등록 응답과 시간 초과 시의 선택적 재조회를 검증한다."""
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,12 @@ from govbiz_ai_runtime.config import LangfuseSettings
 HERE = Path(__file__).resolve().parents[3] / "evaluation/answer-history"
 FIXTURE = HERE / "target-coverage-fixture.json"
 CAPTURE = HERE / "runs/target-coverage-20260907-v1/capture.json"
+
+
+@pytest.fixture(autouse=True)
+def isolated_http_transport(monkeypatch):
+    # Langfuse 대역을 쓰므로 실제 HTTP 클라이언트를 만들거나 로컬 프록시 설정을 읽지 않는다.
+    monkeypatch.setattr(clients.httpx, "Client", lambda *, timeout: nullcontext(object()))
 
 
 def test_score_retry_uses_stable_ids_without_inventing_model_traces(monkeypatch):
