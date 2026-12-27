@@ -77,13 +77,13 @@ PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부�
 | 도구 | 실행 조건과 검사 범위 | CI 실패 기준 |
 | --- | --- | --- |
 | [Gitleaks](https://github.com/gitleaks/gitleaks) | Infra의 `repository`에서 현재 Git 추적 파일을 검사한다. 문서도 포함하며 과거 커밋, 로컬 미추적 파일은 제외한다. | 비밀정보 탐지 또는 검사 오류. 탐지 값은 로그에서 가린다. |
-| [Trivy](https://github.com/aquasecurity/trivy) | 문서 전용 변경을 제외한 소스 트리의 지원 의존성 파일과 인프라 구성을 검사한다. 완성된 컨테이너 이미지 검사는 포함하지 않는다. | 기존 항목을 포함한 CRITICAL 탐지 또는 검사 오류 |
+| [Trivy](https://github.com/aquasecurity/trivy) | 문서 전용 변경을 제외한 소스 트리의 지원 의존성 파일과 인프라 구성을 검사한다. 완성된 컨테이너 이미지 검사는 포함하지 않는다. | [승인한 4건](../infrastructure/security/README.md#trivy-예외) 이외의 CRITICAL 탐지 또는 검사 오류 |
 | [CodeQL](https://github.com/github/codeql-action) | 문서 전용 변경을 제외하고 Core·Catalog를 JDK 21로 컴파일하며 Kotlin, Python, JavaScript·TypeScript를 분석한다. | 분석·결과 업로드 오류. 개별 경고는 GitHub Security의 Code scanning에서 검토한다. 경고에 따른 병합 차단은 별도 GitHub 규칙이 필요하다. |
 | [Promptfoo](https://www.promptfoo.dev/docs/providers/python/) | AI Service 검사에서 로컬 FastAPI와 고정 답변 에이전트를 사용한다. | 기대한 허용·차단 사유, 검사 단계, 에이전트 호출 횟수가 다르거나 평가에 실패한 경우 |
 
 위 조건은 PR 변경 범위 기준이다. 전체 검증과 병합 후 결과 재사용은 기존 규칙을 따른다. 두 Linux 도구의 버전과 SHA-256은 [검사 스크립트](../infrastructure/security/check.sh)에 함께 고정한다. 새 작업을 GitHub의 개별 필수 검사로 등록하려면 아래 ruleset의 적용 상태도 확인한다.
 
-[보안 검사 판정과 실행 방법](../infrastructure/security/README.md)에 Gitleaks 예외 범위와 Helm 렌더링, Trivy 잔여 경고를 정리했다. Helm은 배포 대상별로 검사하며 렌더링 또는 검사 결과가 누락되면 실패한다.
+[보안 검사 판정과 실행 방법](../infrastructure/security/README.md)에 Gitleaks 예외 범위와 Helm 렌더링, Trivy 예외 조건을 정리했다. Helm은 예외 없이 배포 대상별로 검사하며 렌더링 또는 검사 결과가 누락되면 실패한다.
 
 ### AI 정책을 로컬에서 재현하기
 

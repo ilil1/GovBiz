@@ -34,8 +34,12 @@ case "${1:-}" in
     "$tools/trivy" config --misconfig-scanners kubernetes --severity CRITICAL --include-non-failures \
       --format json --output "$tools/report.json" "$tools/rendered"
     python3 infrastructure/security/coverage.py "$tools/rendered" "$tools/report.json" || status=1
-    "$tools/trivy" fs --scanners vuln,misconfig --severity CRITICAL --exit-code 1 --no-progress \
-      --misconfig-scanners azure-arm,cloudformation,dockerfile,kubernetes,terraform,terraformplan-json,terraformplan-snapshot,ansible . || status=1
+    # Use a distinct exit code for findings, so scanner errors still fail the job.
+    scan_status=0
+    "$tools/trivy" fs --scanners vuln,misconfig --severity CRITICAL --exit-code 42 --no-progress \
+      --format json --output "$tools/filesystem.json" \
+      --misconfig-scanners azure-arm,cloudformation,dockerfile,kubernetes,terraform,terraformplan-json,terraformplan-snapshot,ansible . || scan_status=$?
+    python3 infrastructure/security/trivy_policy.py "$tools/filesystem.json" "$scan_status" || status=1
     exit "$status"
     ;;
   *) echo "Expected secrets or dependencies" >&2; exit 2 ;;
