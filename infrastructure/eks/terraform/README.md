@@ -47,6 +47,12 @@ terraform plan -out=sydney.tfplan
 
 생성·수정·교체·삭제 목록을 검토합니다. 예상과 다른 교체 또는 삭제가 있으면 중단합니다. 승인 후에만 같은 폴더에서 `terraform apply sydney.tfplan`으로 검토한 계획을 적용합니다. 단계가 바뀌면 입력 파일의 기존 설정을 유지하고 새 계획을 만들어 다시 검토합니다. 실제 적용 시 비용이 발생합니다.
 
+## EKS 관리 경로
+
+[EKS 관리 API](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html)는 VPC 내부에서 사설 엔드포인트를 사용합니다. 외부에서는 `admin_cidr`에 지정한 관리자 공인 IPv4 한 개(`/32`)만 허용합니다. 관리자 PC의 공인 IP가 바뀌면 비공개 변수 파일을 갱신하고 변경 계획에서 새 주소 한 개만 허용되는지 확인합니다. EKS 접근 권한과 Kubernetes 권한은 별도로 필요합니다.
+
+사설 전용 설정을 사용했다면 이전 관리 보안 그룹과 빌드 목적지 목록 입력을 제거하고 `admin_cidr`를 지정합니다. 적용 전에 기존 관리 경로에 미치는 영향을 검토하고, 적용 후 전용 kubeconfig로 `kubectl get nodes`와 [CodeBuild 통신](../docs/continuous-deployment.md#codebuild-통신-준비)을 확인합니다.
+
 ## 적용 순서
 
 1. **기본 환경** · 처음에는 예시의 네 옵션을 끕니다. 노드는 `ap-southeast-2a` 사설 서브넷에서 두 그룹 각각 1대로 시작합니다. EKS 제어 영역과 내부 ALB는 두 AZ의 서브넷을 사용합니다. CodeBuild는 생성된 VPC·사설 서브넷·클러스터 보안 그룹을 직접 참조합니다. 배포 프로젝트 이름은 `terraform output -raw deploy_project_name`으로 확인합니다.
