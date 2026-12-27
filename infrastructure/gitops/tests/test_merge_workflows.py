@@ -291,6 +291,7 @@ class WorkflowPolicyTests(unittest.TestCase):
 
         for workflow, job, command in (
             ("infra-ci.yml", "repository", "bash ../security/check.sh secrets"),
+            ("ci.yml", "trivy", "bash infrastructure/security/check.sh dependencies"),
             ("ci.yml", "ai-service", "bash tests/security_policy/check.sh"),
         ):
             with self.subTest(job=job):

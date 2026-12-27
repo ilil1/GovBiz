@@ -23,5 +23,24 @@ case "${1:-}" in
     git checkout-index --all --prefix="$tools/tree/"
     "$tools/gitleaks" dir --config infrastructure/security/gitleaks.toml --no-banner --redact=100 "$tools/tree"
     ;;
-  *) echo "Expected secrets" >&2; exit 2 ;;
+  dependencies)
+    install_tool trivy \
+      https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+      c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+    python3 infrastructure/security/render.py "$tools/rendered"
+    # Helm templates need the application's values and namespace. Check those manifests
+    # separately so a lockfile failure cannot prevent the Kubernetes check or vice versa.
+    status=0
+    "$tools/trivy" config --misconfig-scanners kubernetes --severity CRITICAL --include-non-failures \
+      --format json --output "$tools/report.json" "$tools/rendered"
+    python3 infrastructure/security/coverage.py "$tools/rendered" "$tools/report.json" || status=1
+    # Use a distinct exit code for findings, so scanner errors still fail the job.
+    scan_status=0
+    "$tools/trivy" fs --scanners vuln,misconfig --severity CRITICAL --exit-code 42 --no-progress \
+      --format json --output "$tools/filesystem.json" \
+      --misconfig-scanners azure-arm,cloudformation,dockerfile,kubernetes,terraform,terraformplan-json,terraformplan-snapshot,ansible . || scan_status=$?
+    python3 infrastructure/security/trivy_policy.py "$tools/filesystem.json" "$scan_status" || status=1
+    exit "$status"
+    ;;
+  *) echo "Expected secrets or dependencies" >&2; exit 2 ;;
 esac

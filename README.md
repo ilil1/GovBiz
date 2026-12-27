@@ -103,7 +103,7 @@ flowchart LR
 
 ## CI/CD · Kubernetes 배포 구성 관리
 
-[보안 검증](docs/merge-protection.md#보안-검증)에는 CodeQL의 소스 분석, Gitleaks의 비밀정보 탐지, Promptfoo의 AI 보안 정책 회귀 테스트가 포함됩니다.
+[보안 검증](docs/merge-protection.md#보안-검증)에는 CodeQL의 소스 분석, Trivy의 의존성·인프라 설정 검사, Gitleaks의 비밀정보 탐지, Promptfoo의 AI 보안 정책 회귀 테스트가 포함됩니다.
 
 작업 브랜치에서 [PR을 열거나 갱신](docs/merge-protection.md)하면 GitHub Actions가 변경 범위에 맞게 테스트와 빌드를 실행합니다. Codex에서는 [`$gstack-ship`](.agents/skills/gstack-ship/SKILL.md)으로 변경 검토부터 한국어 커밋과 PR 제출까지 진행할 수 있습니다.
 
