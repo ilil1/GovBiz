@@ -53,6 +53,8 @@ class ArgoDeclarations(unittest.TestCase):
         expected = {
             "applications/eks/foundation/govbiz-eks-foundation.yaml",
             "projects/eks/foundation/govbiz-eks-foundation.yaml",
+            "applications/eks/mysql-backup/govbiz-mysql-backup.yaml",
+            "projects/eks/mysql-backup/govbiz-mysql-backup.yaml",
             "applications/eks/release-rbac/govbiz-eks-release.yaml",
             "projects/eks/release-rbac/govbiz-eks-release.yaml",
             "release-rbac/release-rbac.yaml",
@@ -107,6 +109,23 @@ class ArgoDeclarations(unittest.TestCase):
                 self.assertIn(SHA, str(app))
         self.assertEqual({str(p.relative_to(ARGO)) for p in ARGO.rglob("*.yaml")},
                          expected | {"argocd-config.yaml"})
+
+    def test_backup_only_manages_archive_objects_after_services(self):
+        path = ARGO / "applications/eks/mysql-backup"
+        self.assertTrue(path.is_dir(), "Missing dedicated EKS backup registration")
+        project, app = rendered_units("eks/mysql-backup")["govbiz-mysql-backup"]
+        self.check_declaration(project, app)
+        self.check_policy(app, True, 5)
+        self.assertEqual(app["spec"]["source"], {
+            "repoURL": ORIGIN, "targetRevision": platform.ARCHIVE_BRANCH,
+            "path": platform.ARCHIVE_PATH + "/overlays/eks", "kustomize": {},
+        })
+        self.assertEqual(project["spec"]["sourceRepos"], [ORIGIN])
+        self.assertEqual(project["spec"]["destinations"], [
+            {"namespace": "govbiz-msa", "server": "https://kubernetes.default.svc"}])
+        self.assertCountEqual(project["spec"]["namespaceResourceWhitelist"], [
+            {"group": "batch", "kind": "CronJob"}, {"group": "", "kind": "ServiceAccount"},
+            {"group": "", "kind": "PersistentVolumeClaim"}, {"group": "", "kind": "ConfigMap"}])
 
     def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
         for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),
@@ -185,6 +204,7 @@ class ArgoDeclarations(unittest.TestCase):
             stages = {"services": set(SERVICES) if env == "eks" else {"govbiz-local"}, "platform": PLATFORM}
             if env == "eks":
                 stages["release-rbac"] = {"govbiz-eks-release"}
+                stages["mysql-backup"] = {"govbiz-mysql-backup"}
                 stages["gateway"] = {"govbiz-api-gateway"}
             for name, profile in UPSTREAM.items():
                 stages["platform/" + profile] = {name}

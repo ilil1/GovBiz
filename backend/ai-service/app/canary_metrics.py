@@ -1,6 +1,9 @@
 """EKS 후보 Pod의 API 응답 품질을 집계한다. 요청 내용과 식별자는 저장하지 않는다."""
 from time import monotonic
 
+from opentelemetry.exporter.prometheus import PrometheusMetricReader
+from opentelemetry.sdk.metrics import MeterProvider
+from prometheus_client import CollectorRegistry, generate_latest
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -21,19 +24,39 @@ SLOW_SECONDS = {
 class CanaryMetricsMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
-        self.requests = self.errors = self.slow = 0
-        self.duration_seconds = 0.0
+        self.registry = CollectorRegistry()
+        reader = PrometheusMetricReader(
+            registry=self.registry, disable_target_info=True, scope_info_enabled=False,
+        )
+        self.provider = MeterProvider(metric_readers=[reader], shutdown_on_exit=False)
+        meter = self.provider.get_meter("govbiz.canary")
+        self.requests = meter.create_counter("govbiz_ai_requests", description="Monitored AI API POST requests.")
+        self.errors = meter.create_counter(
+            "govbiz_ai_errors", description="AI API requests that returned 5xx or failed before completion.",
+        )
+        self.slow = meter.create_counter(
+            "govbiz_ai_slow", description="AI API requests exceeding their route's latency threshold.",
+        )
+        self.duration_seconds = meter.create_counter(
+            "govbiz_ai_duration_seconds", description="Cumulative AI API processing time in seconds.",
+        )
+        # 첫 요청 전에도 increase()의 기준값을 제공한다. Exporter가 _total을 붙인다.
+        for counter in (self.requests, self.errors, self.slow, self.duration_seconds):
+            counter.add(0)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "lifespan":
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                self.provider.shutdown()
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         if scope["method"] == "GET" and scope["path"] == "/internal/ai-metrics":
             metrics = PlainTextResponse(
-                f"govbiz_ai_requests_total {self.requests}\n"
-                f"govbiz_ai_errors_total {self.errors}\n"
-                f"govbiz_ai_slow_total {self.slow}\n"
-                f"govbiz_ai_duration_seconds_total {self.duration_seconds}\n",
+                generate_latest(self.registry),
                 media_type="text/plain; version=0.0.4",
             )
             await metrics(scope, receive, send)
@@ -64,7 +87,9 @@ class CanaryMetricsMiddleware:
                 self.record(500, monotonic() - start, limit)
 
     def record(self, status: int, elapsed: float, limit: int) -> None:
-        self.requests += 1
-        self.duration_seconds += elapsed
-        self.errors += int(status >= 500)
-        self.slow += int(elapsed > limit)
+        self.requests.add(1)
+        self.duration_seconds.add(elapsed)
+        if status >= 500:
+            self.errors.add(1)
+        if elapsed > limit:
+            self.slow.add(1)

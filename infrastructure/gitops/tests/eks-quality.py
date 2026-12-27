@@ -35,11 +35,27 @@ def example(job, requests, errors, slow, up, expected):
         {"expr": query, "eval_time": "150s", "exp_samples": [{"labels": "{}", "value": expected}]}]}
 
 
+def core_drill(errors=0, slow=0, *, missing=None, up=1, expected):
+    """The kind proxy injects faults, while the real Core only handles excluded health calls."""
+    analysis = yaml.safe_load((root / "scripts/smoke/core_canary/analysis.yaml").read_text())
+    query = analysis["spec"]["metrics"][0]["provider"]["prometheus"]["query"].replace("{{args.scenario}}", "trial")
+    series = [{"series": 'up{job="core"}', "values": str(up)}]
+    for name, value in (("samples", 100), ("errors", errors), ("slow", slow)):
+        series.append({"series": f'core_probe_{name}{{scenario="trial"}}', "values": str(value)})
+    for name in ("requests", "errors", "slow", "duration_seconds"):
+        if name != missing:
+            series.append({"series": f'govbiz_core_{name}_total{{job="core"}}', "values": "0"})
+    return {"input_series": series, "promql_expr_test": [
+        {"expr": query, "eval_time": "0s", "exp_samples": [{"labels": "{}", "value": expected}]}]}
+
+
 with tempfile.TemporaryDirectory() as tmp:
     cases = [(20, 1, 0, 1, 0.05), (10, 1, 0, 1, 0.1), (10, 0, 2, 1, 0.2),
              (1, 0, 0, 1, -1), (10, 0, 0, 0, -1)]
     tests = [example(job, *case) for job in ("core", "ai") for case in cases]
     tests.append(example("ai", 10, None, 0, 1, -1))
+    tests.extend([core_drill(expected=0), core_drill(errors=100, expected=1), core_drill(slow=100, expected=1),
+                  core_drill(missing="duration_seconds", expected=-1), core_drill(up=0, expected=-1)])
     (Path(tmp) / "tests.yml").write_text(yaml.safe_dump({"tests": tests}))
     (Path(tmp) / "prometheus.yml").write_text(metrics)
     command = ["docker", "run", "--rm", "--network", "none", "--user", "0", "-v", tmp + ":/work:ro",

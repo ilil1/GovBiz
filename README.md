@@ -123,6 +123,8 @@ EKS의 Langfuse는 [공식 차트의 단일 설정 파일](infrastructure/gitops
 
 EKS의 DB·외부 솔루션은 CPU·메모리, 노드 선택, 헬스체크 시간·횟수만 변경된 경우에 [실패한 Application의 설정을 자동 복구](infrastructure/eks/docs/continuous-deployment.md#helm-설정의-조건부-자동-롤백)합니다. 이미지, 차트, Secret 참조, PVC 연결이 함께 바뀌면 자동 복구 대상에서 제외합니다. 저장된 데이터는 되돌리지 않습니다.
 
+Core·Catalog에서 공고를 실수로 삭제했다면 [삭제 시각과 건수](infrastructure/eks/docs/reliability.md#공고-삭제-시각과-건수로-선택하기)로 트랜잭션을 선택합니다. `--select-deletion`이 삭제 직전까지 별도 DB에 복원하고 공고 ID를 추출합니다. [일괄 복구](infrastructure/eks/docs/reliability.md#선택한-삭제-트랜잭션-일괄-복구)에서는 `--transaction`으로 해당 삭제 건만 대조합니다. 150건 중 2건이 이미 돌아왔다면 운영자가 나머지 148건을 한 번에 검토·승인할 수 있습니다. [개별 복구](infrastructure/eks/docs/reliability.md#삭제된-공고만-선택-복구)에서는 `--list-candidates`로 제목과 ID를 조회해 원하는 공고만 고릅니다. 두 방식 모두 운영 DB 연결과 이후 등록·수정된 데이터를 유지합니다.
+
 EKS에서 업무 서비스나 평가 실행기 배포 실패가 확인되면 직전 정상 이미지와 설정으로 [자동 롤백](infrastructure/eks/docs/continuous-deployment.md#서비스별-자동-롤백)을 시도합니다. Core·Catalog·Ops는 [DB 하위 호환성 검사](infrastructure/eks/docs/continuous-deployment.md#db-하위-호환성-검사)를 거칩니다. Ops와 평가 실행기가 함께 변경됐다면 Ops부터 복구하고 실행기까지 정상임을 확인한 뒤 평가 접수를 이전 상태로 복원합니다. 복구에 성공해도 해당 실행의 웹 전환은 중단합니다.
 
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/docs/argo-cd.md) · [GitHub Actions](.github/workflows/)

@@ -19,6 +19,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `d
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 단일 워크플로로 플랫폼과 업무 배포 설정을 함께 발행합니다.
 DB·외부 솔루션 9개와 API Gateway를 병렬 등록합니다. 10개가 모두 정상 동기화되면 최초 태그 5개를 검증하고 인프라 상태를 재확인한 뒤 [서비스별 Application](../../gitops/argocd/applications/eks/services/) 중 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 서비스가 모두 정상화되면 평가 실행기를 등록합니다.
+평가 실행기 준비 후 [MySQL 백업 전용 Application](../../gitops/argocd/applications/eks/mysql-backup/)이 `deploy/eks/mysql-backup`의 [EKS Overlay](../../gitops/reliability/overlays/eks/)를 동기화합니다. 백업은 웹 전환용 15개 Application과 별도로 관리합니다.
 제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
@@ -234,6 +235,8 @@ CI는 유료 평가를 켰을 때만 실행기의 `llmops-openai` Secret에서 `
 이미 발행된 태그는 다른 서비스가 실패해도 Argo CD가 계속 동기화할 수 있습니다. 정상 배포된 서비스는 유지합니다.
 일반 EKS 배포 중 이번 리비전의 실패가 확인되면 [배포 단위별 자동 롤백](continuous-deployment.md#서비스별-자동-롤백)합니다. CodeBuild가 직전 정상 이미지와 설정으로 새 태그를 발행하고 Argo CD가 동기화합니다. 복구가 성공해도 이번 웹 전환은 중단합니다.
 
+Core·Catalog·AI·Ops·평가 실행기 단독 배포 또는 API Gateway의 [롤백 도중 러너가 중단](continuous-deployment.md#단독-롤백-도중-actions가-중단된-경우)되면 감시 워크플로가 Git의 진행 태그를 확인합니다. 같은 실행에서 `backend-deploy`를 최대 두 번 재실행하고 미완료 대상만 처리합니다. 복구 태그가 이미 발행됐다면 새 러너는 해당 리비전의 적용 결과를 검증합니다. Argo CD의 동기화 재시도 횟수는 그대로입니다.
+
 Core·Catalog·Ops는 CI와 서비스별 배포 대상 선정 단계에서 [DB 하위 호환성](continuous-deployment.md#db-하위-호환성-검사)을 검사합니다. 롤백해도 DB는 되돌리지 않습니다.
 
 Ops 단독 실패 시 기존 실행기의 리비전과 정상 상태를 확인하고 Ops API와 `ops-sync`를 함께 복구합니다. 복구 훅은 Ops 단독 복구 시 직전 정상 Ops 이미지를, 실행기 단독 복구 시 현재 Ops 이미지를 사용합니다. PreSync에서 마이그레이션과 프롬프트 초기화를 건너뜁니다. 실패한 배포가 중지한 접수는 같은 접수 ID로 유지하고, 실행 환경 검증을 통과하면 이전 상태로 돌립니다. 이미 접수가 복원됐다면 새 ID로 중지하고 복원합니다. 운영자의 변경은 덮어쓰지 않습니다.
@@ -260,6 +263,8 @@ Ops 성공 후 실행기 태그가 누락된 경우에는 원래 배포 커밋�
 | `wait.verify` / `wait.timeout` | 실제 revision·hook·이미지·준비 상태 검사 또는 대기 시간 초과 |
 | `rollback` / `rollback.application` | `rollback-<서비스>.json`의 마지막 단계, 기존 ECR 이미지, 이전 배포 설정 및 복구 태그 상태 |
 | `wait.final_ci` | Argo 배포 확인 후 마지막 필수 CI 재검사 |
+
+오류 코드 `ROLLBACK_VERIFIED`와 `JOINT_ROLLBACK_VERIFIED`는 복구를 확인하고 원래 배포의 웹 전환을 차단했다는 뜻입니다. `ROLLBACK_CONFLICT`나 `JOINT_ROLLBACK_CONFLICT`가 기록되면 실패한 커밋, 진행 태그, 최신 배포 태그와 이번 실행의 배포 계획을 대조합니다.
 
 예를 들어 `code=RATE_LIMITED, tool=gh, http_status=403`은 GitHub가 요청 제한을 보고한 경우이며,
 같은 403이어도 요청 제한 문구가 없으면 `ACCESS_DENIED`로 기록합니다. 429는 `RATE_LIMITED`,

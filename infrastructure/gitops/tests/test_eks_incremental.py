@@ -90,6 +90,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         files["source-checks.json"] = b"[]"
         rev = commit_tree(self.root, files, base=base)
         git_bytes(self.root, "push", "-q", self.remote,
+                  self.sha + ":refs/heads/main",
                   base + ":refs/tags/" + gitops.GATEWAY_PREFIX + "v1.10.1",
                   *(rev + ":refs/tags/" + app + "/v1.10.1" for app in gitops.APPS.values()))
         for name in gitops.ORDER:
@@ -450,6 +451,157 @@ class IncrementalReleaseTests(unittest.TestCase):
                 *(["--runner-only"] if name == OPS else []),
             ])
         self.assertEqual(gitops.selection(self.sha)["deploy"], [OPS, RUNNER])
+
+    def open_recoveries(self, attempt):
+        refs = {ref: sha for sha, ref in (line.split() for line in
+                git_bytes(self.root, "ls-remote", "--refs", self.remote).decode().splitlines())}
+        run = dict(head_sha=self.sha, id=123, run_attempt=attempt)
+        return rollback_watch.single_checkpoints(run, refs)
+
+    def interrupt_single(self, name, *, before=False):
+        self.configure([name])
+        self.original_plan = gitops.backend_plan(self.sha)
+
+        def stop(target):
+            if self.tags == [name]:
+                self.fail_sync(target)
+            else:
+                raise KeyboardInterrupt
+
+        def before_push(target):
+            if self.tags:
+                raise KeyboardInterrupt
+
+        self.after_push = stop
+        if before:
+            self.before_push = before_push
+        with self.assertRaises(KeyboardInterrupt):
+            self.deploy()
+        self.before_push = self.after_push = lambda target: None
+        # A different worker has the Git checkout and original plan, no local artifacts.
+        for path in self.root.glob("*.json"):
+            path.unlink()
+        self.assertEqual(self.open_recoveries(1)[name]["published"], not before)
+        os.environ.update(GITHUB_RUN_ATTEMPT="2", GITHUB_TRIGGERING_ACTOR="github-actions[bot]")
+
+    def complete_single(self, name):
+        with (patch.object(gitops, "checked_receipt", side_effect=AssertionError("No new deployment")),
+              self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ROLLBACK_VERIFIED")):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertEqual(self.tags, [name, name])
+        self.assertEqual(self.builds, [name])
+        self.assertEqual(gitops.latest_services([name])[name][0], (123, 2))
+        self.assertFalse(self.open_recoveries(int(os.environ["GITHUB_RUN_ATTEMPT"])))
+        report = json.loads((self.root / f"rollback-{name}.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        if name in (OPS, RUNNER):
+            self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.1")
+
+    def test_interrupted_core_before_push_reuses_prepared_commit(self):
+        self.interrupt_single(CORE, before=True)
+        expected = self.open_recoveries(1)[CORE]["prepared"]
+        self.complete_single(CORE)
+        self.assertEqual(gitops.latest_services([CORE])[CORE][1], expected)
+
+    def test_interrupted_catalog_after_push_only_verifies(self):
+        self.interrupt_single(CATALOG)
+        self.complete_single(CATALOG)
+
+    def test_interrupted_ai_can_resume_twice_without_new_tag(self):
+        self.interrupt_single(AI)
+        with patch.object(gitops, "service_ready", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertEqual(self.open_recoveries(1), self.open_recoveries(2))
+        os.environ["GITHUB_RUN_ATTEMPT"] = "3"
+        self.complete_single(AI)
+
+    def test_interrupted_preparation_replans_for_recovery_only(self):
+        self.configure([CORE])
+        self.after_push = self.fail_sync
+        with patch.object(gitops, "recovery_baseline", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.deploy()
+        self.assertIsNone(self.open_recoveries(1)[CORE]["prepared"])
+        self.after_push = lambda name: None
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.original_plan = gitops.backend_plan(self.sha)
+        self.assertEqual(gitops.backend_action(self.original_plan), "deploy")
+        self.assertEqual(self.original_plan["build"], [])
+        self.assertEqual(self.original_plan["deploy"], [])
+        self.assertEqual(self.original_plan["rollbackRetry"], [CORE])
+        self.complete_single(CORE)
+
+    def test_parallel_recovery_skips_verified_target_and_resumes_only_open_target(self):
+        self.configure([CORE, CATALOG])
+        self.original_plan = gitops.backend_plan(self.sha)
+        both = Event()
+
+        def fail_both(name):
+            if self.tags.count(name) == 1:
+                if len(self.tags) == 2:
+                    both.set()
+                self.assertTrue(both.wait(45))
+                self.fail_sync(name)
+            elif name == CATALOG:
+                raise KeyboardInterrupt
+
+        self.after_push = fail_both
+        # deploy_services waits for all futures but surfaces the first group's exception.
+        with self.assertRaises(KeyboardInterrupt):
+            self.deploy()
+        self.assertEqual(set(self.open_recoveries(1)), {CATALOG})
+        before = gitops.latest_services([CORE, CATALOG])
+        os.environ.update(GITHUB_RUN_ATTEMPT="2", GITHUB_TRIGGERING_ACTOR="github-actions[bot]")
+        with (patch.object(gitops, "service_ready", wraps=gitops.service_ready) as ready,
+              self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ROLLBACK_VERIFIED")):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertEqual([c.args[0] for c in ready.call_args_list], [CATALOG])
+        self.assertEqual(gitops.latest_services([CORE, CATALOG]), before)
+        self.assertFalse(self.open_recoveries(2))
+
+    def test_interrupted_recovery_refuses_other_plan_or_source_checks(self):
+        self.interrupt_single(AI, before=True)
+        for plan in ({**self.original_plan, "deploy": [CORE]},
+                     {**self.original_plan, "baselines": {AI: self.sha}}):
+            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ROLLBACK_CONFLICT"):
+                gitops.deploy(self.sha, self.output, plan)
+        self.check.side_effect = ValueError("Source superseded; deploy the latest tested main")
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "SOURCE_SUPERSEDED"):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertEqual(self.tags, [AI])
+
+    def test_interrupted_solo_ops_before_push_preserves_pause_owner(self):
+        self.interrupt_single(OPS, before=True)
+        self.complete_single(OPS)
+
+    def test_interrupted_solo_runner_after_push_does_not_restart_hooks(self):
+        self.interrupt_single(RUNNER)
+        self.complete_single(RUNNER)
+
+    def test_open_single_must_not_overwrite_newer_tag_or_redeploy(self):
+        self.interrupt_single(CORE, before=True)
+        git_bytes(self.root, "push", "-q", self.remote, self.sha + ":refs/tags/govbiz-core/v1.124.1")
+        self.assertFalse(self.open_recoveries(1))
+        with patch.object(gitops, "deploy_services") as publish, self.assertRaises(gitops.GitOpsDiagnosticError):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        publish.assert_not_called()
+        self.assertEqual(self.tags, [CORE])
+
+    def test_open_single_requires_fresh_failure_and_ci(self):
+        self.interrupt_single(AI, before=True)
+        self.sync(AI, gitops.latest_services([AI])[AI][1])
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertEqual(self.tags, [AI])
+        self.assertFalse(self.open_recoveries(2))
+
+    def test_recovered_runner_rechecks_ops_peer_on_fresh_worker(self):
+        self.interrupt_single(RUNNER)
+        self.fail_sync(OPS)
+        with self.assertRaises(gitops.GitOpsDiagnosticError) as error:
+            gitops.deploy(self.sha, self.output, self.original_plan)
+        self.assertNotIn("ROLLBACK_VERIFIED", str(error.exception))
+        self.assertEqual(self.tags, [RUNNER, RUNNER])
+        self.assertFalse(self.open_recoveries(2))
 
     def interrupt_joint_rollback(self, stop_after, *, resumed=False):
         self.configure([OPS, RUNNER], runner_config=True)

@@ -3,8 +3,6 @@
 import operator
 from typing import Annotated, Any, TypedDict
 
-from langchain_core.messages import BaseMessage
-
 from app.assistant_agent.models import (
     AssistantAgentAnswer, AssistantAgentRequest, AssistantAgentResponse, AssistantCard, AssistantClassification,
 )
@@ -21,8 +19,6 @@ class ToolResult(TypedDict):
 class AgentState(TypedDict, total=False):
     request: AssistantAgentRequest
     classification: AssistantClassification
-    # 계획 루프의 대화: 도구 호출 AIMessage와 ToolMessage만 쌓인다. 시스템·사용자 메시지는 노드가 매번 붙인다.
-    messages: Annotated[list[BaseMessage], operator.add]
     pending_tool_calls: list[dict[str, Any]]
     tool_results: Annotated[list[ToolResult], operator.add]
     answer_output: AssistantAgentAnswer | None

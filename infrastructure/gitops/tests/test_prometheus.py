@@ -126,6 +126,8 @@ class PrometheusTests(unittest.TestCase):
             rollout = objects["Rollout"]
             self.assertEqual(rollout["metadata"]["namespace"], MSA)
             pod = rollout["spec"]["template"]
+            service, = [c for c in pod["spec"]["containers"] if c["name"] == name + "-service"]
+            self.assertIn({"name": "GOVBIZ_CANARY_METRICS", "value": "true"}, service["env"])
             rules = self.objects["NetworkPolicy"]["spec"]["egress"]
             rule, = [r for r in rules if "podSelector" in r["to"][0]
                      and r["to"][0]["podSelector"]["matchLabels"].items() <= pod["metadata"]["labels"].items()]

@@ -409,6 +409,8 @@ RELEASE_RBAC_BRANCH = "deploy/eks/release-rbac"
 RELEASE_RBAC_PATH = PREFIX + "argocd/release-rbac"
 FOUNDATION_BRANCH = "deploy/eks/foundation"
 FOUNDATION_PATH = PREFIX + "cluster/eks"
+ARCHIVE_BRANCH = "deploy/eks/mysql-backup"
+ARCHIVE_PATH = PREFIX + "reliability"
 ROLLOUTS_PATH = PREFIX + "official-charts/argo-rollouts"
 ROLLOUTS_BRANCH = "deploy/eks/argo-rollouts/2.40.5"
 PROMETHEUS_PATH = PREFIX + "official-charts/prometheus"
@@ -456,6 +458,7 @@ def main():
         publish_eks_source(ROOT, fork.url, args.sha, recheck, GRAFANA_BRANCH, GRAFANA_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, ROLLOUTS_BRANCH, ROLLOUTS_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, PROMETHEUS_BRANCH, PROMETHEUS_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, ARCHIVE_BRANCH, ARCHIVE_PATH)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):
             raise ValueError("Local Argo release is disabled")

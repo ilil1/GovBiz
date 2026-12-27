@@ -22,7 +22,7 @@ def test_search_smoke_exports_miss_hit_and_checks_parent_and_privacy(
     settings, exporter = trace_environment
     records = asyncio.run(smoke.search_trace_examples(settings))
     spans = exporter.get_finished_spans()
-    assert len(spans) == 79  # 근거 4+3, RAG miss/hit/실패 15+11+2, 도우미 13+13+5, 검색 8+5
+    assert len(spans) == 82  # 근거 4+3, RAG miss/hit/실패 15+11+2, 도우미 13+13+8, 검색 8+5
     documents = {}
     for span in spans:
         attrs = span.attributes

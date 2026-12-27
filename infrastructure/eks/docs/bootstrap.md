@@ -1,6 +1,6 @@
 # 빈 EKS에 GovBiz 최초 설치
 
-먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 비공개 입력을 완성한 뒤 Terraform으로 Argo CD와 대시보드를 설치하고, `bootstrap.py --install`로 서비스 등록을 시작합니다. 설치 도구는 Core·AI 등록 전에 Argo Rollouts와 Prometheus를 설치하고 서비스 준비 후 MySQL 백업을 등록합니다.
+먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 비공개 입력을 완성한 뒤 Terraform으로 Argo CD와 대시보드를 설치하고, `bootstrap.py --install`로 서비스 등록을 시작합니다. 설치 도구는 Core·AI 등록 전에 Argo Rollouts와 Prometheus를 설치하고 업무 서비스와 평가 실행기가 준비된 후 MySQL 백업 전용 Application을 등록합니다.
 
 [Argo CD 선언](../../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽습니다. 업무 서비스는 첫 배포 태그를 확인한 뒤 등록합니다.
 
@@ -23,7 +23,7 @@
   kubectl, Terraform 1.14.7, AWS CLI, GitHub CLI와 Git을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/observability/prometheus/31.3.1`, Grafana에는 `deploy/eks/observability/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 `govbiz-gitops` 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 설치 계정에는 `deploy/eks/foundation`, `deploy/eks/release-rbac`, `deploy/eks/mysql-backup` 브랜치 발행 권한이 필요합니다. Argo Rollouts에는 `deploy/eks/argo-rollouts/2.40.5`, Prometheus에는 `deploy/eks/observability/prometheus/31.3.1`, Grafana에는 `deploy/eks/observability/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스·RBAC·백업 브랜치는 클러스터 리소스와 배포 권한, MySQL 접근에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
 - 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
@@ -92,10 +92,12 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 `bootstrap-backend` 작업에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
 
-8. 필수 서비스가 정상화되면 Cluster Autoscaler의 AWS 조건을 확인합니다. 준비가 덜 된 경우 `Cluster Autoscaler deferred`와 원인을 출력합니다. AWS 조회 실패와 리소스 충돌은 오류로 보고합니다.
+8. [MySQL 백업](reliability.md#mysql-정기-백업의-gitops-관리)은 동일 설치의 소유권과 PVC 규격을 확인한 뒤 `govbiz-mysql-backup`을 등록합니다. Argo CD가 CronJob 3개, 백업용 PVC 3개, ServiceAccount 2개와 스크립트 ConfigMap을 동기화합니다. 새 PVC는 첫 예약 작업이 실행돼야 연결될 수 있어 최대 30분 기다립니다. 최초 전체 백업과 후속 로그의 S3 업로드 성공은 별도로 확인합니다.
+
+9. 이후 Cluster Autoscaler의 AWS 조건을 확인합니다. 준비가 덜 된 경우 `Cluster Autoscaler deferred`와 원인을 출력합니다. AWS 조회 실패와 리소스 충돌은 오류로 보고합니다.
    AWS 준비 후 같은 입력 파일과 계정으로 위 `--install` 명령을 다시 실행합니다. 같은 설치의 Secret·PVC와 필수 등록이 모두 있고 앱이 Synced·Healthy이면 업무 배포를 건너뛰고 기반 리소스와 RBAC 동기화를 확인한 뒤 Autoscaler 설치를 재시도합니다.
 
-9. Autoscaler가 보류되더라도 [Grafana](../../gitops/docs/grafana.md)를 별도로 등록합니다. `govbiz-observability`에 관리자 Secret을 설치 단위로 생성하고 Argo CD의 차트 버전·Git 리비전과 Synced·Healthy 상태를 확인합니다. 이 단계에서 실패하면 원인을 해결하고 같은 설치 입력으로 재시도합니다. 웹 전환의 필수 Application 15개와 Canary 판정 조건은 유지합니다.
+10. Autoscaler가 보류되더라도 [Grafana](../../gitops/docs/grafana.md)를 별도로 등록합니다. `govbiz-observability`에 관리자 Secret을 설치 단위로 생성하고 Argo CD의 차트 버전·Git 리비전과 Synced·Healthy 상태를 확인합니다. 이 단계에서 실패하면 원인을 해결하고 같은 설치 입력으로 재시도합니다. 웹 전환의 필수 Application 15개와 Canary 판정 조건은 유지합니다.
 
 ## 단계별 등록과 재시도
 
@@ -112,7 +114,8 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 1 | [gateway](../../gitops/argocd/applications/eks/gateway/) | DB·외부 솔루션과 병렬 등록 후 동일한 10개 상태 확인 |
 | 2 | [업무 서비스 4개](../../gitops/argocd/applications/eks/services/) | 병렬 등록 후 네 서비스 모두 동기화 작업이 Succeeded이고 Synced·Healthy |
 | 3 | [평가 실행기](../../gitops/argocd/applications/eks/services/evaluation-runner/) | 실행기 동기화와 PostSync 성공 및 정상 상태 확인 |
-| 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
+| 4 | [mysql-backup](../../gitops/argocd/applications/eks/mysql-backup/) | 승인 리비전의 Succeeded·Synced·Healthy 및 리소스 소유권 확인 |
+| 5 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
 최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [platform-rollout](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. `release-check`와 웹 빌드, 도메인 전환은 생략합니다.
 
@@ -139,6 +142,8 @@ Gateway와 플랫폼은 서로 독립적으로 등록됩니다. 한쪽만 성공
 
 ## 기존 설치와 볼륨 보존
 
-기존 설치는 원래 사용한 입력 파일로 `--install`을 한 번 다시 실행해 기반 Application을 등록합니다. 설치 ID가 일치하는 기존 리소스를 그대로 사용합니다. 다른 설치의 라벨, 다른 Application의 추적 정보, 삭제 중인 리소스, 다른 StorageClass 또는 용량 축소 요청을 발견하면 발행 전에 중단합니다. 신규 리소스는 해당 설치가 등록한 Application의 추적 정보로 확인합니다.
+기존 설치는 원래 사용한 입력 파일로 `--install`을 한 번 다시 실행해 누락된 Application을 등록합니다. 설치 ID가 일치하는 기존 리소스를 그대로 사용합니다. 다른 설치의 라벨, 다른 Application의 추적 정보, 삭제 중인 리소스, 다른 StorageClass 또는 용량 축소 요청을 발견하면 발행 전에 중단합니다. 신규 리소스는 해당 설치가 등록한 Application의 추적 정보로 확인합니다.
+
+기존에 `bootstrap.py`가 생성한 백업 CronJob과 백업용 PVC는 삭제하지 않습니다. `govbiz-mysql-backup`이 같은 이름의 리소스를 이어서 관리합니다. 기존 백업용 PVC의 용량은 50Gi와 일치해야 합니다. 이전 스크립트 ConfigMap은 실행 중인 작업의 참조를 확인할 때까지 유지합니다. 이후 백업 설정 변경은 플랫폼 배포로 반영합니다.
 
 [기반 리소스](../../gitops/cluster/eks/Kustomization)에 `Prune=false`와 `Delete=false`를 적용합니다. Git에서 제거하거나 Application을 삭제해도 자동으로 지우지 않습니다. StorageClass는 `Retain`으로 유지합니다. 네임스페이스나 PVC를 직접 삭제하는 작업까지 막지는 않으며 데이터 백업은 별도로 필요합니다. Qdrant와 Prefect의 PVC는 계속 공식 차트가 관리합니다.

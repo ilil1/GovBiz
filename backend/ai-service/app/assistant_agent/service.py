@@ -55,7 +55,7 @@ class AssistantAgentService:
             try:
                 async with deadline:
                     async for update in self._graph.astream({
-                        "request": request, "messages": [], "tool_results": [], "answer_attempts": 0,
+                        "request": request, "tool_results": [], "answer_attempts": 0,
                         "model_calls": 0, "input_tokens": 0, "output_tokens": 0,
                     }, config={"callbacks": [usage]}, stream_mode="values"):
                         # 이후 노드가 실패해도 이미 완료된 의도·도구 상태는 남긴다.

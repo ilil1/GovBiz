@@ -1,6 +1,7 @@
 apiVersion: batch/v1
 kind: CronJob
-metadata: {name: mysql-archive, namespace: govbiz-msa}
+metadata:
+  name: mysql-archive
 spec:
   schedule: "*/10 * * * *"
   timeZone: Etc/UTC
@@ -27,11 +28,6 @@ spec:
               printf '%s\n' "$MYSQL_ROOT_PASSWORD" | mysqlsh --mysql -uroot -h "$MYSQL_HOST" --ssl-mode=REQUIRED --passwords-from-stdin --py -f /scripts/mysql.py
             env:
             - {name: HOME, value: /tmp}
-            - {name: MYSQL_HOST, value: mysql}
-            - {name: SCHEMA, value: database}
-            - name: MYSQL_ROOT_PASSWORD
-              valueFrom:
-                secretKeyRef: {name: mysql-runtime, key: MYSQL_ROOT_PASSWORD}
             volumeMounts:
             - {name: archive, mountPath: /archive}
             - {name: scripts, mountPath: /scripts, readOnly: true}
@@ -45,9 +41,13 @@ spec:
             command: [sh, -ec]
             args:
             - |
+              account=$(aws sts get-caller-identity --region ap-southeast-2 --query Account --output text)
+              case "$account" in *[!0-9]*) exit 1 ;; esac
+              test "${#account}" -eq 12
+              bucket="govbiz-eks-mysql-$account-ap-southeast-2"
               for dir in /archive/????-??-??; do
                 test -f "$dir/full/@.done.json"
-                dest="$DEST/${dir##*/}"
+                dest="s3://$bucket/mysql/$SERVICE/${dir##*/}"
                 aws s3 sync "$dir" "$dest" --exclude uploaded --sse AES256 --only-show-errors
                 date -u +%FT%TZ > "$dir/uploaded"
                 aws s3 cp "$dir/uploaded" "$dest/uploaded" --sse AES256 --only-show-errors
@@ -55,7 +55,6 @@ spec:
             env:
             - {name: HOME, value: /tmp}
             - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
-            - {name: DEST, value: bucket}
             volumeMounts:
             - {name: archive, mountPath: /archive}
             securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

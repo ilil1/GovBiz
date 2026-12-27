@@ -7,6 +7,7 @@
 | 경로 | 배포 단위 | 동기화 |
 | --- | --- | --- |
 | [EKS 기반 리소스](applications/eks/foundation/) | 업무용 Namespace 3개, StorageClass 1개, PVC 11개 | [Kustomize](../cluster/eks/) 자동 동기화 |
+| [EKS MySQL 백업](applications/eks/mysql-backup/) | CronJob 3개, 백업용 PVC 3개, ServiceAccount 2개와 스크립트 ConfigMap | [EKS Overlay](../reliability/overlays/eks/) 자동 동기화 |
 | [배포 검증 권한](applications/eks/release-rbac/) | EKS CodeBuild 조회 권한 | 최초 배포 요청 전 자동 |
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무 4개·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무 4개·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
@@ -29,7 +30,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 [EKS](projects/eks/)와 [로컬](projects/local/)에서 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 AppProject를 분리합니다. EKS에만 각 서비스의 PodDisruptionBudget을 관리할 권한을 부여합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
 
-- EKS 전용 프로젝트는 업무 서비스·평가 실행기, Gateway, Langfuse, Argo Rollouts, Prometheus, Grafana, Cluster Autoscaler입니다.
+- EKS 전용 프로젝트는 기반 리소스, 배포 검증 권한, MySQL 백업, 업무 서비스·평가 실행기, Gateway, Langfuse, Argo Rollouts, Prometheus, Grafana, Cluster Autoscaler입니다.
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
@@ -43,7 +44,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 - [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
 - [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
 
-모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. EKS의 업무 서비스·평가 실행기, API Gateway, DB·외부 솔루션 9개, 설치된 Cluster Autoscaler와 로컬 업무 앱은 동기화 실패 시 최대 5회 재시도합니다. 첫 대기 시간은 30초이며 이후 2배씩 최대 5분까지 늘어납니다. 나머지 Application은 자동 재시도하지 않습니다.
+모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. EKS의 업무 서비스·평가 실행기, API Gateway, DB·외부 솔루션 9개, MySQL 백업, Argo Rollouts, Prometheus, Grafana, 설치된 Cluster Autoscaler와 로컬 업무 앱은 동기화 실패 시 최대 5회 재시도합니다. 첫 대기 시간은 30초이며 이후 2배씩 최대 5분까지 늘어납니다. 나머지 Application은 자동 재시도하지 않습니다.
 
 ## 등록 절차
 
@@ -54,12 +55,13 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 | DB·외부 솔루션 | [platform](applications/eks/platform/) | [platform](applications/local/platform/) |
 | API Gateway | [gateway](applications/eks/gateway/) | 별도 등록 없음 |
 | 업무 서비스·평가 실행기 | [services](applications/eks/services/) | [services](applications/local/services/) · 웹 포함 |
+| MySQL 백업 | [mysql-backup](applications/eks/mysql-backup/) | 별도 등록 없음 |
 
 `platform` 아래의 `qdrant`, `prefect`, `langfuse`는 개별 등록용입니다. 로컬 선택 설치 시에는 전체 플랫폼을 등록하지 않습니다.
 
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
-- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `foundation` → `release-rbac` → (`platform`과 `gateway` 병렬) → [services](applications/eks/services/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. DB·외부 솔루션 9개와 Gateway를 함께 조회해 같은 회차에 10개 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 서비스별 하위 디렉터리에서 `kubectl create -k`를 실행합니다. Ops·Catalog·AI·Core는 병렬로 등록합니다. 네 Application이 같은 조회 회차에서 모두 동기화 성공과 정상 상태를 충족해야 평가 실행기를 등록합니다.
+- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `foundation` → `release-rbac` → (`platform`과 `gateway` 병렬) → [services](applications/eks/services/) → [mysql-backup](applications/eks/mysql-backup/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. DB·외부 솔루션 9개와 Gateway를 함께 조회해 같은 회차에 10개 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 서비스별 하위 디렉터리에서 `kubectl create -k`를 실행합니다. Ops·Catalog·AI·Core는 병렬로 등록합니다. 네 Application이 같은 조회 회차에서 모두 동기화 성공과 정상 상태를 충족해야 평가 실행기를 등록합니다.
 - **[EKS 일반 배포](../../eks/docs/argo-cd.md#서비스별-배포)**에서는 변경된 서비스의 기존 Application이 각각 새 태그를 감지해 병렬로 동기화합니다. Ops와 평가 실행기가 모두 바뀌면 Ops 검증 후 실행기 태그를 발행합니다.
 - **[로컬 업무 서비스](../docs/local-auto-sync.md)**는 `local_release.py register --context <로컬 컨텍스트>`로 등록합니다. 현재 Secret·PVC 참조와 서버 사전 검사 결과를 확인하고 `kubectl create -k`를 실행합니다.
 - **[로컬 공식 차트 선택 설치](../docs/platform-argo.md#application-최초-등록)** 시 기존 워크로드와 PVC 충돌 여부를 직접 확인하고 제품별 경로에서 서버 사전 검사 후 등록합니다.

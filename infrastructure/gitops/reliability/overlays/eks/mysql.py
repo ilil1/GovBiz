@@ -1,5 +1,6 @@
 """Executed by MySQL Shell 9.5 on an encrypted staging volume."""
 import datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -44,11 +45,37 @@ def archive():
             shutil.rmtree(old)
 
 
+def save_deleted_ids(deletion):
+    # Isolated restore instance only. Keep the application schemas and GTID set
+    # untouched. The recovery worker can read the IDs without archive credentials.
+    ids = json.loads(Path("/tmp/deleted-ids.json").read_text(encoding="ascii"))
+    if (len(ids) != deletion["rows"] or not ids or any(type(n) is not int or not 0 < n < 2**64 for n in ids)
+            or ids != sorted(set(ids))):
+        raise RuntimeError("Invalid deleted notice IDs")
+    session.run_sql("SET SESSION sql_log_bin=OFF")
+    try:
+        session.run_sql("CREATE DATABASE govbiz_recovery")
+        session.run_sql("CREATE TABLE govbiz_recovery.deleted_programs (id BIGINT UNSIGNED PRIMARY KEY)")
+        for offset in range(0, len(ids), 1000):
+            session.run_sql("INSERT INTO govbiz_recovery.deleted_programs (id) "
+                            "SELECT id FROM JSON_TABLE(?, '$[*]' COLUMNS (id BIGINT UNSIGNED PATH '$')) AS batch",
+                            [json.dumps(ids[offset:offset + 1000])])
+    finally:
+        session.run_sql("SET SESSION sql_log_bin=ON")
+
+
 def restore():
     stop = os.environ["STOP_AFTER"]
     folder = root / datetime.date.fromisoformat(os.environ["ARCHIVE_DATE"]).isoformat()
     if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[1-9][0-9]*", stop):
         raise RuntimeError("Expected an exact GTID")
+    uuid, number = stop.split(":")
+    following = f"{uuid}:{int(number) + 1}"
+    selected = "SELECTED_DELETION" in os.environ
+    if selected:
+        deletion = json.loads(os.environ["SELECTED_DELETION"])
+        if schema == "govbiz_ops" or deletion["previous"] != stop or deletion["gtid"] != following:
+            raise RuntimeError("Deletion and recovery boundary differ")
     if query("SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN "
              "('mysql','information_schema','performance_schema','sys')"):
         raise RuntimeError("Restore requires an empty instance")
@@ -58,14 +85,17 @@ def restore():
                        "updateGtidSet": "append", "progressFile": "/tmp/load-progress.json"})
     finally:
         session.run_sql("SET GLOBAL local_infile=OFF")
-    uuid, number = stop.split(":")
-    if query(f"SELECT GTID_SUBSET('{stop}',@@gtid_executed)"):
+    # The first archived transaction may be the deletion itself. In that case the
+    # preceding commit is already in the full dump and no later transaction is safe.
+    if not selected and query(f"SELECT GTID_SUBSET('{stop}',@@gtid_executed)"):
         raise RuntimeError("Choose an earlier backup")
-    util.load_binlogs(str(folder / "logs"), {"stopAfter": stop})
+    util.load_binlogs(str(folder / "logs"), {"stopBefore": following} if selected else {"stopAfter": stop})
     if (not query(f"SELECT GTID_SUBSET('{stop}',@@gtid_executed)")
-            or query(f"SELECT GTID_SUBSET('{uuid}:{int(number)+1}',@@gtid_executed)")
+            or query(f"SELECT GTID_SUBSET('{following}',@@gtid_executed)")
             or not query(f"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='{schema}'")):
         raise RuntimeError("Restore boundary not verified")
+    if selected and "keys_sha256" in deletion:
+        save_deleted_ids(deletion)
     print("Verified", schema, stop)
 
 
