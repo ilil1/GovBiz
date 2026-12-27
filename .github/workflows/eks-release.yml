@@ -460,6 +460,7 @@ jobs:
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
+      verified_deployment_id: ${{ steps.candidate.outcome == 'success' && steps.stage.outputs.deployment_id || '' }}
       baseline: web-baseline-${{ github.run_id }}-${{ github.run_attempt }}
     needs: [gate, release-plan, release-check]
     if: >-
@@ -489,17 +490,6 @@ jobs:
         run: |
           test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID" && test -n "$VERCEL_TOKEN"
           python3 -B infrastructure/eks/scripts/release.py web-source --sha "$SOURCE_SHA" --output "$RUNNER_TEMP/vercel-source"
-      - id: stage
-        name: Build the production web without switching its domains
-        env: *vercel-env
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/vercel-source"
-          npm exec --yes --package=vercel@63.1.2 -- vercel deploy --prod --skip-domain --yes --token "$VERCEL_TOKEN" \
-            --meta "githubCommitSha=$SOURCE_SHA" --meta githubCommitRef=main > "$RUNNER_TEMP/vercel-url.txt"
-          url="$(cat "$RUNNER_TEMP/vercel-url.txt")"
-          [[ "$url" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]]
-          echo "deployment_url=$url" >> "$GITHUB_OUTPUT"
       - &web-browser
         name: Install the locked Playwright browser
         run: |
@@ -507,6 +497,32 @@ jobs:
           pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
       - name: Capture the current public site before promotion
         run: node infrastructure/eks/scripts/web_browser.mjs before "$RUNNER_TEMP/web-browser"
+      - id: stage
+        name: Build and identify the production deployment without switching domains
+        env: *vercel-env
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/vercel-source"
+            npm exec --yes --package=vercel@63.1.2 -- vercel deploy --prod --skip-domain --yes --token "$VERCEL_TOKEN" \
+              --meta "githubCommitSha=$SOURCE_SHA" --meta githubCommitRef=main > "$RUNNER_TEMP/vercel-url.txt"
+          )
+          python3 -B infrastructure/eks/scripts/release.py web-candidate --sha "$SOURCE_SHA" \
+            --deployment-url-file "$RUNNER_TEMP/vercel-url.txt"
+      - id: candidate
+        name: Require Playwright checks on the staged Vercel deployment
+        env:
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.deployment_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: node infrastructure/eks/scripts/web_browser.mjs candidate "$RUNNER_TEMP/web-browser"
+      - name: Keep staged screenshots and report even if the candidate fails
+        if: ${{ !cancelled() && (steps.candidate.outcome == 'success' || steps.candidate.outcome == 'failure') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/web-browser/candidate
+          if-no-files-found: error
+          retention-days: 7
       - name: Pass the baseline to this release only
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -517,7 +533,7 @@ jobs:
 
   final-health-check:
     needs: [gate, web-build]
-    if: needs.web-build.result == 'success' && needs.web-build.outputs.deployment_url != ''
+    if: needs.web-build.result == 'success' && needs.web-build.outputs.deployment_url != '' && needs.web-build.outputs.verified_deployment_id != ''
     runs-on: *codebuild
     timeout-minutes: 10
     environment: eks-production
@@ -571,6 +587,7 @@ jobs:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           DEPLOYMENT_URL: ${{ needs.web-build.outputs.deployment_url }}
+          VERIFIED_DEPLOYMENT_ID: ${{ needs.web-build.outputs.verified_deployment_id }}
           FINAL_HEALTH_ATTEMPT: ${{ needs.final-health-check.outputs.attempt }}
           FINAL_HEALTH_TIMESTAMP: ${{ needs.final-health-check.outputs.checked_at }}
         run: |

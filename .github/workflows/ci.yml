@@ -83,7 +83,7 @@ jobs:
           VITE_CORE_API_BASE_URL: /
         run: pnpm --filter govbiz-web build
 
-      - name: Exercise release screen checks against the built web with anonymous fixtures
+      - name: Check staged deployment rejection and production screen comparison on isolated origins
         run: |
           pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
           node --test infrastructure/gitops/tests/test_web_browser.mjs

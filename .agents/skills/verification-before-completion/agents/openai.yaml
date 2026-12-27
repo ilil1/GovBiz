@@ -1,0 +1,6 @@
+interface:
+  display_name: "Superpowers · 완료 검증"
+  short_description: "GovBiz 개발 작업의 완료 보고나 커밋 전 변경 범위와 검증 근거를 점검할 때 사용한다."
+  default_prompt: "$verification-before-completion 변경된 파일을 기준으로 확인된 결과와 CI에서 확인해야 할 범위를 나눠 줘."
+policy:
+  allow_implicit_invocation: true
