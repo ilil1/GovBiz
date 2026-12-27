@@ -291,9 +291,11 @@ class EksReliability(unittest.TestCase):
                 self.assertEqual(controller.args[:5], ("-n", "govbiz-gitops", "rollout", "status", "deployment/argo-rollouts"))
 
     def test_unmanaged_rollouts_resources_block_publication(self):
-        for conflict in ("deployment/argo-rollouts", "clusterrole/argo-rollouts", "crd/rollouts.argoproj.io"):
+        for conflict in ("deployment/argo-rollouts", "clusterrole/argo-rollouts", "crd/rollouts.argoproj.io",
+                         "role/argo-rollouts-notifications", "rolebinding/argo-rollouts-notifications"):
             with (self.subTest(conflict=conflict), patch.object(bootstrap, "registration_state", return_value=None),
-                  patch.object(bootstrap, "kube", side_effect=lambda *args: conflict if conflict in args else ""),
+                  patch.object(bootstrap, "kube", side_effect=lambda *args, **kwargs: conflict if conflict in args else ""),
+                  patch.object(bootstrap, "check_source"), patch.object(bootstrap, "wait_for"),
                   patch.object(bootstrap, "publish_eks_source") as publish,
                   patch.object(bootstrap, "create_registrations") as register,
                   self.assertRaisesRegex(ValueError, "Unmanaged Argo Rollouts")):

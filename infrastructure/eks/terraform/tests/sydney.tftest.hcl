@@ -52,6 +52,15 @@ run "initial_install" {
   command = plan
   assert {
     condition = (
+      toset(keys(aws_vpc_security_group_egress_rule.deploy)) == toset(["443"]) &&
+      alltrue([for rule in aws_vpc_security_group_egress_rule.deploy :
+        rule.ip_protocol == "tcp" && rule.from_port == 443 && rule.to_port == 443 && rule.cidr_ipv4 == "0.0.0.0/0"
+      ])
+    )
+    error_message = "CodeBuild must keep only the existing TCP 443 egress rule for all IPv4 destinations."
+  }
+  assert {
+    condition = (
       aws_vpc.govbiz.cidr_block == "10.80.0.0/16" && aws_nat_gateway.shared.connectivity_type == "public" &&
       toset(keys(aws_subnet.private)) == toset(["ap-southeast-2a", "ap-southeast-2c"]) &&
       alltrue([for subnet in aws_subnet.private : !subnet.map_public_ip_on_launch && subnet.tags["kubernetes.io/role/internal-elb"] == "1"]) &&

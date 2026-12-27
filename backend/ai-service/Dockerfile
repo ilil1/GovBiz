@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 
 FROM node:24-bookworm-slim AS kordoc-builder
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+# The slim Node image has no CA bundle to authenticate the first APT request.
+COPY --from=python:3.12-slim-bookworm /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 RUN git clone https://github.com/chrisryugj/kordoc.git /opt/kordoc && cd /opt/kordoc && git checkout f715573df1712d415604ac949603a00e387cd3d7
 WORKDIR /opt/kordoc
 COPY backend/ai-service/document-tools/npm-network-retry.sh /usr/local/bin/npm-network-retry.sh
@@ -37,7 +40,8 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /workspace/backend/ai-service
 
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY backend/ai-service/document-tools /opt/document-tools
 ADD --checksum=sha256:f852e1bac18c8f435b82270fc8ff8e2ca4a2cd8869c411fa8f473f16e69585ef https://huggingface.co/jbarrow/FFDetr/resolve/56f4e4235e28dcb2953513dc020bb191a2f54cfe/FFDetr.pth /opt/document-tools/ffdetr/FFDetr.pth
 RUN chmod 644 /opt/document-tools/ffdetr/FFDetr.pth
@@ -69,7 +73,8 @@ ENV DOCUMENT_HWPX_COMMAND=/opt/document-tools/hwpx/bin/python \
     DOCUMENT_KORDOC_ARGS='["/opt/kordoc/dist/mcp.js"]'
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /opt/document-tools /opt/document-tools
 COPY --from=kordoc-builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=kordoc-builder /opt/kordoc /opt/kordoc

@@ -18,5 +18,6 @@ spec:
     - {group: apps, kind: Deployment}
     - {group: "", kind: ServiceAccount}
     - {group: "", kind: ConfigMap}
-    - {group: "", kind: Secret}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}
     - {group: "", kind: Service}

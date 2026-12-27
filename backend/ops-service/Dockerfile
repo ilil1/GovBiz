@@ -4,7 +4,8 @@ FROM python:3.12-slim-bookworm AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /workspace/backend/ops-service
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
     build-essential default-libmysqlclient-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY backend/ops-service/pyproject.toml backend/ops-service/uv.lock ./
@@ -18,7 +19,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     LLMOPS_EVIDENCE_DIR=/evaluation-data
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libmariadb3 \
+RUN sed -i 's|http://deb.debian.org/|https://deb.debian.org/|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends libmariadb3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 govbiz \
     && useradd --uid 10001 --gid govbiz --no-create-home --shell /usr/sbin/nologin govbiz \

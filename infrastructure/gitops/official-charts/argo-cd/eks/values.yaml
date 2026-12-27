@@ -7,6 +7,63 @@ global:
         - key: govbiz.io/workload-pool
           operator: In
           values: [observability]
+controller:
+  clusterRoleRules:
+    rules:
+      # Application workloads, jobs and platform services.
+      - apiGroups: [""]
+        resources: [configmaps, services, serviceaccounts]
+        verbs: &sync [get, list, watch, create, patch, update, delete]
+      - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: *sync}
+      - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: *sync}
+      - {apiGroups: [networking.k8s.io], resources: [networkpolicies, ingresses], verbs: *sync}
+      - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: *sync}
+      - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: *sync}
+      - {apiGroups: [argoproj.io], resources: [rollouts, analysistemplates], verbs: *sync}
+      # Foundation and platform registration. Creation cannot be limited by resourceNames;
+      # subsequent changes are restricted to the named infrastructure objects.
+      - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, create, patch, update]}
+      - {apiGroups: [""], resources: [namespaces], verbs: &register [get, list, watch, create]}
+      - apiGroups: [""]
+        resources: [namespaces]
+        resourceNames: [govbiz-msa, govbiz-observability, govbiz-evaluation]
+        verbs: &change [update, patch]
+      - {apiGroups: [storage.k8s.io], resources: [storageclasses], verbs: *register}
+      - {apiGroups: [storage.k8s.io], resources: [storageclasses], resourceNames: [govbiz-ebs-gp3], verbs: *change}
+      - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: *register}
+      - apiGroups: [apiextensions.k8s.io]
+        resources: [customresourcedefinitions]
+        resourceNames: [rollouts.argoproj.io, experiments.argoproj.io, analysisruns.argoproj.io,
+                        analysistemplates.argoproj.io, clusteranalysistemplates.argoproj.io]
+        verbs: *change
+      - apiGroups: [rbac.authorization.k8s.io]
+        resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+        verbs: *register
+      - apiGroups: [rbac.authorization.k8s.io]
+        resources: [roles, rolebindings]
+        resourceNames: [govbiz-eks-release, core-prometheus, argo-rollouts-notifications, cluster-autoscaler]
+        verbs: *change
+      - apiGroups: [rbac.authorization.k8s.io]
+        resources: [clusterroles, clusterrolebindings]
+        resourceNames: [argo-rollouts, cluster-autoscaler]
+        verbs: *change
+      # Kubernetes requires the controller to hold the permissions it delegates to
+      # Rollouts and Cluster Autoscaler. No bind, escalate or impersonate grants.
+      - {apiGroups: [argoproj.io], resources: [rollouts/status, rollouts/finalizers], verbs: [get, list, watch, update, patch]}
+      - {apiGroups: [argoproj.io], resources: [analysisruns, analysisruns/finalizers, experiments, experiments/finalizers], verbs: *sync}
+      - {apiGroups: [argoproj.io], resources: [clusteranalysistemplates], verbs: &read [get, list, watch]}
+      - {apiGroups: [apps], resources: [replicasets], verbs: *sync}
+      - {apiGroups: [apps], resources: [daemonsets], verbs: *read}
+      - {apiGroups: [""], resources: [podtemplates, replicationcontrollers, persistentvolumes], verbs: *read}
+      - {apiGroups: [""], resources: [pods, nodes], verbs: [get, list, watch, update]}
+      - {apiGroups: [""], resources: [pods/status], verbs: [update]}
+      - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+      - {apiGroups: [""], resources: [events], verbs: [create, update, patch]}
+      - {apiGroups: [""], resources: [endpoints], verbs: [get, list, watch, create, patch]}
+      - {apiGroups: [""], resources: [endpoints], resourceNames: [cluster-autoscaler], verbs: [update]}
+      - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update]}
+      - {apiGroups: [resource.k8s.io], resources: [deviceclasses, resourceslices, resourceclaims], verbs: *read}
+      - {apiGroups: [storage.k8s.io], resources: [csinodes, csidrivers, csistoragecapacities, volumeattachments], verbs: *read}
 server:
   image:
     imagePullPolicy: Always

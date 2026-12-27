@@ -575,6 +575,7 @@ def install_rollouts(installation, sha):
         for scope, resources in (
             (("-n", "govbiz-gitops"), ("deployment/argo-rollouts", "serviceaccount/argo-rollouts",
                                       "service/argo-rollouts-metrics", "configmap/argo-rollouts-config",
+                                      "role/argo-rollouts-notifications", "rolebinding/argo-rollouts-notifications",
                                       "secret/argo-rollouts-notification-secret")),
             ((), (*ROLLOUTS_CRDS, "clusterrolebinding/argo-rollouts", "clusterrole/argo-rollouts",
                   *("clusterrole/argo-rollouts-aggregate-to-" + role for role in ("admin", "edit", "view")))),

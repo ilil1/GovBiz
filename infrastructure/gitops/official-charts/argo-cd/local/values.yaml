@@ -1,4 +1,15 @@
 # Dedicated single-node kind. No cloud gateway, host port or public ingress.
+controller:
+  clusterRoleRules:
+    rules:
+      - apiGroups: [""]
+        resources: [configmaps, persistentvolumeclaims, services, serviceaccounts]
+        verbs: &sync [get, list, watch, create, patch, update, delete]
+      - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: *sync}
+      - {apiGroups: [batch], resources: [jobs], verbs: *sync}
+      - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: *sync}
+      - {apiGroups: [""], resources: [namespaces, pods, endpoints], verbs: [get, list, watch]}
+      - {apiGroups: [apps], resources: [replicasets], verbs: [get, list, watch]}
 server:
   extraArgs: ["--insecure=false", "--disable-auth=false"]
 redisSecretInit:
