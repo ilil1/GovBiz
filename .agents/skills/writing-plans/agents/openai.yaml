@@ -1,0 +1,6 @@
+interface:
+  display_name: "Superpowers · 구현 계획"
+  short_description: "GovBiz에서 요구사항이 확정된 여러 단계의 변경을 파일·계약·검증 단위로 계획할 때 사용한다."
+  default_prompt: "$writing-plans 이 변경을 서비스별 작업과 검증 단계로 나눠 줘."
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,6 @@
+interface:
+  display_name: "gstack · 설계 검토"
+  short_description: "GovBiz 아키텍처, 데이터 흐름, 장애 처리, 테스트 계획을 설계 단계에서 검토해 달라는 요청에 사용한다."
+  default_prompt: "$plan-eng-review 이 설계를 실제 서비스 경계, 데이터 흐름, 실패 처리와 테스트 관점에서 검토해 줘."
+policy:
+  allow_implicit_invocation: true

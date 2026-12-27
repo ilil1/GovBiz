@@ -1,0 +1,6 @@
+interface:
+  display_name: "gstack · 코드 리뷰"
+  short_description: "GovBiz 코드 리뷰, diff·커밋·PR의 회귀 오류와 테스트 누락을 검토해 달라는 요청에 사용한다."
+  default_prompt: "$review 이 변경에서 실제로 재현 가능한 버그와 회귀 위험을 파일과 줄 근거로 검토해 줘."
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Superpowers · 요구사항 정리"
+  short_description: "GovBiz 신규 기능의 요구사항이나 설계 방향을 함께 정할 때 사용한다. 명확한 소규모 수정과 단순 질문은 제외한다."
+  default_prompt: "$brainstorming 새 기능의 기존 구현과 요구사항을 확인하고 핵심 대안을 비교해 줘."
+policy:
+  allow_implicit_invocation: true

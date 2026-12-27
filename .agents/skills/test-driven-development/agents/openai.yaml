@@ -1,0 +1,6 @@
+interface:
+  display_name: "Superpowers · 테스트 주도 개발"
+  short_description: "GovBiz의 기능·버그 수정에 실패 재현 테스트를 먼저 추가하고 최소 구현과 회귀 검증을 진행할 때 사용한다."
+  default_prompt: "$test-driven-development 실패하는 테스트부터 작성하고 변경 범위에 맞게 구현과 검증을 진행해 줘."
+policy:
+  allow_implicit_invocation: true
