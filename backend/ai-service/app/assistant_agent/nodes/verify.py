@@ -1,3 +1,4 @@
+import re
 from typing import Any
 from urllib.parse import urlencode
 
@@ -12,6 +13,19 @@ from app.assistant_agent.state import AgentState, ToolResult
 
 
 MAX_ANSWER_ATTEMPTS = 2
+
+# 모집글 검색은 참여 자격 심사가 아니다. 개별 조건 설명(예: 최소 업력 제한 없음)은 허용한다.
+_PARTNER_OVERCLAIM = re.compile(
+    r"""
+    확인(?:이|은|을?(?:할|하실))? (?:불필요|필요[가는]?없|필요하지않)
+    | 확인하지않아도(?:됩|돼)
+    | 확인없이(?:바로)?(?:지원|참여|신청)
+    | (?:확인(?:할|하실|해야할)|부족한|미충족) (?:추가|별도|부족한)?
+      (?:자격)?(?:조건|요건|사항|점|부분)[이은는도]?없
+    | (?:모든(?:자격)?(?:요건|조건)|자격(?:요건|조건)?) [을이은]?(?:모두|전부)?충족(?:합|했|됩|됐|해요)
+    """,
+    re.VERBOSE,
+)
 
 TOOL_FAILURE_ANSWER = "지금은 자료를 확인하지 못했어요. 잠시 뒤 다시 물어봐 주시거나 아래 버튼으로 직접 확인해 주세요."
 NO_COMPANY_ANSWER = (
@@ -47,10 +61,18 @@ def card_catalog(results: list[ToolResult]) -> dict[tuple[str, str], dict[str, A
 
 
 def verify(state: AgentState) -> dict:
-    """카드 id가 전부 도구 결과 안에 있어야 통과한다. 하나라도 없으면 답 전체를 다시 만들거나 강등한다."""
+    """파트너 추천의 자격 단정과 도구 조회 결과에 없는 카드 ID를 검사한다."""
     output = state.get("answer_output")
     if output is None:
         return {"verified": False, "verified_cards": []}
+    classification = state["classification"]
+    if classification.intent == "PARTNER_MATCH" or "PARTNER_MATCH" in classification.tasks:
+        texts = [output.answer, *(card.reason for card in output.cards if card.kind == "RECRUITMENT")]
+        if any(_PARTNER_OVERCLAIM.search("".join(text.split())) for text in texts):
+            # 카드 ID 오류와 달리, 재생성 후에도 이 문장을 카드 없이 그대로 보낼 수 없다.
+            if state["answer_attempts"] >= MAX_ANSWER_ATTEMPTS:
+                raise AssistantAgentError("unverified partner eligibility claim")
+            return {"verified": False, "verified_cards": []}
     catalog = card_catalog(state.get("tool_results", []))
     cards: list[AssistantCard] = []
     try:

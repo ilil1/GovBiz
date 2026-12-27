@@ -27,7 +27,7 @@ _started = datetime.now(UTC)
 _counts: Counter[str] = Counter()
 _lock = Lock()
 Stage = Literal["input", "document", "tool_call", "tool", "output"]
-# 복합 질문은 같은 검사 단계도 작업별로 나눈다. 병렬로 실행한 도구에도 작업을 유지한다.
+# 복합 질문에서만 각 도구의 호출·결과 검사를 작업별로 나눈다.
 tool_task: ContextVar[str | None] = ContextVar("security_tool_task", default=None)
 CheckKey = tuple[Stage, str | None]
 _checks: ContextVar[dict[CheckKey, Counter[str]] | None] = ContextVar("ai_security_checks", default=None)

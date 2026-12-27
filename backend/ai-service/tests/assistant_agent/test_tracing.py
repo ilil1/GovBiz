@@ -26,8 +26,7 @@ from tests.assistant_agent.fakes import (
     tool_call_message,
 )
 from tests.assistant_agent.test_graph import (
-    PROFILE_CALL,
-    READY,
+    SEARCH_CALL,
     Harness,
     partner_answer,
 )
@@ -105,7 +104,7 @@ async def test_tool_flow_and_validation_retry_keep_parent_links_and_usage(
     harness = Harness(
         tracing=tracing,
         classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
-        agent=[tool_call_message(PROFILE_CALL), READY, partner_answer("999"), partner_answer()],
+        agent=[tool_call_message(SEARCH_CALL), partner_answer("999"), partner_answer()],
     )
     try:
         await harness.run(request_data)
@@ -114,23 +113,24 @@ async def test_tool_flow_and_validation_retry_keep_parent_links_and_usage(
         await tracing.close()
     spans = exporter.get_finished_spans()
     (root,) = named(spans, "assistant.agent")
-    assert attribute(root, "model_calls") == 5
-    assert attribute(root, "usage_input_tokens") == 750
+    assert attribute(root, "model_calls") == 4
+    assert attribute(root, "usage_input_tokens") == 700
     assert attribute(root, "usage_complete") is True
     assert attribute(root, "usage_unknown_calls") == 0
-    (tool,) = named(spans, "assistant.tool")
-    (tools,) = named(spans, "assistant.tools")
-    assert tool.parent.span_id == tools.context.span_id
-    assert attribute(tool, "tool") == "get_my_company_profile"
+    calls = named(spans, "assistant.tool")
+    steps = named(spans, "assistant.tools")
+    assert [attribute(span, "tool") for span in calls] == ["get_my_company_profile", "search_partner_recruitments"]
+    assert [span.parent.span_id for span in calls] == [span.context.span_id for span in steps]
+    assert [attribute(span, "tool_calls") for span in steps] == [1, 1]
     for span in spans:
         assert span.context.trace_id == root.context.trace_id
         if span.name not in {"assistant.agent", "assistant.tool", "assistant.model"}:
             assert span.parent.span_id == root.context.span_id
     generations = model_calls(spans)
-    assert len(generations) == 5
+    assert len(generations) == 4
     by_id = {span.context.span_id: span for span in spans}
     assert Counter(by_id[span.parent.span_id].name for span in generations) == {
-        "assistant.classify": 1, "assistant.plan": 2, "assistant.answer": 2,
+        "assistant.classify": 1, "assistant.plan": 1, "assistant.answer": 2,
     }
     expected = {
         "assistant.classify": CLASSIFY_INSTRUCTIONS,
@@ -140,7 +140,7 @@ async def test_tool_flow_and_validation_retry_keep_parent_links_and_usage(
     for generation in generations:
         prompt = expected[by_id[generation.parent.span_id].name]
         assert attribute(generation, "prompt_sha256") == sha256(prompt.encode()).hexdigest()
-    assert sum(json.loads(span.attributes["langfuse.observation.usage_details"])["input"] for span in generations) == 750
+    assert sum(json.loads(span.attributes["langfuse.observation.usage_details"])["input"] for span in generations) == 700
     verifications = named(spans, "assistant.verify")
     assert [attribute(span, "validation_passed") for span in verifications] == [False, True]
     assert verifications[0].attributes["langfuse.observation.level"] == "WARNING"
@@ -206,7 +206,7 @@ async def test_handled_failures_remain_visible_without_changing_response(
             tracing=tracing,
             fake=fake,
             classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
-            agent=[tool_call_message(PROFILE_CALL), partner_answer()],
+            agent=[partner_answer()],
         )
     else:
         request_data.update(savedProgramDocuments=documents(), resumeIntent="SAVED_PROGRAMS_QUESTION")

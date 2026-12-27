@@ -90,6 +90,27 @@ def test_tool_permitted_in_another_task_is_blocked_before_dispatch(request_data,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("field", ["text", "reason"])
+async def test_multi_partner_claim_is_rewritten_without_losing_saved_programs(request_data, empty_classification, field):
+    first = answer(SAVED, PARTNER)
+    first["cards"] = [{"kind": "RECRUITMENT", "id": "21", "reason": "라벨링 분야 모집입니다."}]
+    target = first["answers"][1] if field == "text" else first["cards"][0]
+    target[field] = "별도의 자격 확인은 필요 없어요."
+    corrected = answer(SAVED, PARTNER)
+    corrected["answers"][1]["text"] = "라벨링 역량이 맞습니다. 상세 참여 조건은 모집글에서 확인해 주세요."
+    h = Harness(
+        classify=[multi(empty_classification, SAVED, PARTNER)],
+        agent=[tool_call_message(SEARCH_CALL), first, corrected],
+    )
+    response = await h.run(request_data)
+    assert "관심 공고가 두 건" in response.answer
+    assert corrected["answers"][1]["text"] in response.answer
+    assert not response.cards
+    assert len(h.fake.requests) == 3
+    h.assert_complete()
+
+
+@pytest.mark.anyio
 async def test_share_profile_and_retry_missing_answer_without_repeating_reads(request_data, empty_classification):
     tasks = [PARTNER, PROFILE, SAVED]
     h = Harness(classify=[multi(empty_classification, *tasks)],
