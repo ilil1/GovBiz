@@ -300,6 +300,9 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertNotIn("continue-on-error", matches[0])
                 self.assertNotIn("if", matches[0])
         codeql = steps("ci.yml", "codeql")
+        for step in codeql:
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("if", step)
         init = next(i for i, s in enumerate(codeql) if "codeql-action/init@" in s.get("uses", ""))
         analyze = next(i for i, s in enumerate(codeql) if "codeql-action/analyze@" in s.get("uses", ""))
         self.assertEqual(set(codeql[init]["with"]["languages"].split(",")),

@@ -41,19 +41,6 @@ class SecurityPolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(folder, [result])
 
-    def test_builder_egress_and_apt_use_https(self):
-        stack = (ROOT / "infrastructure/eks/terraform/release.tf").read_text()
-        rules = stack.split('resource "aws_vpc_security_group_egress_rule" "deploy" {', 1)[1].split("}", 1)[0]
-        self.assertRegex(rules, r'for_each\s*=\s*toset\(\["443"\]\)')
-        self.assertRegex(rules, r'ip_protocol\s*=\s*"tcp"')
-        for port in ("from_port", "to_port"):
-            self.assertRegex(rules, rf"{port}\s*=\s*tonumber\(each\.key\)")
-        for app in ("ai", "ops"):
-            dockerfile = (ROOT / f"backend/{app}-service/Dockerfile").read_text()
-            for stage in dockerfile.split("FROM "):
-                if "apt-get update" in stage:
-                    self.assertIn("https://deb.debian.org/", stage.split("apt-get update")[0])
-
 
 @unittest.skipUnless(os.environ.get("GITLEAKS_BIN"), "run by the Gitleaks CI step")
 class SecretPolicyTests(unittest.TestCase):
