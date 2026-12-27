@@ -83,6 +83,8 @@ PR의 영향 범위는 해당 workflow의 마지막 성공한 조상 실행부�
 
 위 조건은 PR 변경 범위 기준이다. 전체 검증과 병합 후 결과 재사용은 기존 규칙을 따른다. 두 Linux 도구의 버전과 SHA-256은 [검사 스크립트](../infrastructure/security/check.sh)에 함께 고정한다. 새 작업을 GitHub의 개별 필수 검사로 등록하려면 아래 ruleset의 적용 상태도 확인한다.
 
+[보안 검사 판정과 실행 방법](../infrastructure/security/README.md)에 Gitleaks 예외 범위와 Helm 렌더링, Trivy 잔여 경고를 정리했다. Helm은 배포 대상별로 검사하며 렌더링 또는 검사 결과가 누락되면 실패한다.
+
 ### AI 정책을 로컬에서 재현하기
 
 Python 3.12, uv, Node.js 24 환경에서 프로젝트 루트 기준으로 실행한다. 최초 도구 설치와 KoMask 모델 준비에는 네트워크가 필요하다.

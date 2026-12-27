@@ -75,11 +75,7 @@ Resources:
       GroupDescription: CodeBuild outbound access through existing private-subnet NAT
       VpcId: !Ref VpcId
       SecurityGroupEgress:
-        # Existing Debian-based Dockerfiles fetch signed packages over HTTP.
-        - IpProtocol: tcp
-          FromPort: 80
-          ToPort: 80
-          CidrIp: 0.0.0.0/0
+        # GitHub, package repositories and container registries use HTTPS.
         - IpProtocol: tcp
           FromPort: 443
           ToPort: 443

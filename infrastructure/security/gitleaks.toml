@@ -1,0 +1,34 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+# Only named fields with SHA-256 digests, never all long strings in these files.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)(backend/ops-service/apps/evaluations/seed/|evaluation/(answer-history|support-program-search|cheezone)/).+\.json$''',
+         '''(^|/)(backend/ai-service/app/komask_assets|evaluation/cheezone/compare_nemoguard)\.py$''']
+regexTarget = "match"
+regexes = ['''^(apiCaptureSha256|apiContractSha256|apiUsageSha256|poolKeySha256|previousPoolKeySha256|tokenizer_sha256|tokenizer\.json|api-usage\.jsonl|TOKENIZER_SHA256)(":\s*|\s*=\s*)"[a-f0-9]{64}"?$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)backend/core-service/src/test/.*\.kt$''']
+regexes = ['''^(test-jwt-secret-0123456789abcdef0123456789|0123456789abcdef0123456789abcde[f]?|private-test-secret-with-32-characters)$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)backend/core-service/src/test/.*\.kt$''', '''(^|/)frontend/web/.*\.test\.tsx?$''',
+         '''(^|/)docs/(application-preparation|duplicate-support-review)-design\.md$''', '''(^|/)infrastructure/scripts/verify-compose\.sh$''']
+regexes = ['''^(0a504895-77bd-4d34-bc61-3e6d12389042|ce5a0b64-5496-47e4-8bab-05392e7661c9|4595df20-ea11-4b17-a37e-c82e1b5c9142|gpt-5\.6-sol-2026-07-30)$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)infrastructure/(scripts/test_application_seed_mysql\.py|seed/application-preparations\.sql)$''']
+regexes = ['''^innovation-voucher-marketing-v1$''']
+
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''(^|/)infrastructure/scripts/(test_verify_compose\.py|verify-catalog-separation\.py|verify-compose\.sh)$''']
+regexes = ['''(?i)^compose(%2b|[+])verification(%2f|/)key(%3d|=)?$''']
