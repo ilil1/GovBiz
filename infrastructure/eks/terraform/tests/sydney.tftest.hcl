@@ -79,7 +79,7 @@ run "initial_install" {
       alltrue([for pool, group in aws_eks_node_group.pool :
         group.labels["govbiz.io/workload-pool"] == pool && group.labels["govbiz.io/http-pool"] == "shared" &&
         one(group.instance_types) == "m7i-flex.large" && group.ami_type == "AL2023_x86_64_STANDARD" &&
-        group.scaling_config[0].min_size == 1 && group.scaling_config[0].max_size == 1 &&
+        group.scaling_config[0].min_size == 1 &&
         group.scaling_config[0].desired_size == 1 && one(group.subnet_ids) == "subnet-aaaaaaaaaaaaaaaaa"
       ]) && aws_launch_template.nodes.metadata_options[0].http_tokens == "required" &&
       aws_launch_template.nodes.metadata_options[0].http_put_response_hop_limit == 1 &&
@@ -90,10 +90,19 @@ run "initial_install" {
       toset(keys(aws_eks_addon.services)) == toset(["coredns", "aws-ebs-csi-driver"]) &&
       one(aws_eks_addon.network["vpc-cni"].pod_identity_association).service_account == "aws-node" &&
       one(aws_eks_addon.services["aws-ebs-csi-driver"].pod_identity_association).service_account == "ebs-csi-controller-sa" &&
-      jsondecode(aws_eks_addon.network["vpc-cni"].configuration_values).enableNetworkPolicy == "true" &&
-      length(aws_autoscaling_group_tag.application) == 0
+      jsondecode(aws_eks_addon.network["vpc-cni"].configuration_values).enableNetworkPolicy == "true"
     )
     error_message = "Node pools must start private, IMDSv2-only and compatible with Elasticsearch and NetworkPolicy."
+  }
+  assert {
+    condition = (
+      aws_eks_node_group.pool["application"].scaling_config[0].max_size == 2 &&
+      aws_eks_node_group.pool["observability"].scaling_config[0].max_size == 1 &&
+      length(aws_autoscaling_group_tag.application) == 3 &&
+      length(aws_eks_pod_identity_association.autoscaler) == 1 &&
+      length(aws_iam_role_policy.autoscaler) == 1
+    )
+    error_message = "By default, only the application pool may grow by one node, with discovery tags and Pod Identity ready."
   }
   assert {
     condition = (
@@ -152,6 +161,24 @@ run "initial_install" {
       toset(jsondecode(aws_iam_role_policy.archive["mysql-restore"].policy).Statement[1].Action) == toset(["s3:GetObject"])
     )
     error_message = "Archive retention, write-only backup or read-only restore contract changed."
+  }
+}
+
+run "autoscaler_disabled" {
+  command = plan
+  variables { enable_autoscaler = false }
+  assert {
+    condition = (
+      alltrue([for group in aws_eks_node_group.pool :
+        group.scaling_config[0].min_size == 1 && group.scaling_config[0].max_size == 1 &&
+        group.scaling_config[0].desired_size == 1
+      ]) &&
+      length(aws_autoscaling_group_tag.application) == 0 &&
+      length(aws_eks_pod_identity_association.autoscaler) == 0 &&
+      length(aws_iam_role.autoscaler) == 0 &&
+      length(aws_iam_role_policy.autoscaler) == 0
+    )
+    error_message = "Disabling autoscaling must keep one node per pool and omit Autoscaler discovery tags and AWS permissions."
   }
 }
 

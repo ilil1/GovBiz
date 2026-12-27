@@ -5,7 +5,7 @@ github_connection_arn = "arn:aws:codeconnections:ap-southeast-2:123456789012:con
 github_actor_id       = "12345678"
 
 # Change these only after reviewing the stages in README.md.
-enable_autoscaler     = false
+enable_autoscaler     = true
 enable_webhook        = false
 enable_api_edge       = false
 enable_langfuse_edge  = false

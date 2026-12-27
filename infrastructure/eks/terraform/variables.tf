@@ -47,7 +47,7 @@ variable "enable_webhook" {
 
 variable "enable_autoscaler" {
   type        = bool
-  default     = false
+  default     = true
   description = "Allow a second application node and prepare AWS access for the GitOps-managed Autoscaler."
 }
 

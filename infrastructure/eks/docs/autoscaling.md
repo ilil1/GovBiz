@@ -1,7 +1,7 @@
 # EKS 노드 자동 확장과 Pod 퇴거 보호
 
 시드니 시연 구성에서는 `m7i-flex.large` 두 대를 기본으로 사용한다.
-`enable_autoscaler = true`를 적용하면 [업무 노드 그룹](../terraform/cluster.tf)은 1~2대로 확장되고 관측 그룹은 1대를 유지한다. 전체 EC2는 **최소 2대, 최대 3대**다.
+Terraform 기본값은 `enable_autoscaler = true`다. [업무 노드 그룹](../terraform/cluster.tf)은 1대로 시작해 최대 2대까지 확장하고 관측 그룹은 1대를 유지한다. 전체 EC2는 **최소 2대, 최대 3대**다.
 [Terraform](../terraform/autoscaler.tf)이 Pod Identity, IAM 역할과 업무 ASG 태그를 관리한다.
 
 ## 관측 노드 우선 배치
@@ -36,7 +36,7 @@ PDB 13개는 모두 `minAvailable: 1`로 설정해 자발적 퇴거 시 대상 P
 ### Cluster Autoscaler 설치
 
 [EKS 최초 설치](bootstrap.md)의 마지막 단계에서 AWS 준비 상태를 확인한다. [AWS 준비 절차](#적용-순서)의 2~5단계를 참고한다.
-기본값 `enable_autoscaler = false`에서는 application 최대 1대이므로 자동 확장만 보류된다. 설치 도구는 노드 수나 AWS 설정을 변경하지 않는다.
+기본 구성에서는 AWS 준비가 끝나면 Argo CD가 Cluster Autoscaler를 설치한다. `enable_autoscaler = false`를 명시하면 application 상한이 1대로 고정되고 Cluster Autoscaler의 신규 등록은 보류된다. 설치 도구는 노드 수나 AWS 설정을 변경하지 않는다.
 
 - 시드니의 `govbiz-eks`에서 Pod Identity 에이전트의 ACTIVE 상태와 `kube-system/cluster-autoscaler`의 동일 계정 역할 연결을 확인한다.
 - application은 최소 1대·최대 2대, observability는 1대 고정이어야 한다. 두 그룹이 ACTIVE이고 application ASG에만 세 가지 검색 태그가 모두 있어야 한다.
@@ -139,7 +139,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 
 1. 현재 Rollout·Deployment·StatefulSet·PVC/PV·Argo Application을 비공개 작업 폴더에 보관한다.
    Secret 값이나 환경변수가 담긴 파일은 Git·이슈·CI artifact에 올리지 않는다.
-2. 자원 사용량과 요청량을 확인하고 [Terraform 입력](../terraform/README.md)에서 `enable_autoscaler = true`로 설정한다. 업무 노드 그룹은 min 1 / max 2, 관측 그룹은 min 1 / max 1이다. 현재 희망 노드 수는 Autoscaler가 조정한다.
+2. 자원 사용량과 요청량을 확인한다. 기존 [Terraform 입력](../terraform/README.md)에서 `enable_autoscaler = false`를 명시했다면 자동 확장을 사용하려는 환경에서만 해당 값을 `true`로 바꾸거나 제거한다. 업무 노드 그룹은 min 1 / max 2, 관측 그룹은 min 1 / max 1이다. 현재 희망 노드 수는 Autoscaler가 조정한다.
 3. 계획에서 두 노드 그룹의 `govbiz.io/http-pool=shared`와 각각의 `govbiz.io/workload-pool` 라벨, 업무 노드 그룹의 상한을 확인한다.
 4. [전용 역할과 Pod Identity](../terraform/autoscaler.tf)의 생성 계획을 확인한 뒤 승인된 변경만 적용한다. 같은 서비스 계정의 연결이 남아 있다면 먼저 기존 소유권을 확인한다.
 5. Terraform이 업무 그룹의 실제 ASG에 아래 태그를 지정한다. `aws eks describe-nodegroup`과 `aws autoscaling describe-auto-scaling-groups`로 대상과 값을 확인한다.
