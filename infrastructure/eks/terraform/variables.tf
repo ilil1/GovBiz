@@ -7,16 +7,13 @@ variable "account_id" {
   }
 }
 
-variable "admin_cidr" {
-  description = "One public IPv4 /32 for the administrator's EKS API access."
+variable "admin_security_group_id" {
+  description = "Optional security group of an existing private management host in the cluster VPC."
   type        = string
-  nullable    = false
+  default     = null
   validation {
-    condition = (
-      can(cidrnetmask(var.admin_cidr)) && endswith(var.admin_cidr, "/32") &&
-      !can(regex("^(0\\.|10\\.|127\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.|192\\.0\\.2\\.|198\\.51\\.100\\.|203\\.0\\.113\\.|(22[4-9]|2[3-5][0-9])\\.)", var.admin_cidr))
-    )
-    error_message = "Use a real public administrator IPv4 /32, not an example or private address."
+    condition     = var.admin_security_group_id == null || can(regex("^sg-([0-9a-f]{8}|[0-9a-f]{17})$", var.admin_security_group_id))
+    error_message = "Specify a security group ID for private EKS administration or leave it null."
   }
 }
 

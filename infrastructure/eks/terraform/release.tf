@@ -23,14 +23,39 @@ resource "aws_security_group" "deploy" {
   vpc_id      = aws_vpc.govbiz.id
 }
 
+variable "deploy_https_cidrs" {
+  description = "Approved IPv4 destinations for the CodeBuild runner, one /16 or narrower network per HTTPS rule."
+  type        = set(string)
+  nullable    = false
+  default     = []
+  validation {
+    condition = alltrue([for cidr in var.deploy_https_cidrs : try(
+      cidrnetmask(cidr) != "" && cidrsubnet(cidr, 0, 0) == cidr && tonumber(split("/", cidr)[1]) >= 16,
+      false
+    )])
+    error_message = "Use canonical IPv4 networks from /16 to /32 for approved build destinations."
+  }
+  validation {
+    condition     = !var.enable_webhook || length(var.deploy_https_cidrs) > 0
+    error_message = "Approve HTTPS destinations and check runner connectivity before enabling the release webhook."
+  }
+}
+
 resource "aws_vpc_security_group_egress_rule" "deploy" {
-  # Keep the existing HTTPS rule address and remove plain HTTP package downloads.
-  for_each          = toset(["443"])
+  for_each          = var.deploy_https_cidrs
   security_group_id = aws_security_group.deploy.id
   ip_protocol       = "tcp"
-  from_port         = tonumber(each.key)
-  to_port           = tonumber(each.key)
-  cidr_ipv4         = "0.0.0.0/0"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = each.value
+}
+
+resource "aws_vpc_security_group_egress_rule" "deploy_api" {
+  security_group_id            = aws_security_group.deploy.id
+  referenced_security_group_id = aws_eks_cluster.govbiz.vpc_config[0].cluster_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
 }
 
 resource "aws_vpc_security_group_ingress_rule" "deploy_api" {
@@ -162,7 +187,11 @@ resource "aws_codebuild_project" "deploy" {
       group_name = aws_cloudwatch_log_group.deploy.name
     }
   }
-  depends_on = [aws_iam_role_policy.deploy, aws_eks_access_entry.deploy, aws_vpc_security_group_ingress_rule.deploy_api, aws_vpc_security_group_egress_rule.deploy]
+  depends_on = [
+    aws_iam_role_policy.deploy, aws_eks_access_entry.deploy,
+    aws_vpc_security_group_ingress_rule.deploy_api, aws_vpc_security_group_egress_rule.deploy_api,
+    aws_vpc_security_group_egress_rule.deploy
+  ]
 }
 
 resource "aws_codebuild_webhook" "deploy" {

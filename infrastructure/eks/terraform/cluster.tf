@@ -29,11 +29,19 @@ resource "aws_eks_cluster" "govbiz" {
   vpc_config {
     subnet_ids              = values(aws_subnet.private)[*].id
     endpoint_private_access = true
-    endpoint_public_access  = true
-    public_access_cidrs     = [var.admin_cidr]
+    endpoint_public_access  = false
   }
   tags       = local.tags
   depends_on = [aws_iam_role_policy_attachment.cluster, aws_cloudwatch_log_group.cluster]
+}
+
+resource "aws_vpc_security_group_ingress_rule" "admin_api" {
+  count                        = var.admin_security_group_id == null ? 0 : 1
+  security_group_id            = aws_eks_cluster.govbiz.vpc_config[0].cluster_security_group_id
+  referenced_security_group_id = var.admin_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
 }
 
 resource "aws_iam_role" "nodes" {

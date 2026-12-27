@@ -1,6 +1,20 @@
 # GovBiz 보안 검사
 
-[PR 7](https://github.com/ilil1/GovBiz/pull/7)의 최초 커밋 `75ee9fe`에 대한 판정이다. 표의 수는 탐지 위치 기준이며 운영 침해 건수를 뜻하지 않는다. 원격 검사에는 CI 시점의 데이터베이스와 정책이 적용된다.
+[PR 7](https://github.com/ilil1/GovBiz/pull/7)의 최초 커밋 `75ee9fe` 검사와 후속 변경을 기록한다. 표의 수는 탐지 위치 기준이며 운영 침해 건수를 뜻하지 않는다. 원격 검사에는 CI 시점의 데이터베이스와 정책이 적용된다.
+
+## 인프라 권한과 통신 범위 수정 후 재검사
+
+Trivy 0.77.0으로 환경별 Helm 배포 구성 35개와 Git 추적 파일을 다시 검사했다. 기존 검사 데이터와 2026년 12월 27일 UTC 갱신된 취약점 DB 및 다운로드한 정책 번들에서 동일한 결과를 확인했다.
+
+| 검사 대상 | CRITICAL 변경 | 적용한 설정 |
+| --- | ---: | --- |
+| Argo CD · 로컬과 EKS | 6 → 0 | [컨트롤러](../gitops/argocd/README.md#환경별-권한)는 환경별 리소스와 동작을 명시하고 대시보드의 클러스터 권한은 조회로 제한 |
+| Argo Rollouts · EKS | 1 → 0 | [알림용 Secret](../gitops/official-charts/argo-rollouts/eks/values.yaml) 한 개의 감시 권한만 해당 네임스페이스에 부여 |
+| EKS 관리 API | 1 → 0 | [사설 관리 경로](../eks/terraform/README.md#eks-관리-경로)만 허용 |
+| CodeBuild | 1 → 0 | [클러스터 보안 그룹과 승인된 IPv4 목적지](../eks/docs/continuous-deployment.md#codebuild-통신-준비)에만 TCP 443 허용 |
+| AI Service와 평가 파이프라인 | 2 → 2 | 두 잠금 파일의 `orjson` 3.13.0에서 [CVE-2026-120506](https://github.com/advisories/GHSA-x24x-6cph-g679) 탐지 |
+
+전체 검사는 아직 실패한다. 미해결 취약점 두 건을 검사에서 제외하지 않는다. 아래 표는 초기 조사 기록이다. 실제 적용 전 관리자의 사설 접근, 빌드 목적지, 기존 Argo CD·Rollouts 권한 전환과 동기화·복구를 별도로 확인한다.
 
 ## Gitleaks
 
@@ -17,7 +31,7 @@
 
 모두 해당 문맥에서 오탐으로 분류했다. [설정](gitleaks.toml)은 기본 규칙을 유지하고 위 규칙에서 경로와 예제 값이 함께 일치할 때만 예외를 적용한다. 체크섬은 지정한 필드명과 형식도 확인한다. 테스트 경로에 다른 값이 들어오거나 예제 JWT가 운영 경로로 이동하면 탐지되는지 합성 사례로 확인한다. 현재 Git 추적 파일만 검사하므로 과거 이력이나 운영 Secret의 안전성을 보장하지 않는다.
 
-이후 Terraform 전환으로 추가된 `edge.tf`의 `api = var.argo_allowed_ipv4`는 IP 허용 목록을 참조한다. Gitleaks 예외는 해당 파일의 변수 참조 한 줄에만 적용한다. 같은 위치에 값을 직접 넣으면 탐지되는지 테스트한다.
+Terraform의 [CloudFront 설정](../eks/terraform/edge.tf)은 `argo_allowed_ipv4` 변수에서 관리자 접속 허용 IP를 읽는다. Gitleaks 예외는 해당 파일의 변수 참조 한 줄에만 적용한다. 같은 위치에 실제 값을 직접 넣으면 탐지되는지 테스트한다.
 
 ## Trivy
 
@@ -37,7 +51,7 @@
 
 기존 17건 중 7건을 수정하고 3건은 환경 설정상 미적용으로 확인했다. 남은 7건 중 Argo CD의 3건은 EKS와 로컬에서 각각 집계되므로 환경별 검사에서는 총 10건이다. 이 상태에서는 Trivy가 CI를 차단한다. 미패치 항목이나 공식 차트라는 이유로 일괄 허용하지 않는다.
 
-### Terraform 전환 이후
+### Terraform 전환 직후의 기준값
 
 `main`의 Terraform 설정에 빌드 통신 변경을 이관했다. CodeBuild의 기존 443 규칙은 유지하고 80 규칙을 제거했다. EKS API의 공개 엔드포인트는 관리자 CIDR로 제한해도 Trivy의 공개 접근 검사 대상이다.
 
