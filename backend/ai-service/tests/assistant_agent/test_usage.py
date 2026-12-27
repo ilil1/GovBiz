@@ -15,7 +15,7 @@ from app.assistant_agent.models import AssistantAgentRequest
 from app.assistant_agent.service import AssistantAgentService
 from app.assistant_agent.usage import AssistantModelUsage
 from tests.assistant_agent.fakes import HANG, ScriptedChatModel, tool_call_message
-from tests.assistant_agent.test_graph import PROFILE_CALL, READY, Harness
+from tests.assistant_agent.test_graph import SEARCH_CALL, Harness
 from tests.assistant_agent.test_saved_programs import Harness as SavedHarness
 from tests.assistant_agent.test_saved_programs import documents, finding, reduce_output
 from tests.assistant_agent.test_tracing import trace_environment as trace_environment
@@ -30,14 +30,15 @@ def run_log(caplog):
 
 @pytest.mark.anyio
 async def test_timeout_keeps_completed_classification_and_unknown_started_call(request_data, empty_classification, caplog):
+    # 검색 조건 모델이 대기하기 전에 기업 조회와 보안 검사가 먼저 끝나야 한다.
     harness = Harness(
-        classify=[{**empty_classification, "intent": "PARTNER_MATCH"}], agent=[HANG], timeout=0.1,
+        classify=[{**empty_classification, "intent": "PARTNER_MATCH"}], agent=[HANG], timeout=2,
     )
     with caplog.at_level(logging.INFO, logger="app.assistant_agent.service"), pytest.raises(AssistantAgentTimeoutError):
         await harness.run(request_data)
     log = run_log(caplog)
     assert log["outcome"] == "timeout" and log["intent"] == "PARTNER_MATCH"
-    assert log["model_calls"] == "2"
+    assert log["tool_calls"] == "1" and log["model_calls"] == "2"
     assert log["input_tokens"] == log["output_tokens"] == "None"
     assert log["observed_input_tokens"] == "200" and log["observed_output_tokens"] == "20"
     assert log["usage_unknown_calls"] == "1"
@@ -47,13 +48,13 @@ async def test_timeout_keeps_completed_classification_and_unknown_started_call(r
 async def test_answer_failure_preserves_completed_tools_and_all_observed_usage(request_data, empty_classification, caplog):
     harness = Harness(
         classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
-        agent=[tool_call_message(PROFILE_CALL), READY, RuntimeError("private response detail")],
+        agent=[tool_call_message(SEARCH_CALL), RuntimeError("private response detail")],
     )
     with caplog.at_level(logging.INFO, logger="app.assistant_agent"), pytest.raises(AssistantAgentError):
         await harness.run(request_data)
     log = run_log(caplog)
-    assert log["model_calls"] == "4" and log["tool_calls"] == "1"
-    assert log["observed_input_tokens"] == "350" and log["observed_output_tokens"] == "32"
+    assert log["model_calls"] == "3" and log["tool_calls"] == "2"
+    assert log["observed_input_tokens"] == "300" and log["observed_output_tokens"] == "30"
     assert log["input_tokens"] == log["output_tokens"] == "None"
     assert log["usage_unknown_calls"] == "1"
     assert "private response detail" not in caplog.text

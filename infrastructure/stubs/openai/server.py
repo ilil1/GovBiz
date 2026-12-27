@@ -130,7 +130,7 @@ def conversation_output(payload: dict) -> dict | None:
             "updates": updates, "answerKind": None, "clarificationKind": question_kind}
 
 
-def assistant_agent_output(request: dict, payload: dict) -> tuple[str, object]:
+def assistant_agent_output(payload: dict) -> tuple[str, object]:
     """도우미 도구 에이전트(LangGraph)의 분류·계획·답 단계를 문구로 흉내 낸다. 계획 단계는 도구 호출 항목을 돌려준다."""
     step = payload.get("step")
     message = payload.get("message", "")
@@ -144,23 +144,15 @@ def assistant_agent_output(request: dict, payload: dict) -> tuple[str, object]:
             return "message", {**empty, "intent": "SAVED_PROGRAMS_QUESTION"}
         return "message", assistant_output(payload)
     if step == "partner_search":
-        return "tool_calls", [("search_partner_recruitments", {"seekingRole": "PARTICIPANT"})]
-    if step == "plan":
-        outputs = [item for item in request["input"] if isinstance(item, dict) and item.get("type") == "function_call_output"]
-        intent = payload.get("intent")
-        if intent == "PARTNER_MATCH":
-            if not outputs:
-                return "tool_calls", [("get_my_company_profile", {})]
-            if len(outputs) == 1:
-                profile = json.loads(outputs[0]["output"])
-                roles = profile.get("roles") or []
-                return "tool_calls", [("search_partner_recruitments", {
-                    "region": None, "seekingRole": "PARTICIPANT" if "PARTICIPANT" in roles or not roles else "LEAD", "keyword": None,
-                })]
-        elif not outputs:
-            tool = "get_my_company_profile" if payload.get("accountTopic") == "COMPANY_PROFILE" else "list_saved_programs"
-            return "tool_calls", [(tool, {})]
-        return "message", "READY"
+        profile = payload.get("companyProfile") or {}
+        roles = profile.get("roles") or []
+        previous = payload.get("previousSearch")
+        if previous:
+            args = {key: value for key, value in previous.items() if value}
+            args.pop(next(iter(args)))
+        else:
+            args = {"seekingRole": "PARTICIPANT" if "PARTICIPANT" in roles else "LEAD" if "LEAD" in roles else None}
+        return "tool_calls", [("search_partner_recruitments", args)]
     if step == "map":
         chunks = payload.get("chunks") or []
         if not chunks:
@@ -196,8 +188,12 @@ def assistant_agent_output(request: dict, payload: dict) -> tuple[str, object]:
             return "message", {"answers": answers, "cards": cards}
         if intent == "PARTNER_MATCH":
             profile = data.get("companyProfile") or {}
+            if data.get("errors"):
+                return "message", {"answer": "자료를 조회하지 못했어요.", "cards": [], "navigation": "PARTNERS"}
             if not profile.get("registered", False):
                 return "message", {"answer": "먼저 프로필에서 기업을 등록하면 맞는 모집글을 찾아드릴게요.", "cards": [], "navigation": "PROFILE"}
+            if data.get("searchPerformed") is False:
+                return "message", {"answer": "기업 정보만 확인했고 모집글은 조회하지 못했어요.", "cards": [], "navigation": "PARTNERS"}
             recruitments = data.get("recruitments") or []
             cards = [{"kind": "RECRUITMENT", "id": str(item["id"]), "reason": "테스트 대역이 고른 모집글입니다."} for item in recruitments[:3]]
             answer = (f"모집 중인 글 {len(recruitments)}건 중 {len(cards)}건을 골랐어요. 카드에서 상세를 확인해 보세요."
@@ -336,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if scenario == "timeout":
                     time.sleep(5)
-                kind, output = assistant_agent_output(request, payload)
+                kind, output = assistant_agent_output(payload)
                 if kind == "tool_calls":
                     self.respond_tool_calls(request, output)
                 elif isinstance(output, str):
@@ -438,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
     def respond_tool_calls(self, request: dict, calls: list) -> None:
         self.respond(200, {
                 "id": "resp_fixture", "created_at": 0, "object": "response", "model": request["model"],
-                "error": None, "incomplete_details": None, "status": "completed", "parallel_tool_calls": True,
+                "error": None, "incomplete_details": None, "status": "completed", "parallel_tool_calls": request.get("parallel_tool_calls", True),
                 "tool_choice": "auto", "tools": [], "output": [
                     {"id": f"fc_fixture_{index}", "type": "function_call", "call_id": f"call_fixture_{index}", "name": name,
                      "arguments": json.dumps(arguments, ensure_ascii=False), "status": "completed"}
