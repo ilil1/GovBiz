@@ -146,9 +146,9 @@ class Settings:
             )
 
     @classmethod
-    def from_environment(cls) -> "Settings":
+    def from_environment(cls, *, openai_api_key: str | None = None) -> "Settings":
         legacy_run_timeout = environ.get("LLM_TIMEOUT_SECONDS")
-        openai_api_key = _optional_value(environ.get("OPENAI_API_KEY"))
+        openai_api_key = _optional_value(openai_api_key if openai_api_key is not None else environ.get("OPENAI_API_KEY"))
         if openai_api_key is None:
             raise SettingsConfigurationError("OPENAI_API_KEY is required")
 

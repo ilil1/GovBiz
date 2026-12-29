@@ -20,6 +20,17 @@ def validate(config):
         return errors
     core = services["core-service"]["environment"]
     ai = services["ai-service"]["environment"]
+    gateway = ai.get("GOVBIZ_SAAS_GATEWAY_ENABLED", "false")
+    if gateway == "true":
+        if (ai.get("GOVBIZ_SAAS_ENABLED") != "true" or ai.get("GOVBIZ_SAAS_REQUESTS") != "true"
+                or not ai.get("GOVBIZ_SAAS_URL", "").startswith("https://")
+                or not re.fullmatch(r"llm_[A-Za-z0-9_-]+", ai.get("GOVBIZ_SAAS_API_KEY", ""))
+                or not re.fullmatch(r"gw_[A-Za-z0-9_-]+", ai.get("GOVBIZ_SAAS_GATEWAY_KEY", ""))):
+            errors.append("Gateway 사용 시 HTTPS 주소, SaaS 요청 수집 설정과 수집 키·호출 키가 필요합니다.")
+    elif gateway != "false":
+        errors.append("GOVBIZ_SAAS_GATEWAY_ENABLED는 true 또는 false여야 합니다.")
+    elif not ai.get("OPENAI_API_KEY", "").strip():
+        errors.append("직접 호출 시 OpenAI 키가 필요합니다.")
     if ai.get("LLMOPS_PROMPT_RELEASES_ENABLED") == "true":
         if ai.get("LANGFUSE_ENABLED") != "true" or not all(
             ai.get(key, "").strip() for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")

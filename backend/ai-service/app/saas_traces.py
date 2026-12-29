@@ -35,6 +35,25 @@ def enabled(name):
     return os.getenv("GOVBIZ_SAAS_" + name, "").lower() == "true"
 
 
+def model_step(operation, latency_ms, failed, usage):
+    """요청의 단계와 추적 연결만 기록한다. Gateway는 모델 기록을 별도로 저장한다."""
+    event = request_event.get()
+    if event is None:
+        return None
+    usage = usage or {}
+    details = dict(kind="model", request_id=event["event_id"], state="failed" if failed else "completed",
+                   cached_tokens=usage.get("cachedInputTokens", 0))
+    if usage.get("serviceTier"):
+        details["tier"] = usage["serviceTier"]
+    if usage.get("traceId"):
+        details["trace_id"] = usage["traceId"]
+        event["details"].setdefault("trace_id", usage["traceId"])
+    if len(event["steps"]) < 50:
+        event["steps"].append(dict(name=operation, model=usage.get("model") or "unknown", latency_ms=latency_ms,
+                                   state=details["state"]))
+    return details
+
+
 class TraceSender:
     def __init__(self, sdk: LLMOps) -> None:
         self.sdk = sdk
@@ -56,21 +75,11 @@ class TraceSender:
             failed=failed, model=usage.get("model") or "unknown",
             input_tokens=usage.get("inputTokens", 0), output_tokens=usage.get("outputTokens", 0),
         )
-        event = request_event.get()
-        if event is not None:
-            details = dict(kind="model", request_id=event["event_id"], state="failed" if failed else "completed",
-                           cached_tokens=usage.get("cachedInputTokens", 0))
-            if usage.get("serviceTier"):
-                details["tier"] = usage["serviceTier"]
-            if usage.get("traceId"):
-                details["trace_id"] = usage["traceId"]
-                event["details"].setdefault("trace_id", usage["traceId"])
+        details = model_step(operation, latency_ms, failed, usage)
+        if details is not None:
             data["details"] = details
             if status:
                 data["http_status"] = status
-            if len(event["steps"]) < 50:
-                event["steps"].append(dict(name=operation, model=data["model"], latency_ms=latency_ms,
-                                           state=details["state"]))
         self.enqueue(data)
 
     def enqueue(self, data):

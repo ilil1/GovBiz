@@ -25,7 +25,7 @@ from app.tracing import LLMTracing
 from app.support_program_ranking.agent import SupportProgramRecommendationAgent
 from app.support_program_ranking.service import SupportProgramRankingService
 from app.config import Settings
-from app.openai_usage import usage_http_client
+from app.openai_usage import openai_connection, usage_http_client
 from app.support_program_index.service import SupportProgramIndexService
 from app.support_program_conversation.agent import SupportProgramConversationAgent
 from app.support_program_conversation.service import SupportProgramConversationService
@@ -88,8 +88,9 @@ def build_application_container(
     llm_tracing = LLMTracing(settings.langfuse)
     # 모든 OpenAI 호출이 같은 HTTP 클라이언트를 거쳐 요청별 사용량이 Core에 돌아간다(app.openai_usage).
     openai_http_client = usage_http_client()
+    connection = openai_connection(settings.openai_api_key, openai_http_client)
     openai_client = AsyncOpenAI(
-        api_key=settings.openai_api_key,
+        **connection,
         timeout=settings.llm_model_timeout_seconds,
         max_retries=0,
         http_client=openai_http_client,
@@ -102,7 +103,7 @@ def build_application_container(
         evidence_answer_agent is None or conversation_agent is None
     ):
         general_model = ChatOpenAI(
-            model=settings.openai_model, api_key=settings.openai_api_key,
+            model=settings.openai_model, **connection,
             use_responses_api=True, max_retries=0,
             root_async_client=openai_client, async_client=openai_client.chat.completions,
         )
@@ -111,7 +112,7 @@ def build_application_container(
             tracing=llm_tracing,
             model=ChatOpenAI(
                 model=settings.openai_ranking_model or settings.openai_model,
-                api_key=settings.openai_api_key, use_responses_api=True, max_retries=0,
+                **connection, use_responses_api=True, max_retries=0,
                 root_async_client=openai_client, async_client=openai_client.chat.completions,
             ),
             model_timeout_seconds=settings.llm_ranking_model_timeout_seconds,
@@ -142,7 +143,7 @@ def build_application_container(
     if application_preparation_agent is None:
         application_preparation_agent = ApplicationPreparationAgent(
             model=ChatOpenAI(
-                model=settings.openai_model, api_key=settings.openai_api_key,
+                model=settings.openai_model, **connection,
                 use_responses_api=True, store=False, reasoning={"effort": "none"},
                 timeout=settings.llm_model_timeout_seconds, max_retries=0,
                 root_async_client=openai_client, async_client=openai_client.chat.completions,
@@ -170,7 +171,7 @@ def build_application_container(
     combination_agent = CombinationReviewAgent(
         tracing=llm_tracing,
         model=ChatOpenAI(
-            model=settings.openai_model, api_key=settings.openai_api_key,
+            model=settings.openai_model, **connection,
             use_responses_api=True, store=False, reasoning={"effort": "none"},
             max_tokens=6000, timeout=settings.llm_combination_review_model_timeout_seconds,
             max_retries=0, root_async_client=combination_openai_client,
@@ -260,10 +261,10 @@ def _chat_model(
 ) -> ChatOpenAI:
     """LangChain용 OpenAI Responses 모델. 재시도 없음, 저장 안 함, 제한 시간은 도우미 모델과 같다.
 
-    앱에서는 공유 HTTP 클라이언트를 넘겨 요청별 사용량을 모으고, 단독 평가 스크립트는 생략해 LangChain 기본 클라이언트를 쓴다.
+    앱에서는 공유 HTTP 클라이언트로 사용량을 모은다. Gateway 사용 시 이 클라이언트가 필수다.
     """
     return ChatOpenAI(
-        model=model, api_key=settings.openai_api_key, use_responses_api=True, store=False,
+        model=model, **openai_connection(settings.openai_api_key, http_client), use_responses_api=True, store=False,
         reasoning={"effort": reasoning_effort}, timeout=settings.llm_model_timeout_seconds, max_retries=0,
         http_async_client=http_client,
     )

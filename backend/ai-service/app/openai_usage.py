@@ -10,20 +10,29 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable, MutableMapping
 from contextvars import ContextVar
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
-from openai import DefaultAsyncHttpxClient
+from fastapi.responses import JSONResponse
+from openai import DefaultAsyncHttpxClient, OpenAIError
 from opentelemetry.trace import TraceFlags, get_current_span
 
-from app.saas_traces import TraceSender, configured_sdk
+from app.config import SettingsConfigurationError
+from app.saas_traces import TraceSender, configured_sdk, enabled, model_step, request_event
 
 USAGE_HEADER = "x-govbiz-openai-usage"
 _USAGE_PATHS = ("/responses", "/chat/completions", "/embeddings")
 _calls: ContextVar[list[dict[str, Any]] | None] = ContextVar("openai_usage_calls", default=None)
+# LangGraph 병렬 작업에서도 같은 요청의 차단 결과만 공유한다.
+_blocks: ContextVar[list[str] | None] = ContextVar("llmops_blocks", default=None)
+GATEWAY_PLACEHOLDER = "gateway-auth-at-transport"
 logger = logging.getLogger(__name__)
 
 Scope = MutableMapping[str, Any]
@@ -32,9 +41,43 @@ Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
 
 
+def gateway_enabled() -> bool:
+    flag = os.getenv("GOVBIZ_SAAS_GATEWAY_ENABLED", "false").lower()
+    if flag not in {"true", "false"}:
+        raise SettingsConfigurationError("GOVBIZ_SAAS_GATEWAY_ENABLED must be true or false")
+    return flag == "true"
+
+
+def openai_connection(provider_key: str, client) -> dict[str, str]:
+    if isinstance(client, _GatewayClient):
+        # Gateway 키는 SDK·LangChain 설정에 넣지 않고 승인된 요청을 보낼 때만 붙인다.
+        return {"api_key": GATEWAY_PLACEHOLDER, "base_url": str(client.base_url)}
+    if gateway_enabled():
+        raise SettingsConfigurationError("An enabled LLMOps gateway requires the shared HTTP client")
+    return {"api_key": provider_key}
+
+
 def usage_http_client() -> httpx.AsyncClient:
-    """OpenAI SDK 기본 설정에 사용량 수집 훅만 더한 HTTP 클라이언트."""
+    """Gateway 모드에서는 SDK 인증과 요청 추적 설정까지 유효해야 기동할 수 있다."""
     sdk = configured_sdk()
+    if gateway_enabled():
+        url = os.getenv("GOVBIZ_SAAS_URL", "").rstrip("/")
+        key = os.getenv("GOVBIZ_SAAS_GATEWAY_KEY", "")
+        try:
+            parsed = urlsplit(url)
+            if (
+                sdk is None or not enabled("REQUESTS")
+                or not re.fullmatch(r"gw_[a-zA-Z0-9_-]+", key)
+                or not re.fullmatch(r"llm_[a-zA-Z0-9_-]+", os.getenv("GOVBIZ_SAAS_API_KEY", ""))
+                or parsed.username is not None or parsed.port == 0 or not parsed.hostname
+                or any(c.isspace() or not c.isprintable() for c in url)
+                or any(c in url for c in ("?", "#", "\\"))
+                or httpx.URL(url).host != parsed.hostname
+            ):
+                raise ValueError
+            return _GatewayClient(url + "/api/v1/openai/", key)
+        except (ValueError, httpx.InvalidURL):
+            raise SettingsConfigurationError("Invalid LLMOps gateway or request trace configuration") from None
     if sdk is not None:
         return _MonitoredClient(sdk)
     return DefaultAsyncHttpxClient(event_hooks={"response": [record_openai_usage]})
@@ -144,6 +187,9 @@ class OpenAIUsageMiddleware:
             return
         calls: list[dict[str, Any]] = []
         token = _calls.set(calls)
+        blocks: list[str] = []
+        budget = _blocks.set(blocks)
+        started = False
 
         async def send_with_usage(message: Message) -> None:
             if message["type"] == "http.response.start" and calls:
@@ -157,10 +203,74 @@ class OpenAIUsageMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
+        async def send_unless_blocked(message: Message) -> None:
+            nonlocal started
+            if started or not blocks:
+                started = True
+                await send_with_usage(message)
+
         try:
-            await self.app(scope, receive, send_with_usage)
+            try:
+                await self.app(scope, receive, send_unless_blocked)
+            except Exception:
+                if not blocks or started:
+                    raise
+            # 서비스별 503 변환이나 일부 작업만 성공한 응답도 예산 차단을 숨기지 않는다.
+            if blocks and not started:
+                response = JSONResponse({"detail": {"code": "LLMOPS_" + blocks[0].upper()}}, status_code=429)
+                await response(scope, receive, send_with_usage)
         finally:
+            _blocks.reset(budget)
             _calls.reset(token)
+
+
+class _GatewayClient(DefaultAsyncHttpxClient):
+    """승인된 세 경로에만 인증하고 원래 공급자 헤더와 리다이렉트를 전달하지 않는다."""
+
+    def __init__(self, base_url: str, key: str):
+        super().__init__(base_url=base_url, follow_redirects=False, trust_env=False,
+                         event_hooks={"response": [record_openai_usage]})
+        self._key = key
+        self._operations = {
+            self.base_url.join(path[1:]): "openai." + path[1:].replace("/", ".") for path in _USAGE_PATHS
+        }
+
+    async def send(self, request, **kwargs):
+        operation = self._operations.get(request.url)
+        if not operation or request.method != "POST":
+            raise OpenAIError("Unsupported LLMOps gateway request")
+        blocks = _blocks.get()
+        if blocks:
+            raise OpenAIError("LLMOps request blocked")
+        headers = {
+            "Authorization": "Bearer " + self._key,
+            "Content-Type": "application/json",
+            "X-LLMOps-Request-ID": str(uuid.uuid4()),
+        }
+        event = request_event.get()
+        if event is not None:
+            headers["X-LLMOps-Parent-ID"] = event["event_id"]
+        # SDK의 조직·프로젝트·쿠키·별도 인증값은 버리고 HTTP 제한 시간만 유지한다.
+        outbound = type(request)(
+            "POST", request.url, headers=headers, content=request.content,
+            extensions={"govbiz_monitor": True, "timeout": request.extensions["timeout"]},
+        )
+        start = time.monotonic()
+        response = None
+        try:
+            response = await super().send(outbound, follow_redirects=False, auth=None)
+            # with_raw_response의 SDK 내부 표시는 전송하지 않고 파싱 시에만 복원한다.
+            response.request = request
+            reason = response.headers.get("X-LLMOps-Block")
+            if response.is_client_error and reason in {"budget_exceeded", "price_missing", "call_limit"}:
+                if blocks is not None:
+                    blocks.append(reason)
+                raise OpenAIError("LLMOps request blocked")
+            return response
+        finally:
+            elapsed = int((time.monotonic() - start) * 1000)
+            failed = response is None or not response.is_success
+            model_step(operation, elapsed, failed, None if failed else response.extensions.get("govbiz_usage"))
 
 
 class _MonitoredClient(DefaultAsyncHttpxClient):

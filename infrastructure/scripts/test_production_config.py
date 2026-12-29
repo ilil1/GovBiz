@@ -41,6 +41,32 @@ class ProductionConfigTest(unittest.TestCase):
     def test_valid_config(self):
         self.assertEqual(checker.validate(self.config), [])
 
+    def test_gateway_replaces_provider_key_only_for_ai_service(self):
+        env = {**self.env, "OPENAI_API_KEY": "", "GOVBIZ_SAAS_ENABLED": "true",
+               "GOVBIZ_SAAS_REQUESTS": "true", "GOVBIZ_SAAS_GATEWAY_ENABLED": "true",
+               "GOVBIZ_SAAS_GATEWAY_KEY": "gw_test", "GOVBIZ_SAAS_API_KEY": "llm_test",
+               "GOVBIZ_SAAS_URL": "https://ops.example.invalid"}
+        result = subprocess.run(["docker", "compose", "--env-file", os.devnull, "-f", str(checker.COMPOSE),
+                                 "config", "--format", "json"], env=env, capture_output=True, text=True, check=True)
+        config = json.loads(result.stdout)
+        self.assertEqual(checker.validate(config), [])
+        for name, service in config["services"].items():
+            values = service.get("environment", {})
+            if name == "ai-service":
+                self.assertEqual(values["GOVBIZ_SAAS_GATEWAY_KEY"], "gw_test")
+                self.assertFalse(values["OPENAI_API_KEY"])
+            else:
+                self.assertNotIn("GOVBIZ_SAAS_GATEWAY_KEY", values)
+        for key in ("GOVBIZ_SAAS_ENABLED", "GOVBIZ_SAAS_REQUESTS", "GOVBIZ_SAAS_GATEWAY_KEY",
+                    "GOVBIZ_SAAS_API_KEY", "GOVBIZ_SAAS_URL", "GOVBIZ_SAAS_GATEWAY_ENABLED"):
+            with self.subTest(key=key):
+                invalid = copy.deepcopy(config)
+                invalid["services"]["ai-service"]["environment"][key] = ""
+                self.assertTrue(checker.validate(invalid))
+        invalid = copy.deepcopy(self.config)
+        invalid["services"]["ai-service"]["environment"]["OPENAI_API_KEY"] = ""
+        self.assertTrue(checker.validate(invalid))
+
     def test_production_prompt_defaults_require_langfuse(self):
         ai = self.config["services"]["ai-service"]["environment"]
         self.assertEqual(ai["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")

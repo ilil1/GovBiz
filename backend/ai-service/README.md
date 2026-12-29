@@ -881,7 +881,7 @@ Core 밖의 호출과 헤더가 유실된 호출은 Core의 조직 Usage API 동
 ## 설정
 
 ```dotenv
-OPENAI_API_KEY=필수
+OPENAI_API_KEY=직접 호출 모드에서 필수
 OPENAI_MODEL=gpt-6-luna
 # 랭킹도 Luna로 비용을 낮추되 기존 추론 low와 Fast 옵션은 유지합니다.
 OPENAI_RANKING_MODEL=gpt-6-luna
@@ -1143,7 +1143,9 @@ GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다.
 |---|---|
 | GOVBIZ_SAAS_ENABLED | 기본 false. true로 설정한 프로세스에서만 전송 |
 | GOVBIZ_SAAS_URL | SaaS 루트 주소. HTTPS 필수, 동일 호스트의 루프백만 HTTP 허용 |
-| GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 키. 서버의 비밀 설정으로 주입 |
+| GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 SDK 수집 키(`llm_`). 서버의 비밀 설정으로 주입 |
+| GOVBIZ_SAAS_GATEWAY_ENABLED | 기본 false. true이면 AI Service의 모델 요청을 독립 LLMOps의 OpenAI 호환 Gateway로 보냅니다. |
+| GOVBIZ_SAAS_GATEWAY_KEY | 같은 프로젝트의 전용 호출 키(`gw_`). Gateway를 켤 때만 필요합니다. |
 | GOVBIZ_SAAS_REQUESTS | 기본 false. AI 내부 POST 요청과 OpenAI 호출을 요청 UUID로 연결하며 응답 코드, 단계별 지연, 캐시 입력량, 처리 등급, 존재하는 추적 ID 및 보안 검사 결과를 보냅니다. |
 | GOVBIZ_SAAS_CAPTURE_CONTENT | 기본 false. 요청 수집, 본문 허용 키와 동의가 모두 필요합니다. 공고 근거 답변 경로에서 정상 처리한 질문·답변과 근거의 마스킹된 발췌를 전송합니다. |
 | GOVBIZ_SAAS_CAPTURE_SECURITY_EXCERPTS | 기본 false. 본문 수집과 함께 켤 때만 지시문 정책으로 차단한 입력·문서의 발췌를 전송합니다. |
@@ -1166,7 +1168,17 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --po
 
 로컬 호스트의 SaaS 주소는 `http://127.0.0.1:8100`입니다. Compose에서는 루프백이 AI 컨테이너 자신을 가리키므로 컨테이너에서 접근 가능한 별도 HTTPS 주소를 사용합니다. 배포 시 키를 프런트엔드나 Git에 넣지 않습니다. 연결을 끄려면 활성화 변수를 false로 바꾼 후 AI Service를 다시 시작합니다.
 
-### 수집 범위와 확인 방법
+### LLM Gateway를 통한 호출과 월 예산 적용
+
+1. 독립 LLMOps의 SaaS 프로젝트에서 **공급자 관리**에 OpenAI 키를 암호화 저장합니다. **모델 카탈로그**에 실제로 쓰는 답변·분류·임베딩 모델을 등록하고 처리 등급별 입력·캐시 읽기·캐시 쓰기·출력 단가를 설정합니다. 순위 평가에 Priority를 쓰면 해당 등급 단가도 필요합니다.
+2. **비용 관리**에서 월 비용과 토큰 한도를, **LLM Gateway**에서 누적 호출 수와 요청별 출력 상한을 지정합니다. 공고 답변은 최대 2,000토큰, 순위 평가는 10,000토큰, 신청서 매핑은 32,000토큰을 요청합니다. 모델별 직접 호출 권한을 가진 Gateway 키를 발급합니다.
+3. 같은 프로젝트의 수집 키와 호출 키를 서버 비밀 설정에 넣고 `GOVBIZ_SAAS_ENABLED`, `GOVBIZ_SAAS_REQUESTS`, `GOVBIZ_SAAS_GATEWAY_ENABLED`를 모두 `true`로 설정한 뒤 AI Service를 시작합니다. 이 모드에서는 AI Service에 `OPENAI_API_KEY`를 넣을 필요가 없습니다. Gateway가 비활성 상태인 기존 환경에서는 직접 호출용 OpenAI 키가 필요합니다.
+
+AI Service → OpenAI SDK → `/api/v1/openai` → OpenAI 순서로 요청합니다. Gateway는 모델 권한과 한도를 확인한 뒤 예산을 예약하고, 응답 사용량으로 정산합니다. GovBiz는 Core 사용량 헤더를 유지합니다. Gateway가 모델 이력을 저장하므로 GovBiz의 수집 SDK는 상위 HTTP 요청과 실행 단계만 전송합니다. **AI 실행 추적**에서 요청과 모델 호출을 함께 보면 한 요청에 속한 여러 모델 호출도 구별할 수 있습니다.
+
+호출 키가 없거나 연동 설정이 잘못되면 시작에 실패합니다. Gateway가 거절하거나 응답하지 않아도 공급자로 직접 재시도하지 않습니다. AI Service는 월 한도 초과, 누적 호출 한도 소진, 단가 누락에 각각 HTTP 429와 `LLMOPS_BUDGET_EXCEEDED`, `LLMOPS_CALL_LIMIT`, `LLMOPS_PRICE_MISSING`을 반환합니다. 정산할 사용량을 확인할 수 없으면 플랫폼에 예약이 남습니다. **비용 관리 → 사용량 미확정**에서 확인하세요.
+
+### 직접 호출 모드의 수집 범위와 확인 방법
 
 [OpenAI 공통 클라이언트](app/openai_usage.py) → [전송 대기열](app/saas_traces.py) → [Python SDK](app/_vendor/llmops_sdk/__init__.py) → `POST /api/v1/traces` 순서로 전달합니다. 콘솔의 **실행 추적**에서 모델명과 토큰 합계를 확인합니다.
 

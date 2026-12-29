@@ -28,7 +28,7 @@ from app.support_program_ranking.router import router as support_program_ranking
 from app.bootstrap import build_application_container
 from app.canary_metrics import CanaryMetricsMiddleware
 from app.config import Settings
-from app.openai_usage import OpenAIUsageMiddleware
+from app.openai_usage import GATEWAY_PLACEHOLDER, OpenAIUsageMiddleware, gateway_enabled
 from app.support_program_index.router import router as support_program_index_router
 from app.support_program_conversation.agent import SupportProgramConversationAgent
 from app.support_program_conversation.router import router as support_program_conversation_router
@@ -45,8 +45,11 @@ def create_app(
     assistant_agent_service: AssistantAgentService | None = None,
 ) -> FastAPI:
     """FastAPI 객체를 조립하는 애플리케이션 팩토리다."""
+    if settings is None:
+        settings = (Settings.from_environment(openai_api_key=GATEWAY_PLACEHOLDER)
+                    if gateway_enabled() else Settings.from_environment())
     container = build_application_container(
-        settings or Settings.from_environment(),
+        settings,
         support_program_recommendation_agent=support_program_recommendation_agent,
         support_program_evidence_answer_agent=support_program_evidence_answer_agent,
         support_program_conversation_agent=support_program_conversation_agent,
