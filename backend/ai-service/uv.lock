@@ -507,6 +507,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "govbiz-ai-runtime" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "jsonschema" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
@@ -534,7 +535,6 @@ dependencies = [
 
 [package.optional-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "pytest" },
 ]
 
@@ -543,7 +543,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.139.2,<0.140.0" },
     { name = "govbiz-ai-runtime", directory = "../../packages/govbiz-ai-runtime" },
     { name = "httpx", specifier = ">=0.28,<1" },
-    { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.0.0,<3.0.0" },
+    { name = "httpx2", specifier = ">=2.0.0,<3.0.0" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "langchain-core", specifier = ">=1.0,<2" },
     { name = "langchain-openai", specifier = ">=1.0,<2" },

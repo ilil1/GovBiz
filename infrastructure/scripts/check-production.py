@@ -21,6 +21,14 @@ def validate(config):
     core = services["core-service"]["environment"]
     ai = services["ai-service"]["environment"]
     gateway = ai.get("GOVBIZ_SAAS_GATEWAY_ENABLED", "false")
+    deployment = ai.get("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "")
+    if deployment and (
+        gateway != "true" or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", deployment)
+        or deployment.startswith(("sk-", "gw_", "llm_"))
+        or ai.get("GOVBIZ_SAAS_EVIDENCE_PROMPT", "").strip()
+        or ai.get("LLMOPS_PROMPT_RELEASES_ENABLED", "false").strip().lower() != "false"
+    ):
+        errors.append("공고 답변에는 Gateway와 유효한 배포명만 지정하고 다른 운영 프롬프트 설정은 해제하세요.")
     if gateway == "true":
         if (ai.get("GOVBIZ_SAAS_ENABLED") != "true" or ai.get("GOVBIZ_SAAS_REQUESTS") != "true"
                 or not ai.get("GOVBIZ_SAAS_URL", "").startswith("https://")

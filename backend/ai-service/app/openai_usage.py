@@ -15,23 +15,27 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, MutableMapping
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+import httpx2
 from fastapi.responses import JSONResponse
 from openai import DefaultAsyncHttpxClient, OpenAIError
 from opentelemetry.trace import TraceFlags, get_current_span
 
 from app.config import SettingsConfigurationError
 from app.saas_traces import TraceSender, configured_sdk, enabled, model_step, request_event
+from app.support_program_evidence.errors import SupportProgramEvidenceError
 
 USAGE_HEADER = "x-govbiz-openai-usage"
 _USAGE_PATHS = ("/responses", "/chat/completions", "/embeddings")
 _calls: ContextVar[list[dict[str, Any]] | None] = ContextVar("openai_usage_calls", default=None)
 # LangGraph 병렬 작업에서도 같은 요청의 차단 결과만 공유한다.
 _blocks: ContextVar[list[str] | None] = ContextVar("llmops_blocks", default=None)
+_evidence_calls: ContextVar[list | None] = ContextVar("evidence_calls", default=None)
 GATEWAY_PLACEHOLDER = "gateway-auth-at-transport"
 logger = logging.getLogger(__name__)
 
@@ -57,9 +61,33 @@ def openai_connection(provider_key: str, client) -> dict[str, str]:
     return {"api_key": provider_key}
 
 
+def _gateway_routes() -> dict[str, str]:
+    value = os.getenv("GOVBIZ_SAAS_GATEWAY_ROUTES", "")
+    routes = {}
+    for entry in value.split(",") if value else ():
+        model, _, policy = entry.partition("=")
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}", model)
+            or model in routes or model.startswith("text-embedding-")
+            or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", policy)
+            or policy.startswith(("sk-", "gw_", "llm_"))
+        ):
+            raise SettingsConfigurationError("Invalid GOVBIZ_SAAS_GATEWAY_ROUTES")
+        routes[model] = policy
+    return routes
+
+
 def usage_http_client() -> httpx.AsyncClient:
     """Gateway 모드에서는 SDK 인증과 요청 추적 설정까지 유효해야 기동할 수 있다."""
     sdk = configured_sdk()
+    deployment = os.getenv("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "")
+    if deployment and (
+        not gateway_enabled() or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", deployment)
+        or deployment.startswith(("sk-", "gw_", "llm_"))
+        or os.getenv("GOVBIZ_SAAS_EVIDENCE_PROMPT", "").strip()
+        or os.getenv("LLMOPS_PROMPT_RELEASES_ENABLED", "false").strip().lower() != "false"
+    ):
+        raise SettingsConfigurationError("공고 답변 배포에는 유효한 배포명과 Gateway 단일 프롬프트 설정이 필요합니다.")
     if gateway_enabled():
         url = os.getenv("GOVBIZ_SAAS_URL", "").rstrip("/")
         key = os.getenv("GOVBIZ_SAAS_GATEWAY_KEY", "")
@@ -75,7 +103,7 @@ def usage_http_client() -> httpx.AsyncClient:
                 or httpx.URL(url).host != parsed.hostname
             ):
                 raise ValueError
-            return _GatewayClient(url + "/api/v1/openai/", key)
+            return _GatewayClient(url + "/api/v1/openai/", key, _gateway_routes(), deployment)
         except (ValueError, httpx.InvalidURL):
             raise SettingsConfigurationError("Invalid LLMOps gateway or request trace configuration") from None
     if sdk is not None:
@@ -224,16 +252,52 @@ class OpenAIUsageMiddleware:
             _calls.reset(token)
 
 
-class _GatewayClient(DefaultAsyncHttpxClient):
-    """승인된 세 경로에만 인증하고 원래 공급자 헤더와 리다이렉트를 전달하지 않는다."""
+@asynccontextmanager
+async def evidence_generation():
+    """공고 답변 한 건의 형식·인용 검증만 해당 모델 호출에 연결한다."""
+    calls = []
+    token = _evidence_calls.set(calls)
+    passed = None
+    try:
+        yield
+        passed = True
+    except SupportProgramEvidenceError:
+        passed = False
+        raise
+    finally:
+        _evidence_calls.reset(token)
+        if passed is not None and len(calls) == 1:
+            client, event_id = calls[0]
+            await client.report_validation(event_id, passed)
 
-    def __init__(self, base_url: str, key: str):
+
+class _GatewayClient(DefaultAsyncHttpxClient):
+    """인증한 모델 호출과 자체 검증 결과만 Gateway에 보내고 외부 헤더와 리다이렉트는 전달하지 않는다."""
+
+    def __init__(self, base_url: str, key: str, routes: dict[str, str], deployment: str):
         super().__init__(base_url=base_url, follow_redirects=False, trust_env=False,
                          event_hooks={"response": [record_openai_usage]})
         self._key = key
+        self._routes = routes
+        self._deployment = deployment
         self._operations = {
             self.base_url.join(path[1:]): "openai." + path[1:].replace("/", ".") for path in _USAGE_PATHS
         }
+
+    async def report_validation(self, event_id: str, passed: bool) -> None:
+        try:
+            async with asyncio.timeout(1):
+                request = self.build_request(
+                    "POST", self.base_url.join("../canary-feedback"),
+                    headers={"Authorization": "Bearer " + self._key},
+                    json={"event_id": str(uuid.UUID(event_id)), "passed": passed}, timeout=1,
+                )
+                response = await super().send(request, follow_redirects=False, auth=None)
+                if not response.is_success:
+                    logger.warning("llmops_canary_feedback_unavailable status=%s", response.status_code)
+        except (TimeoutError, httpx2.HTTPError, ValueError) as exc:
+            # 검증 전송 오류가 기존 답변 또는 검증 예외를 바꾸지 않도록 원인 유형만 남긴다.
+            logger.warning("llmops_canary_feedback_unavailable error=%s", type(exc).__name__)
 
     async def send(self, request, **kwargs):
         operation = self._operations.get(request.url)
@@ -250,15 +314,36 @@ class _GatewayClient(DefaultAsyncHttpxClient):
         event = request_event.get()
         if event is not None:
             headers["X-LLMOps-Parent-ID"] = event["event_id"]
+        content = request.content
+        calls = _evidence_calls.get()
+        deployed = bool(self._deployment and calls is not None and operation != "openai.embeddings")
+        if operation != "openai.embeddings":
+            payload = json.loads(content)
+            model = payload.get("model")
+            if model is not None and (not isinstance(model, str) or model.startswith("@deployment/")):
+                raise OpenAIError("Invalid application model")
+            if deployed:
+                payload["model"] = "@deployment/" + self._deployment
+                content = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+                headers["X-LLMOps-Require-Provider"] = "openai"
+            elif model in self._routes:
+                headers["X-LLMOps-Route"] = self._routes[model]
+            if deployed or model in self._routes:
+                # 모델 호출과 응답 전송이 호출자의 읽기 제한 시간 안에 끝나도록 여유를 둔다.
+                timeout = request.extensions["timeout"].get("read")
+                if timeout is not None:
+                    headers["X-LLMOps-Timeout-Ms"] = str(max(1, int(min(timeout, 90) * 900)))
         # SDK의 조직·프로젝트·쿠키·별도 인증값은 버리고 HTTP 제한 시간만 유지한다.
         outbound = type(request)(
-            "POST", request.url, headers=headers, content=request.content,
+            "POST", request.url, headers=headers, content=content,
             extensions={"govbiz_monitor": True, "timeout": request.extensions["timeout"]},
         )
         start = time.monotonic()
         response = None
         try:
             response = await super().send(outbound, follow_redirects=False, auth=None)
+            if deployed and response.is_success and response.headers.get("X-LLMOps-Canary-Quality-Min"):
+                calls.append((self, response.headers.get("X-LLMOps-Event-ID", "")))
             # with_raw_response의 SDK 내부 표시는 전송하지 않고 파싱 시에만 복원한다.
             response.request = request
             reason = response.headers.get("X-LLMOps-Block")

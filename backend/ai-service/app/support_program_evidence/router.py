@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import Field
 
 from app.ai_security import capture_evidence, inspect_input, inspect_text, masked_input_digest
+from app.openai_usage import evidence_generation
 from app.support_program_evidence.answer_service import (
     SupportProgramEvidenceAnswerService,
 )
@@ -100,7 +101,8 @@ async def answer_with_evidence(
         prompts = getattr(request.app.state.container, "evidence_prompts", None)
         if prompts is not None:
             service = await prompts.resolve(service)
-        result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
+        async with evidence_generation():
+            result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
         await inspect_text(result.answer, "output")
         await capture_evidence(payload, result)
         return result

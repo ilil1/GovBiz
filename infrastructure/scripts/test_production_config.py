@@ -45,6 +45,8 @@ class ProductionConfigTest(unittest.TestCase):
         env = {**self.env, "OPENAI_API_KEY": "", "GOVBIZ_SAAS_ENABLED": "true",
                "GOVBIZ_SAAS_REQUESTS": "true", "GOVBIZ_SAAS_GATEWAY_ENABLED": "true",
                "GOVBIZ_SAAS_GATEWAY_KEY": "gw_test", "GOVBIZ_SAAS_API_KEY": "llm_test",
+               "GOVBIZ_SAAS_GATEWAY_ROUTES": "gpt-test=answers",
+               "GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT": "notice", "LLMOPS_PROMPT_RELEASES_ENABLED": "false",
                "GOVBIZ_SAAS_URL": "https://ops.example.invalid"}
         result = subprocess.run(["docker", "compose", "--env-file", os.devnull, "-f", str(checker.COMPOSE),
                                  "config", "--format", "json"], env=env, capture_output=True, text=True, check=True)
@@ -54,9 +56,18 @@ class ProductionConfigTest(unittest.TestCase):
             values = service.get("environment", {})
             if name == "ai-service":
                 self.assertEqual(values["GOVBIZ_SAAS_GATEWAY_KEY"], "gw_test")
+                self.assertEqual(values["GOVBIZ_SAAS_GATEWAY_ROUTES"], "gpt-test=answers")
+                self.assertEqual(values["GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT"], "notice")
                 self.assertFalse(values["OPENAI_API_KEY"])
             else:
                 self.assertNotIn("GOVBIZ_SAAS_GATEWAY_KEY", values)
+                self.assertNotIn("GOVBIZ_SAAS_GATEWAY_ROUTES", values)
+                self.assertNotIn("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", values)
+        for name, value in (("GOVBIZ_SAAS_EVIDENCE_PROMPT", "second"), ("LLMOPS_PROMPT_RELEASES_ENABLED", "true"),
+                            ("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "bad/name")):
+            invalid = copy.deepcopy(config)
+            invalid["services"]["ai-service"]["environment"][name] = value
+            self.assertTrue(checker.validate(invalid))
         for key in ("GOVBIZ_SAAS_ENABLED", "GOVBIZ_SAAS_REQUESTS", "GOVBIZ_SAAS_GATEWAY_KEY",
                     "GOVBIZ_SAAS_API_KEY", "GOVBIZ_SAAS_URL", "GOVBIZ_SAAS_GATEWAY_ENABLED"):
             with self.subTest(key=key):

@@ -29,6 +29,8 @@ KEY = "gw_" + "a" * 43
 
 @pytest.fixture(autouse=True)
 def gateway(monkeypatch):
+    for name in ("GOVBIZ_SAAS_GATEWAY_ROUTES","GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT","GOVBIZ_SAAS_EVIDENCE_PROMPT","LLMOPS_PROMPT_RELEASES_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
     for name, value in {
         "ENABLED": "true", "REQUESTS": "true", "URL": "https://ops.invalid/",
         "API_KEY": "llm_synthetic", "GATEWAY_ENABLED": "true", "GATEWAY_KEY": KEY,
@@ -73,6 +75,29 @@ def test_gateway_config_fails_closed(monkeypatch, name, value):
     with pytest.raises(SettingsConfigurationError) as exc:
         openai_usage.usage_http_client()
     assert KEY not in str(exc.value) and "sk-direct" not in str(exc.value)
+
+
+@pytest.mark.parametrize("value", ["missing-name", "m=bad/name", "m=a,m=b", "=route", "m=x\ninvalid"])
+def test_gateway_rejects_ambiguous_routing_configuration(monkeypatch, value):
+    monkeypatch.setenv("GOVBIZ_SAAS_GATEWAY_ROUTES", value)
+    with pytest.raises(SettingsConfigurationError):
+        openai_usage.usage_http_client()
+
+
+@pytest.mark.anyio
+async def test_routes_only_configured_generation_models(monkeypatch, gateway):
+    monkeypatch.setenv("GOVBIZ_SAAS_GATEWAY_ROUTES", "test-model=answers,other-model=assistant")
+    async with openai_usage.usage_http_client() as client:
+        for path, model in [("responses", "test-model"), ("chat/completions", "other-model"),
+                            ("embeddings", "test-model"), ("responses", "unmapped")]:
+            await client.post(GATEWAY + "/" + path, json={"model": model}, timeout=25,
+                              headers={"X-LLMOps-Route": "untrusted"})
+    assert [r.headers.get("X-LLMOps-Route") for r in gateway.calls] == [
+        "answers", "assistant", None, None,
+    ]
+    assert json.loads(gateway.calls[0].content) == {"model": "test-model"}
+    assert gateway.calls[0].headers["X-LLMOps-Timeout-Ms"] == "22500"
+    assert "X-LLMOps-Timeout-Ms" not in gateway.calls[2].headers
 
 
 @pytest.mark.anyio
@@ -206,3 +231,78 @@ async def test_connection_failure_stops_after_one_attempt(gateway):
         gateway.sender.assert_not_called()
     finally:
         await container.close()
+
+
+@pytest.mark.parametrize("setting,value", [
+    ("GOVBIZ_SAAS_GATEWAY_ENABLED", "false"),
+    ("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "bad/name"),
+    ("GOVBIZ_SAAS_EVIDENCE_PROMPT", "prompt"),
+    ("LLMOPS_PROMPT_RELEASES_ENABLED", "true"),
+])
+def test_evidence_deployment_requires_single_prompt_owner(monkeypatch, setting, value):
+    monkeypatch.setenv("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "notice")
+    monkeypatch.setenv(setting, value)
+    with pytest.raises(SettingsConfigurationError):
+        openai_usage.usage_http_client()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("valid", [True, False])
+async def test_only_evidence_generation_uses_release_and_reports_validation(monkeypatch, gateway, valid):
+    from app.support_program_evidence.errors import SupportProgramEvidenceError
+
+    monkeypatch.setenv("GOVBIZ_SAAS_GATEWAY_ROUTES", "test-model=other")
+    monkeypatch.setenv("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "notice")
+    event = str(uuid.uuid4())
+    calls = []
+    def answer(request):
+        calls.append(request)
+        if request.url.path.endswith("canary-feedback"):
+            return httpx2.Response(201, json={"recorded":True})
+        return httpx2.Response(200, json=RESPONSE, headers={
+            "X-LLMOps-Event-ID": event, "X-LLMOps-Canary-Quality-Min": "90",
+        })
+
+    gateway.handle = answer
+    async with openai_usage.usage_http_client() as client:
+        async def run():
+            async with openai_usage.evidence_generation():
+                await client.post(GATEWAY+"/responses",json={"model":"test-model","input":"synthetic"})
+                if not valid:
+                    raise SupportProgramEvidenceError()
+        if valid:
+            await run()
+        else:
+            with pytest.raises(SupportProgramEvidenceError):
+                await run()
+        await client.post(GATEWAY+"/responses",json={"model":"test-model","input":"other"})
+    generation, feedback, ordinary = calls
+    assert json.loads(generation.content) == {"model":"@deployment/notice","input":"synthetic"}
+    assert "X-LLMOps-Route" not in generation.headers
+    assert generation.headers["X-LLMOps-Require-Provider"] == "openai"
+    assert str(feedback.url) == "https://ops.invalid/api/v1/canary-feedback"
+    assert feedback.headers["authorization"] == "Bearer " + KEY
+    assert json.loads(feedback.content) == {"event_id":event,"passed":valid}
+    assert ordinary.headers.get("X-LLMOps-Route") == "other"
+    assert json.loads(ordinary.content)["model"] == "test-model"
+
+
+@pytest.mark.anyio
+async def test_validation_network_failure_does_not_resend_answer_or_fail_request(monkeypatch, gateway, caplog):
+    monkeypatch.setenv("GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT", "notice")
+    calls = []
+    def answer(request):
+        calls.append(request)
+        if request.url.path.endswith("canary-feedback"):
+            raise httpx2.ReadTimeout("synthetic", request=request)
+        return httpx2.Response(200, json=RESPONSE, headers={
+            "X-LLMOps-Event-ID": str(uuid.uuid4()), "X-LLMOps-Canary-Quality-Min": "90",
+        })
+    gateway.handle = answer
+    async with openai_usage.usage_http_client() as client:
+        async with openai_usage.evidence_generation():
+            reply = await client.post(GATEWAY+"/responses",json={"model":"test-model","input":"synthetic"})
+    assert reply.status_code == 200
+    assert [r.url.path for r in calls] == ["/api/v1/openai/responses","/api/v1/canary-feedback"]
+    assert "llmops_canary_feedback_unavailable error=ReadTimeout" in caplog.text
+    assert KEY not in caplog.text

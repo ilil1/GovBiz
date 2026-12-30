@@ -1146,6 +1146,7 @@ GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다.
 | GOVBIZ_SAAS_API_KEY | 해당 프로젝트의 SDK 수집 키(`llm_`). 서버의 비밀 설정으로 주입 |
 | GOVBIZ_SAAS_GATEWAY_ENABLED | 기본 false. true이면 AI Service의 모델 요청을 독립 LLMOps의 OpenAI 호환 Gateway로 보냅니다. |
 | GOVBIZ_SAAS_GATEWAY_KEY | 같은 프로젝트의 전용 호출 키(`gw_`). Gateway를 켤 때만 필요합니다. |
+| GOVBIZ_SAAS_GATEWAY_ROUTES | 선택 사항. `기본모델ID=정책명`을 쉼표로 구분합니다. 빈 값이면 모델을 고정합니다. |
 | GOVBIZ_SAAS_REQUESTS | 기본 false. AI 내부 POST 요청과 OpenAI 호출을 요청 UUID로 연결하며 응답 코드, 단계별 지연, 캐시 입력량, 처리 등급, 존재하는 추적 ID 및 보안 검사 결과를 보냅니다. |
 | GOVBIZ_SAAS_CAPTURE_CONTENT | 기본 false. 요청 수집, 본문 허용 키와 동의가 모두 필요합니다. 공고 근거 답변 경로에서 정상 처리한 질문·답변과 근거의 마스킹된 발췌를 전송합니다. |
 | GOVBIZ_SAAS_CAPTURE_SECURITY_EXCERPTS | 기본 false. 본문 수집과 함께 켤 때만 지시문 정책으로 차단한 입력·문서의 발췌를 전송합니다. |
@@ -1153,6 +1154,7 @@ GovBiz의 기존 Ops, Langfuse, Core 사용량 헤더는 계속 사용합니다.
 | GOVBIZ_METRICS_TOKEN | Core와 AI에만 같은 32자 이상의 별도 난수 토큰을 주입합니다. SaaS 키와 구분합니다. |
 | GOVBIZ_CORE_URL | 로컬은 http://127.0.0.1:8080, 외부는 경로 없는 신뢰된 HTTPS 원점입니다. |
 | GOVBIZ_SAAS_STATE_DIR | 기본 .data/saas, Compose는 saas-delivery 볼륨을 /var/lib/govbiz-saas에 연결합니다. |
+| GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT | 공고 답변 전용 운영 배포 이름. 기본 공백. 사용 시 Gateway를 켜고 다른 운영 프롬프트 설정을 해제합니다. |
 | GOVBIZ_SAAS_EVIDENCE_PROMPT | 기본 공백. 운영 프롬프트 읽기 권한이 있는 키와 활성 버전 이름을 지정합니다. 이때 AI의 LLMOPS_PROMPT_RELEASES_ENABLED는 false로 두어야 합니다. 이름 불일치·조회 실패 시 생성을 중단합니다. |
 
 동일한 개발 컴퓨터에서 두 저장소를 나란히 두었다면 LLMOps에서 `bash infrastructure/dev.sh`로 서버를 시작합니다. GovBiz의 기존 AI 실행 환경에 활성화 여부, 주소와 프로젝트 키를 추가하고 프로세스를 시작합니다. 로컬 연동용 환경 파일이 준비된 경우 아래처럼 불러올 수 있습니다.
@@ -1171,12 +1173,30 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --po
 ### LLM Gateway를 통한 호출과 월 예산 적용
 
 1. 독립 LLMOps의 SaaS 프로젝트에서 **공급자 관리**에 OpenAI 키를 암호화 저장합니다. **모델 카탈로그**에 실제로 쓰는 답변·분류·임베딩 모델을 등록하고 처리 등급별 입력·캐시 읽기·캐시 쓰기·출력 단가를 설정합니다. 순위 평가에 Priority를 쓰면 해당 등급 단가도 필요합니다.
-2. **비용 관리**에서 월 비용과 토큰 한도를, **LLM Gateway**에서 누적 호출 수와 요청별 출력 상한을 지정합니다. 공고 답변은 최대 2,000토큰, 순위 평가는 10,000토큰, 신청서 매핑은 32,000토큰을 요청합니다. 모델별 직접 호출 권한을 가진 Gateway 키를 발급합니다.
+2. **비용 관리**에서 월 비용과 토큰 한도를, **LLM Gateway**에서 누적 호출 수와 요청별 출력 상한을 지정합니다. 공고 답변은 최대 2,000토큰, 순위 평가는 10,000토큰, 신청서 매핑은 32,000토큰을 요청합니다. 고정 호출할 모델에는 직접 호출 권한을, 자동 전환할 모델에는 해당 라우팅 정책 권한을 부여한 Gateway 키를 발급합니다.
 3. 같은 프로젝트의 수집 키와 호출 키를 서버 비밀 설정에 넣고 `GOVBIZ_SAAS_ENABLED`, `GOVBIZ_SAAS_REQUESTS`, `GOVBIZ_SAAS_GATEWAY_ENABLED`를 모두 `true`로 설정한 뒤 AI Service를 시작합니다. 이 모드에서는 AI Service에 `OPENAI_API_KEY`를 넣을 필요가 없습니다. Gateway가 비활성 상태인 기존 환경에서는 직접 호출용 OpenAI 키가 필요합니다.
 
 AI Service → OpenAI SDK → `/api/v1/openai` → OpenAI 순서로 요청합니다. Gateway는 모델 권한과 한도를 확인한 뒤 예산을 예약하고, 응답 사용량으로 정산합니다. GovBiz는 Core 사용량 헤더를 유지합니다. Gateway가 모델 이력을 저장하므로 GovBiz의 수집 SDK는 상위 HTTP 요청과 실행 단계만 전송합니다. **AI 실행 추적**에서 요청과 모델 호출을 함께 보면 한 요청에 속한 여러 모델 호출도 구별할 수 있습니다.
 
 호출 키가 없거나 연동 설정이 잘못되면 시작에 실패합니다. Gateway가 거절하거나 응답하지 않아도 공급자로 직접 재시도하지 않습니다. AI Service는 월 한도 초과, 누적 호출 한도 소진, 단가 누락에 각각 HTTP 429와 `LLMOPS_BUDGET_EXCEEDED`, `LLMOPS_CALL_LIMIT`, `LLMOPS_PRICE_MISSING`을 반환합니다. 정산할 사용량을 확인할 수 없으면 플랫폼에 예약이 남습니다. **비용 관리 → 사용량 미확정**에서 확인하세요.
+
+#### OpenAI 모델 장애 시 자동 전환
+
+1. LLMOps의 **모델 라우팅**에서 같은 요청 형식을 지원하는 OpenAI 모델 두 개를 선택합니다. 구조화 응답, 도구, 이미지, 처리 등급과 출력 상한이 양쪽에 맞아야 합니다. 장애 때만 전환하려면 기본 모델 비율을 100%로 지정합니다. 두 모델의 단가와 최대 두 번의 호출 예산을 확인합니다.
+2. 해당 정책을 허용한 키를 설정하고 AI Service의 환경변수에 `GOVBIZ_SAAS_GATEWAY_ROUTES=gpt-example=answers,gpt-other=assistant`처럼 실제 기본 모델 ID와 정책명을 연결합니다. Gateway를 먼저 업데이트하고 AI Service를 다시 시작합니다.
+3. AI Service는 등록한 모델의 Responses와 Chat Completions 요청에만 `X-LLMOps-Route`를 넣습니다. 임베딩은 검색 벡터의 호환성을 위해 기존 모델을 사용합니다. 매핑이 없는 모델은 Gateway의 직접 호출 권한이 필요합니다.
+
+Gateway는 연결 오류, 시간 초과, 공급자 HTTP 408·429·5xx에 한해 한 번 더 시도합니다. 입력 오류, 권한 오류, 예산 부족, 미완성 응답에는 전환하지 않습니다. 호출별 읽기 제한 시간의 90% 안에서 최대 40초를 두 시도에 나눠 배정합니다. 네트워크와 서버 처리 시간에 따라 실제 소요 시간은 달라질 수 있습니다.
+
+Core에는 마지막으로 성공한 모델의 사용량이 전달됩니다. LLMOps에서는 원래 요청과 각 모델 시도를 연결해 기록하며, 사용량이 미확정인 실패 시도의 예약액은 확인 전까지 유지합니다.
+
+#### 공고 답변의 운영 배포와 카나리 검증
+
+1. LLMOps **모델·프롬프트 배포**에서 OpenAI 모델과 공고 답변용 추가 지시문으로 운영 버전을 만듭니다. GovBiz가 검색한 공고 문단과 응답 형식을 그대로 사용하므로 LLMOps 검색 색인을 고정한 배포는 사용할 수 없습니다. 두 모델이 모두 구조화 응답을 지원하는지 확인합니다.
+2. 해당 운영 배포 권한을 가진 Gateway 키를 사용합니다. 예를 들어 배포 이름이 `notice`이면 `GOVBIZ_SAAS_EVIDENCE_DEPLOYMENT=notice`, `LLMOPS_PROMPT_RELEASES_ENABLED=false`로 설정하고 `GOVBIZ_SAAS_EVIDENCE_PROMPT`를 비운 뒤 AI Service를 다시 시작합니다.
+3. `POST /internal/v1/support-program-evidence/answers`에서 답변을 생성할 때만 모델을 `@deployment/notice`로 지정합니다. Gateway는 OpenAI 공급자를 확인하고 배포 지시문을 추가합니다. 출력 상한은 요청과 배포 중 더 작은 값을 씁니다. 이 호출에는 모델 라우팅 정책을 함께 사용하지 않습니다. 분류·추천·임베딩은 기존 경로를 유지합니다.
+4. 운영 요청 일부를 후보로 보내려면 **카나리 배포**에서 비율과 관측 건수를 설정합니다. 선택 항목인 **최소 답변 검증 통과율**을 설정하면 Gateway 정상 응답에 대해 GovBiz가 답변 형식, 답변 상태, 인용한 문단 번호와 ID의 유효성을 검증합니다. `/api/v1/canary-feedback`에 해당 호출 이벤트 ID와 통과 여부만 보냅니다. 검증 결과 전송은 최대 1초 동안 한 번 시도합니다. 전송 실패 시 원래 요청의 처리 결과를 유지합니다.
+5. 후보의 최근 검증 통과율이 하한 미만이면 이후 요청은 기존 버전으로 복귀합니다. 실패한 답변을 재생성하지 않습니다. 이 검사는 문단이 답변을 실제로 뒷받침하는지나 사실 정확도를 평가하지 않습니다. 사용자 전달 전 출력 보안 검사는 별도로 수행합니다.
 
 ### 직접 호출 모드의 수집 범위와 확인 방법
 

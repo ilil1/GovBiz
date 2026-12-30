@@ -13,6 +13,7 @@ dependencies = [
     "jsonschema>=4.23,<5",
     "fastapi>=0.139.2,<0.140.0",
     "httpx>=0.28,<1",
+    "httpx2>=2.0.0,<3.0.0",
     "langchain-core>=1.0,<2",
     "langchain-openai>=1.0,<2",
     "langgraph>=1.0,<2",
@@ -39,7 +40,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx2>=2.0.0,<3.0.0",
     "pytest>=8.4.0,<10.0.0",
 ]
 
