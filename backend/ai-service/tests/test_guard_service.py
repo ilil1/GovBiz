@@ -33,3 +33,15 @@ def test_central_tool_denial(monkeypatch):
     with pytest.raises(ai_security.SecurityBlocked):
         asyncio.run(ai_security.inspect_tool_calls([dict(id="a", name="lookup", args={})], [{}], {"lookup"}))
     assert check.call_args.args == ("tool_call",)
+
+
+def test_approval_only_waits_before_tool_execution(monkeypatch):
+    for field, value in {"MODE": "saas", "URL": "http://localhost", "WAIT": "1", "KEY": "dummy"}.items():
+        monkeypatch.setenv("GOVBIZ_GUARD_" + field, value)
+    post = AsyncMock(return_value=httpx.Response(
+        200, json={"action": "allow"}, request=httpx.Request("POST", "http://localhost")
+    ))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    for stage, expected in [("tool_call", "1"), ("output", "0")]:
+        assert asyncio.run(guard_service.permitted(stage))
+        assert post.call_args.kwargs["headers"]["X-Guard-Wait"] == expected

@@ -20,10 +20,11 @@ async def permitted(stage: str, **fields: Any) -> bool:
             target.scheme == "http" and target.host in ("127.0.0.1", "localhost", "::1")
         ):
             raise ValueError
-        async with httpx.AsyncClient(timeout=28, trust_env=False) as client:
+        wait = stage == "tool_call" and os.getenv("GOVBIZ_GUARD_WAIT") == "1"
+        async with httpx.AsyncClient(timeout=75 if wait else 28, trust_env=False) as client:
             response = await client.post(
                 base.rstrip("/") + "/v1/check",
-                headers={"Authorization": "Bearer " + key, "X-Guard-Mode": mode},
+                headers={"Authorization": "Bearer " + key, "X-Guard-Mode": mode, "X-Guard-Wait": "1" if wait else "0"},
                 json={"stage": stage, **fields},
             )
             action = response.raise_for_status().json()["action"]
