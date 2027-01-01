@@ -1231,3 +1231,7 @@ uv run --locked python -m app.saas_metrics 2026-12-01
 ```
 
 Core에서 지정일의 HTTP 응답, 비동기 작업, 추적 연결 건수, 보안 집계, 추정 비용과 기존 실청구 조회 결과를 읽습니다. 날짜 선택은 UTC 기준이며 각 지표는 기존 Core 집계 기준을 유지합니다. 비용은 UTC, 보안 통계는 서울 날짜 기준입니다. 회원 계정과 이메일, 검토 본문은 제외합니다. 이 명령은 OpenAI 청구 동기화를 시작하지 않습니다. 한 API라도 실패하면 해당 날짜의 집계를 보내지 않습니다. 같은 프로젝트·날짜에 다시 보내면 일별 집계만 교체합니다. SaaS에서 모니터링과 보안 메뉴의 Core 일별 집계를 확인합니다.
+
+### 독립 AI-Guardrails 연결
+GOVBIZ_GUARD_URL, GOVBIZ_GUARD_KEY, GOVBIZ_GUARD_MODE(saas 또는 onprem)를 AI Service 환경에 함께 설정한다. URL은 HTTPS 또는 로컬 루프백 HTTP다. 세 항목이 모두 없으면 기존 검사만 수행한다. 일부만 설정하거나 연결이 실패하면 처리를 중단한다. 기존 사용자 권한과 NeMo·개인정보 검사는 유지한다. 중앙 검사에는 질문, 공고, 답변, 호출 인자와 도구 결과가 포함될 수 있어 승인된 내부 서비스에만 연결한다. 문서나 도구의 구조를 임의로 바꾸지 않도록 중앙에서 추가 마스킹을 요구하면 차단한다.
+도구는 중앙 정책에서 기본 차단된다. 사용 중인 get_my_company_profile, search_partner_recruitments, list_saved_programs 중 필요한 항목만 허용한 후 연결한다. 검토 판정은 실행을 보류하며 자동 재실행하지 않는다.

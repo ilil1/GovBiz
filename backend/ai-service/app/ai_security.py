@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import ai_guardrails
+from app import ai_guardrails, guard_service
 from app.saas_traces import enabled, request_event
 
 router = APIRouter(prefix="/internal/v1")
@@ -321,6 +321,13 @@ async def inspect_text(value: object, stage: Stage, *, kinds: set[str] | None = 
         if hits:
             _record(stage, "personal", presidio=True, kinds={hit.entity_type for hit in hits})
     allowed = await ai_guardrails.allows_text(text, output=stage == "output") if text else True
+    if allowed and text:
+        # 입력 개인정보는 이미 원래 필드 단위로 마스킹했다. 중앙 판정으로 원문을 다시 전달하지 않는다.
+        checked_text = text
+        if stage == "input" and checked and guard_service.configured():
+            checked_text = await asyncio.to_thread(ai_guardrails.mask_tool_text, text, compact=False)
+        if not await guard_service.permitted(stage, text=checked_text):
+            _record(stage, "policy", nemo=True, presidio=checked, kinds=kinds)
     event = request_event.get()
     if (not allowed and event is not None and enabled("CAPTURE_CONTENT")
             and enabled("CAPTURE_SECURITY_EXCERPTS") and stage in ("input", "document")):
@@ -359,11 +366,23 @@ async def inspect_tool_calls(calls: list[dict], schemas: list[dict], registered:
             reasons[index] = "credential"
         elif text and not await ai_guardrails.allows_text(text, output=False):
             reasons[index] = "instruction"
+    if not any(reasons) and not await guard_service.permitted(
+        "tool_call", calls=_guard_calls(calls), schemas=schemas,
+    ):
+        reasons[0] = "policy"
     _record_checks("tool_call", reasons, nemo=True)
+
+
+def _guard_calls(calls: list[dict]) -> list[dict]:
+    return [{k: c[k] for k in ("id", "name", "args")} for c in calls]
 
 
 async def inspect_tool_replies(calls: list[dict], replies: list[dict]) -> None:
     reasons = await ai_guardrails.tool_result_block_reasons(calls, replies)
+    if replies and not any(reasons) and not await guard_service.permitted(
+        "tool_result", calls=_guard_calls(calls), replies=replies,
+    ):
+        reasons[0] = "policy"
     _record_checks("tool", reasons, nemo=True)
 
 
